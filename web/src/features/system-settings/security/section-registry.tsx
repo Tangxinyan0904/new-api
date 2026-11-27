@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { GeoIPSection } from '../request-limits/geoip-section'
+import { OrderLimitSection } from '../request-limits/order-limit-section'
 import { RateLimitSection } from '../request-limits/rate-limit-section'
 import { SSRFSection } from '../request-limits/ssrf-section'
 import { TicketLimitSection } from '../request-limits/ticket-limit-section'
@@ -54,6 +55,13 @@ const SECURITY_SECTIONS = [
     ),
   },
 
+  {
+    id: 'order-limits',
+    titleKey: 'Order Limits',
+    build: (settings: SecuritySettings) => (
+      <OrderLimitSection raw={settings.order_limit} />
+    ),
+  },
   {
     id: 'ssrf',
     titleKey: 'SSRF Protection',

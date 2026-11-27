@@ -724,14 +724,14 @@ func AdvanceUserSessionAuthVersion(userID int, sid string, expectedSessionVersio
 }
 
 func RevokeOtherUserSessions(userID int, currentSID, reason string) (int64, error) {
-	return revokeUserSessions(userID, currentSID, reason)
+	return revokeUserSessions(userID, currentSID, reason, 0)
 }
 
 func RevokeAllUserSessions(userID int, reason string) (int64, error) {
-	return revokeUserSessions(userID, "", reason)
+	return revokeUserSessions(userID, "", reason, 0)
 }
 
-func revokeUserSessions(userID int, excludedSID, reason string) (int64, error) {
+func revokeUserSessions(userID int, excludedSID, reason string, beforeAuthVersion int64) (int64, error) {
 	if userID <= 0 {
 		return 0, ErrUserSessionInvalid
 	}
@@ -739,6 +739,10 @@ func revokeUserSessions(userID int, excludedSID, reason string) (int64, error) {
 	var totalAffected int64
 	for {
 		query := DB.Where("user_id = ? AND status = ? AND expires_at > ?", userID, UserSessionStatusActive, now)
+		if beforeAuthVersion > 0 {
+			// A later manual enable may already have issued fresh sessions.
+			query = query.Where("user_auth_version < ?", beforeAuthVersion)
+		}
 		if excludedSID != "" {
 			query = query.Where("sid <> ?", excludedSID)
 		}

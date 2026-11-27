@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -53,6 +54,10 @@ func SubscriptionRequestCreemPay(c *gin.Context) {
 		common.ApiErrorT(c, "CreemProductId is not configured for this plan")
 		return
 	}
+	if strings.TrimSpace(setting.CreemApiKey) == "" {
+		paymentError(c, common.NewMessage("Failed to start payment"))
+		return
+	}
 	if setting.CreemWebhookSecret == "" && !setting.CreemTestMode {
 		common.ApiErrorT(c, "Creem webhook is not configured")
 		return
@@ -96,7 +101,7 @@ func SubscriptionRequestCreemPay(c *gin.Context) {
 		Status:          common.TopUpStatusPending,
 	}
 	if err := order.Insert(); err != nil {
-		paymentError(c, common.NewMessage("Failed to create order"))
+		paymentError(c, orderCreationMessage(err))
 		return
 	}
 

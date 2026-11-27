@@ -109,7 +109,7 @@ func SubscriptionRequestBalancePay(c *gin.Context) {
 	}
 
 	if err := model.PurchaseSubscriptionWithBalance(userId, req.PlanId); err != nil {
-		common.ApiError(c, err)
+		common.ApiError(c, orderCreationMessage(err))
 		return
 	}
 	common.ApiSuccess(c, nil)

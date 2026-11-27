@@ -54,9 +54,10 @@ var (
 )
 
 func (topUp *TopUp) Insert() error {
-	var err error
-	err = DB.Create(topUp).Error
-	return err
+	if topUp.Status != common.TopUpStatusPending {
+		return DB.Create(topUp).Error
+	}
+	return createPaymentOrder(topUp.UserId, func(tx *gorm.DB) error { return tx.Create(topUp).Error })
 }
 
 func topUpQuotaMaxCurrent(creditedQuota int) (int, error) {

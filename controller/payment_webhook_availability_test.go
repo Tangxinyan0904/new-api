@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Calcium-Ion/go-epay/epay"
@@ -22,6 +23,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/stripe/stripe-go/v81"
 	"gorm.io/gorm"
 )
 
@@ -36,6 +38,69 @@ func confirmPaymentComplianceForTest(t *testing.T) {
 	})
 	paymentSetting.ComplianceConfirmed = true
 	paymentSetting.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
+}
+
+func TestOrderLimitRejectsStripeBeforeCreatingRemoteSession(t *testing.T) {
+	previousConfig, err := common.Marshal(operation_setting.GetOrderLimit())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, operation_setting.LoadOrderLimit(string(previousConfig))) })
+	require.NoError(t, operation_setting.LoadOrderLimit(`{"enabled":true,"window_minutes":10,"max_orders":1}`))
+
+	var upstreamCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		_, _ = w.Write([]byte(`{"id":"cs_fixture","url":"https://example.test/pay"}`))
+	}))
+	t.Cleanup(server.Close)
+	backend, secret, price, webhook, minimum := stripe.GetBackend(stripe.APIBackend), setting.StripeApiSecret, setting.StripePriceId, setting.StripeWebhookSecret, setting.StripeMinTopUp
+	oldStripeKey := stripe.Key
+	t.Cleanup(func() {
+		stripe.SetBackend(stripe.APIBackend, backend)
+		setting.StripeApiSecret, setting.StripePriceId, setting.StripeWebhookSecret, setting.StripeMinTopUp = secret, price, webhook, minimum
+		stripe.Key = oldStripeKey
+	})
+	stripe.SetBackend(stripe.APIBackend, stripe.GetBackendWithConfig(stripe.APIBackend, &stripe.BackendConfig{URL: stripe.String(server.URL)}))
+	setting.StripeApiSecret, setting.StripePriceId, setting.StripeWebhookSecret, setting.StripeMinTopUp = "sk_test_fixture", "price_fixture", "fixture", 1
+
+	for _, tc := range []struct {
+		name    string
+		body    string
+		handler gin.HandlerFunc
+	}{
+		{"wallet", `{"amount":10,"payment_method":"stripe"}`, RequestStripePay},
+		{"subscription", `{"plan_id":701}`, SubscriptionRequestStripePay},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupTwoEpayGatewaysForTest(t, epay.SignTypeMD5)
+			require.NoError(t, model.DB.AutoMigrate(&model.PaymentOrderWindow{}, &model.UserSession{}, &model.AuditLog{}))
+			require.NoError(t, model.DB.Create(&model.SubscriptionPlan{Id: 701, Title: "Test", PriceAmount: 10, Currency: "USD", DurationUnit: "month", DurationValue: 1, Enabled: true, StripePriceId: "price_plan"}).Error)
+			for _, request := range []struct {
+				handler gin.HandlerFunc
+				body    string
+				want    string
+			}{
+				{RequestEpay, `{"amount":1,"payment_method":"alipay"}`, "success"},
+				{tc.handler, tc.body, "error"},
+			} {
+				response := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(response)
+				ctx.Request = httptest.NewRequest(http.MethodPost, "/pay", strings.NewReader(request.body))
+				ctx.Request.Header.Set("Content-Type", "application/json")
+				ctx.Set("id", 1)
+				request.handler(ctx)
+				var result struct {
+					Message string
+					Key     string `json:"message_key"`
+				}
+				require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+				require.Equal(t, request.want, result.Message, response.Body.String())
+				if request.want == "error" {
+					assert.Equal(t, "Order limit exceeded. Your account has been disabled.", result.Key)
+				}
+			}
+			assert.Zero(t, upstreamCalls.Load())
+		})
+	}
 }
 
 func TestStripeWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {

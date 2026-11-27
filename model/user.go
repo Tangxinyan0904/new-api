@@ -785,8 +785,13 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	}
 	newUser := *user
 	current := User{}
-	if err = tx.First(&current, user.Id).Error; err != nil {
+	if err = lockForUpdate(tx).First(&current, user.Id).Error; err != nil {
 		return err
+	}
+	// A full account snapshot may predate an automatic disable. Do not let
+	// an unrelated profile update restore the old status, role or group.
+	if newUser.AuthVersion > 0 && newUser.AuthVersion != current.AuthVersion {
+		return ErrUserAuthVersionConflict
 	}
 	// Updates(struct) ignores zero values. Match that behavior when deciding
 	// whether this request actually changes authentication-sensitive state;
