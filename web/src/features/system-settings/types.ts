@@ -413,6 +413,7 @@ export type OperationsSettings = {
 }
 
 export type SecuritySettings = {
+  order_limit: string
   ModelRequestRateLimitEnabled: boolean
   ModelRequestRateLimitCount: number
   ModelRequestRateLimitSuccessCount: number

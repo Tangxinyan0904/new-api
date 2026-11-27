@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -215,6 +216,30 @@ func TestUpdateOptionRejectsInvalidUserRateLimitMap(t *testing.T) {
 	var optionCount int64
 	require.NoError(t, model.DB.Model(&model.Option{}).Count(&optionCount).Error)
 	assert.Zero(t, optionCount)
+}
+
+func TestOrderLimitSettingsAreSavedTogetherAndRejectIncompleteEdits(t *testing.T) {
+	setupRateLimitControllerTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.SystemTask{}))
+	previous, err := common.Marshal(operation_setting.GetOrderLimit())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, operation_setting.LoadOrderLimit(string(previous))) })
+
+	const policy = `{"enabled":true,"window_minutes":20,"max_orders":7}`
+	require.NoError(t, model.UpdateOption(operation_setting.OrderLimitOptionKey, policy))
+	for _, invalid := range []string{
+		`{"window_minutes":10,"max_orders":5}`,
+		`{"enabled":true,"window_minutes":0,"max_orders":1}`,
+		`{"enabled":false,"window_minutes":1441,"max_orders":10}`,
+		`{"enabled":true,"window_minutes":1,"max_orders":0}`,
+		`{"enabled":true,"window_minutes":1,"max_orders":1001}`,
+	} {
+		require.Error(t, model.UpdateOption(operation_setting.OrderLimitOptionKey, invalid))
+	}
+	var saved model.Option
+	require.NoError(t, model.DB.First(&saved, &model.Option{Key: operation_setting.OrderLimitOptionKey}).Error)
+	assert.JSONEq(t, policy, saved.Value)
+	assert.Equal(t, operation_setting.OrderLimit{Enabled: true, WindowMinutes: 20, MaxOrders: 7}, operation_setting.GetOrderLimit())
 }
 
 func TestListDistillationPenaltiesReturnsPaginatedSearchResultsAndExcludesExpiredRows(t *testing.T) {

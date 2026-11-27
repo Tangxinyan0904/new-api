@@ -220,6 +220,13 @@ func RequestWaffoPay(c *gin.Context) {
 		amount = max(int64(float64(req.Amount)/common.QuotaPerUnit), 1)
 	}
 
+	sdk, err := getWaffoSDK()
+	if err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Waffo SDK initialization failed user_id=%d trade_no=%s error=%q", id, merchantOrderId, err.Error()))
+		paymentError(c, common.NewMessage("Payment configuration error"))
+		return
+	}
+
 	// 创建本地订单
 	topUp := &model.TopUp{
 		UserId:          id,
@@ -233,16 +240,7 @@ func RequestWaffoPay(c *gin.Context) {
 	}
 	if err := topUp.Insert(); err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("Waffo failed to create top-up order user_id=%d trade_no=%s amount=%d error=%q", id, merchantOrderId, req.Amount, err.Error()))
-		paymentError(c, common.NewMessage("Failed to create order"))
-		return
-	}
-
-	sdk, err := getWaffoSDK()
-	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Waffo SDK initialization failed user_id=%d trade_no=%s error=%q", id, merchantOrderId, err.Error()))
-		topUp.Status = common.TopUpStatusFailed
-		_ = topUp.Update()
-		paymentError(c, common.NewMessage("Payment configuration error"))
+		paymentError(c, orderCreationMessage(err))
 		return
 	}
 

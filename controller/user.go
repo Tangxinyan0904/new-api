@@ -1176,18 +1176,22 @@ func ManageUser(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
+	} else if req.Action == "enable" {
+		if err := model.EnableManagedUser(&user, myRole); err != nil {
+			common.ApiError(c, err)
+			return
+		}
 	} else {
 		if err := user.Update(false); err != nil {
 			common.ApiError(c, err)
 			return
 		}
 	}
-	// Update/UpdateWithTx has already published the new user hash and revoked
-	// browser sessions exactly once. Only PAT/relay token caches still need an
-	// explicit invalidation; deleting the user hash here would discard the
-	// freshly published auth-version floor.
-	if err := model.InvalidateUserTokensCache(user.Id); err != nil {
-		common.SysLog(common.LogText("failed to invalidate tokens cache for user %d: %s", user.Id, err.Error()))
+	// EnableManagedUser already refreshed the token caches after commit.
+	if req.Action != "enable" {
+		if err := model.InvalidateUserTokensCache(user.Id); err != nil {
+			common.SysLog(common.LogText("failed to invalidate tokens cache for user %d: %s", user.Id, err.Error()))
+		}
 	}
 	recordManageAuditFor(c, user.Id, "user.manage", map[string]any{
 		"action":              req.Action,

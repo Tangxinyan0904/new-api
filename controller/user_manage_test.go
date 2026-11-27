@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-redis/redis/v8"
 
@@ -152,6 +153,63 @@ func TestManageUserDisableAdvancesAuthVersionOnceAndRevokesSession(t *testing.T)
 	var session model.UserSession
 	require.NoError(t, db.First(&session, "sid = ?", "managed-disable-session").Error)
 	assert.Equal(t, model.UserSessionStatusRevoked, session.Status)
+}
+
+func TestOrderLimitBanRevokesAccessAndManualEnableStartsANewWindow(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.PaymentOrderWindow{}, &model.TopUp{}, &model.Token{}))
+	t.Setenv("LOG_SQL_DSN", "")
+	require.NoError(t, model.InitLogDB())
+	saved, err := common.Marshal(operation_setting.GetOrderLimit())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, operation_setting.LoadOrderLimit(string(saved))) })
+	require.NoError(t, operation_setting.LoadOrderLimit(`{"enabled":true,"window_minutes":10,"max_orders":5}`))
+
+	server := miniredis.RunT(t)
+	previousRDB := common.RDB
+	common.RDB = redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
+	common.RedisEnabled = true
+	t.Cleanup(func() { _ = common.RDB.Close(); common.RDB = previousRDB })
+	user := model.User{Username: "order-limit-user", Group: "default", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1}
+	require.NoError(t, db.Create(&user).Error)
+	bundle, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "order limit test")
+	require.NoError(t, err)
+	identity, err := service.ParseAccessToken(bundle.AccessToken)
+	require.NoError(t, err)
+	const key = "orderlimitfixturekey"
+	require.NoError(t, db.Create(&model.Token{UserId: user.Id, Key: key, Name: "fixture", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}).Error)
+	router := gin.New()
+	router.GET("/api/usage/token", middleware.TokenAuthReadOnly(), func(c *gin.Context) { c.Status(http.StatusOK) })
+	access := func() int {
+		req := httptest.NewRequest(http.MethodGet, "/api/usage/token", nil)
+		req.Header.Set("Authorization", "Bearer sk-"+key)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w.Code
+	}
+	require.Equal(t, http.StatusOK, access(), "prime the token and user caches")
+	newOrder := func(i int) error {
+		order := model.TopUp{UserId: user.Id, TradeNo: fmt.Sprintf("ORDERLIMIT%d", i), Amount: 1, Money: 1,
+			CreateTime: common.GetTimestamp(), PaymentProvider: model.PaymentProviderEpay, PaymentMethod: "alipay", Status: common.TopUpStatusPending}
+		return order.Insert()
+	}
+	for i := range 5 {
+		require.NoError(t, newOrder(i))
+	}
+	require.Error(t, newOrder(5))
+	assert.Equal(t, http.StatusForbidden, access(), "cached keys cannot use a disabled account")
+	alreadyPaid, err := model.RechargeEpay("ORDERLIMIT0", "alipay", "127.0.0.1")
+	require.NoError(t, err, "a previously created order can still settle")
+	assert.False(t, alreadyPaid)
+	_, _, err = service.ValidateLoginSession(identity)
+	require.Error(t, err)
+	operator, proof := manageUserProof(t, db, service.VerificationOperation{Scope: service.VerificationScopeAdminUserManage, Context: []byte(fmt.Sprintf(`{"user_id":%d,"action":"enable"}`, user.Id))})
+	enabled := performVerifiedManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"enable"}`, user.Id), operator, proof)
+	require.Contains(t, enabled.Body.String(), `"success":true`)
+	require.NoError(t, newOrder(6))
+	assert.Equal(t, http.StatusOK, access())
+	_, _, err = service.ValidateLoginSession(identity)
+	assert.Error(t, err, "manual enable does not revive the pre-ban login session")
 }
 
 func TestManageUserDemoteAdvancesAuthVersionAndRevokesSessionsOnce(t *testing.T) {
