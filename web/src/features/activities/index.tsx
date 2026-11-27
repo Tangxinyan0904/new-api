@@ -16,14 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CircleDot, RotateCw, Ticket } from 'lucide-react'
+import { CircleDot, Gift, RotateCw, Ticket } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
 import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { Progress } from '@/components/ui/progress'
+import { TitledCard } from '@/components/ui/titled-card'
 import { formatPricingAmount } from '@/features/model-pricing/currency'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
@@ -80,16 +82,17 @@ export function WheelActivity({ userId }: { userId: number }) {
   } = wheel.data
   const playable = enabled && pool.length > 0
   return (
-    <div className='mx-auto max-w-5xl space-y-5 pb-6'>
-      <section className='bg-card grid overflow-hidden rounded-2xl border shadow-sm md:grid-cols-[.98fr_1fr]'>
-        <div className='relative isolate flex items-center justify-center overflow-hidden bg-[#193540] px-8 py-10 sm:px-12 md:py-12'>
+    <div className='mx-auto max-w-5xl space-y-5 pb-6 dark:[--wheel-tint:36%]'>
+      <TitledCard
+        title={<h2>{t('Prize wheel')}</h2>}
+        icon={<Gift aria-hidden='true' />}
+        disableHoverEffect
+        contentClassName='grid p-0 sm:p-0 md:grid-cols-[1.1fr_1fr]'
+      >
+        <div className='relative isolate grid min-w-0 place-items-center overflow-hidden bg-linear-to-br from-[#fff2f7] via-[#f8f6ff] to-[#edf7ff] px-6 py-5 md:px-9 md:py-8 dark:from-[#2e2432] dark:via-[#222333] dark:to-[#1b2e40]'>
           <div
             aria-hidden='true'
-            className='pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_40%_35%,#3b666b_0%,transparent_62%)]'
-          />
-          <div
-            aria-hidden='true'
-            className='pointer-events-none absolute size-[34rem] rounded-full border border-[#dae9d8]/10 outline outline-offset-[32px] outline-[#dae9d8]/10'
+            className='pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(#b9acc8_1px,transparent_1px)] bg-size-[16px_16px] opacity-30 dark:opacity-15'
           />
           {playable ? (
             <PrizeWheel
@@ -100,22 +103,23 @@ export function WheelActivity({ userId }: { userId: number }) {
           ) : (
             <CircleDot
               aria-hidden='true'
-              className='size-24 text-[#e9d6a3]/75'
+              className='text-muted-foreground/45 my-8 size-20'
               strokeWidth={1}
             />
           )}
         </div>
-        <div className='flex flex-col justify-center gap-5 p-5 sm:p-8'>
-          <h2 className='text-2xl font-semibold tracking-tight'>
-            {t('Prize wheel')}
-          </h2>
-          <div className='space-y-1'>
-            <div className='text-muted-foreground flex items-center gap-2 text-sm'>
-              <Ticket className='size-4' aria-hidden='true' />
-              {t('Available spins')}
-            </div>
-            <div className='text-4xl font-semibold tabular-nums'>
-              {formatNumber(spins, locale)}
+        <div className='flex min-w-0 flex-col justify-center gap-5 border-t-2 border-dashed border-[#ffd1dc] p-5 sm:p-7 md:border-s-2 md:border-t-0 dark:border-[#3b2d35]'>
+          <div className='flex items-center gap-3'>
+            <IconBadge tone='info' size='title'>
+              <Ticket aria-hidden='true' />
+            </IconBadge>
+            <div className='min-w-0'>
+              <div className='text-muted-foreground text-sm font-medium'>
+                {t('Available spins')}
+              </div>
+              <div className='text-3xl leading-tight font-bold tracking-tight break-all tabular-nums sm:text-4xl'>
+                {formatNumber(spins, locale)}
+              </div>
             </div>
           </div>
           <div className='space-y-2'>
@@ -127,6 +131,7 @@ export function WheelActivity({ userId }: { userId: number }) {
               </span>
             </div>
             <Progress
+              className='[&_[data-slot=progress-indicator]]:rounded-full [&_[data-slot=progress-indicator]]:bg-sky-500 [&_[data-slot=progress-track]]:h-2 [&_[data-slot=progress-track]]:bg-sky-100 dark:[&_[data-slot=progress-track]]:bg-sky-950'
               aria-label={t('Online top-up progress')}
               value={Math.min(progress, threshold)}
               max={threshold}
@@ -160,10 +165,11 @@ export function WheelActivity({ userId }: { userId: number }) {
             </div>
           ) : (
             playable && (
-              <div className='flex flex-wrap gap-2' aria-busy={drawing}>
+              <div className='grid grid-cols-3 gap-2' aria-busy={drawing}>
                 {drawCounts.map((count) => (
                   <Button
                     key={count}
+                    className='min-w-0 px-1 text-xs sm:text-sm'
                     variant={count === 1 ? 'default' : 'outline'}
                     disabled={drawing || spins < count}
                     onClick={() => submit(count)}
@@ -180,7 +186,7 @@ export function WheelActivity({ userId }: { userId: number }) {
             </p>
           )}
         </div>
-      </section>
+      </TitledCard>
       <WheelResults
         pool={pool}
         result={result}

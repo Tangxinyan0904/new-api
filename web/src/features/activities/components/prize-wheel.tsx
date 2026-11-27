@@ -16,8 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Sparkle } from 'lucide-react'
-import { useId } from 'react'
+import { Gift } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { formatPricingAmount } from '@/features/model-pricing/currency'
@@ -35,63 +34,67 @@ export function PrizeWheel(props: {
   reducedMotion: boolean
 }) {
   const { t } = useTranslation()
-  const gradient = useId()
+  const transition = props.reducedMotion
+    ? 'none'
+    : 'transform 2100ms cubic-bezier(.17,.72,.12,1)'
   return (
-    <div className='relative mx-auto aspect-square w-full max-w-[22rem]'>
+    <div className='relative mx-auto aspect-square w-full max-w-64 sm:max-w-72 lg:max-w-80'>
       <svg
         role='img'
         aria-label={t('Prize wheel')}
-        viewBox='0 0 320 320'
-        className='size-full overflow-visible drop-shadow-xl'
+        viewBox='-2 -9 324 332'
+        className='size-full overflow-visible drop-shadow-[0_5px_0_rgba(97,83,124,0.10)]'
       >
-        <defs>
-          <linearGradient id={gradient} x2='0.7' y2='1'>
-            <stop stopColor='#ffedb8' />
-            <stop offset='0.45' stopColor='#c4934c' />
-            <stop offset='0.74' stopColor='#f5d592' />
-            <stop offset='1' stopColor='#ab7334' />
-          </linearGradient>
-        </defs>
-        <circle cx='160' cy='160' r='157' fill={`url(#${gradient})`} />
-        <circle cx='160' cy='160' r='151' fill='#1d333c' />
         <circle
           cx='160'
           cy='160'
-          r='154'
+          r='157'
+          strokeWidth='2.5'
+          className='fill-card stroke-[#efb9cb] dark:stroke-[#675268]'
+        />
+        <circle
+          cx='160'
+          cy='160'
+          r='151'
           fill='none'
-          stroke='#fff0c0'
-          strokeWidth='1.8'
-          strokeDasharray='1.6 12'
+          className='stroke-[#b8cde8] dark:stroke-[#69718d]'
+          strokeWidth='3.5'
+          pathLength='24'
+          strokeDasharray='0.01 0.99'
           strokeLinecap='round'
         />
         <g
           style={{
             transformOrigin: '160px 160px',
             transform: `rotate(${props.rotation}deg)`,
-            transition: props.reducedMotion
-              ? 'none'
-              : 'transform 2100ms cubic-bezier(.17,.72,.12,1)',
+            transition,
           }}
         >
           {props.sectors.map((sector) => {
-            const a = point(sector.start, 147)
-            const b = point(sector.start + sector.sweep, 147)
-            const [x, y] = point(sector.center, 100)
+            const a = point(sector.start, 144)
+            const b = point(sector.start + sector.sweep, 144)
             const amount = formatPricingAmount(sector.amount_usd)
-            // Narrow wedges remain visible; the legend contains every full amount.
+            const fontSize = amount.length > 9 ? 12 : 15
+            // Keep upright labels inside the rim and away from adjacent awards
+            // at every rotation. The legend also lists the narrowest slices.
+            const halfLabel =
+              Math.hypot(amount.length * fontSize * 0.65, fontSize) / 2 + 3
+            const radius = Math.min(99, 141 - halfLabel)
+            const [x, y] = point(sector.center, radius)
             const labelFits =
-              (100 * sector.sweep * Math.PI) / 180 > amount.length * 8 + 8
-            const flip = sector.center > 90 && sector.center < 270
+              radius - halfLabel > 27 &&
+              radius * Math.sin((Math.min(180, sector.sweep) * Math.PI) / 360) >
+                halfLabel
             return (
               <g key={sector.start}>
                 {props.sectors.length === 1 ? (
-                  <circle cx='160' cy='160' r='147' fill={sector.colors[0]} />
+                  <circle cx='160' cy='160' r='144' fill={sector.fill} />
                 ) : (
                   <path
-                    d={`M160 160 L${a[0]} ${a[1]} A147 147 0 ${sector.sweep > 180 ? 1 : 0} 1 ${b[0]} ${b[1]} Z`}
-                    fill={sector.colors[0]}
-                    stroke='#1d333c'
-                    strokeWidth='0.65'
+                    d={`M160 160 L${a[0]} ${a[1]} A144 144 0 ${sector.sweep > 180 ? 1 : 0} 1 ${b[0]} ${b[1]} Z`}
+                    fill={sector.fill}
+                    className='stroke-card'
+                    strokeWidth='2'
                   />
                 )}
                 {labelFits && (
@@ -100,10 +103,13 @@ export function PrizeWheel(props: {
                     y={y}
                     textAnchor='middle'
                     dominantBaseline='central'
-                    transform={`rotate(${sector.center + (flip ? 180 : 0)} ${x} ${y})`}
-                    fill={sector.colors[1]}
-                    fontSize='16'
-                    fontWeight='700'
+                    style={{
+                      transformOrigin: `${x}px ${y}px`,
+                      transform: `rotate(${-props.rotation}deg)`,
+                      transition,
+                    }}
+                    className='fill-[#2c3e50] font-bold tabular-nums dark:fill-[#f1f5f9]'
+                    fontSize={fontSize}
                   >
                     {amount}
                   </text>
@@ -112,29 +118,28 @@ export function PrizeWheel(props: {
             )
           })}
         </g>
+        <circle cx='160' cy='162' r='26' fill='#564165' opacity='.12' />
         <circle
           cx='160'
           cy='160'
-          r='27'
-          fill='#213b46'
-          stroke={`url(#${gradient})`}
-          strokeWidth='5'
-        />
-        <Sparkle
-          x='146'
-          y='146'
-          width='28'
-          height='28'
-          fill='#f7dfab'
-          stroke='#f7dfab'
-          strokeWidth='1'
-        />
-        <path
-          d='M151 2 Q160 -4 169 2 L162 23 Q160 28 158 23 Z'
-          fill='#ffedb8'
-          stroke='#72582f'
+          r='25'
+          className='fill-card stroke-[#f6c4d6] dark:stroke-[#675268]'
           strokeWidth='2'
         />
+        <Gift
+          x='148'
+          y='148'
+          width='24'
+          height='24'
+          className='text-[#bd4f79] dark:text-[#f6aaca]'
+          strokeWidth='1.8'
+        />
+        <path
+          d='M160 -6 C166 -6 170 -2 169 4 Q168 11 161 23 Q160 25 159 23 Q152 11 151 4 C150 -2 154 -6 160 -6Z'
+          className='stroke-card fill-[#f884aa] dark:fill-[#e795b3]'
+          strokeWidth='2.5'
+        />
+        <circle cx='160' cy='2' r='2.5' fill='white' />
       </svg>
     </div>
   )

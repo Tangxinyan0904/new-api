@@ -97,8 +97,8 @@ export function WheelResults({
                   <span className='flex items-center gap-2 font-medium tabular-nums'>
                     <span
                       aria-hidden='true'
-                      className='size-3 rounded-sm border border-black/10'
-                      style={{ backgroundColor: prize.colors[0] }}
+                      className='border-foreground/15 size-3 rounded-full border'
+                      style={{ backgroundColor: prize.fill }}
                     />
                     {formatPricingAmount(prize.amount_usd)}
                   </span>

@@ -75,8 +75,30 @@ it('renders the server balance, precise prize values, odds, and qualifying top-u
   expect(screen.getByText('Top up $37.5 more to earn one spin.')).toBeVisible()
   expect(screen.getByText('25%')).toBeVisible()
   expect(screen.getAllByText('$0.000002').length).toBeGreaterThan(0)
-  expect(screen.getByRole('button', { name: 'Draw ×10' })).toBeEnabled()
+  const batch = screen.getByRole('button', { name: 'Draw ×10' })
+  expect(batch).toBeEnabled()
+  expect(batch.parentElement).toHaveClass('grid-cols-3')
   expect(screen.getByRole('button', { name: 'Draw ×20' })).toBeDisabled()
+})
+
+it('keeps very small prize sectors readable in the legend instead of overlapping labels on the wheel', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: state({
+        prizes: [
+          { amount_usd: 0.123456, weight: 1 },
+          { amount_usd: 2, weight: 999 },
+        ],
+      }),
+    },
+  })
+  showWheel()
+  const wheel = await screen.findByRole('img', { name: 'Prize wheel' })
+  expect(within(wheel).queryByText('$0.123456')).toBeNull()
+  expect(within(wheel).getByText('$2')).toBeVisible()
+  expect(screen.getByText('$0.123456')).toBeVisible()
+  expect(screen.getByText('0.1%')).toBeVisible()
 })
 it('recovers an uncertain batch after remount using the same request, even with zero spins remaining', async () => {
   let current = state()

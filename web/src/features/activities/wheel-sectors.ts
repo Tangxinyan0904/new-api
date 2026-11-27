@@ -19,12 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 import type { WheelPrize } from './api'
 
 const tones = [
-  ['#2c4467', '#fff8e9'],
-  ['#f4cf84', '#3c2e1e'],
-  ['#227b79', '#ffffee'],
-  ['#f2af8c', '#462d31'],
-  ['#575383', '#faf7ff'],
-  ['#8cc8b1', '#153831'],
+  '#74b9f2',
+  '#ff9ebc',
+  '#b29ce8',
+  '#7ccab7',
+  '#fab57d',
+  '#7cd2e9',
 ] as const
 
 export function wheelSectors(prizes: WheelPrize[]) {
@@ -37,7 +37,7 @@ export function wheelSectors(prizes: WheelPrize[]) {
       start,
       sweep,
       center: start + sweep / 2,
-      colors: tones[index % tones.length] ?? tones[0],
+      fill: `color-mix(in oklab, ${tones[index % tones.length]} var(--wheel-tint, 67%), var(--card))`,
     }
     start += sweep
     return sector
