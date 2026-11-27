@@ -269,6 +269,7 @@ async function renderUsersList(emptyInvitation = false) {
             status: 1,
             quota: 1900,
             used_quota: 1100,
+            wheel_spins: 0,
             request_count: 0,
             created_at: Math.floor(Date.now() / 1000) - 86400,
             last_login_at: Math.floor(Date.now() / 1000) - 20,
@@ -318,6 +319,14 @@ async function renderUsersList(emptyInvitation = false) {
 
 it('sends balance sorting to the server and keeps invitation details on two lines', async () => {
   const get = await renderUsersList()
+  const spinsColumn = screen.getByRole('columnheader', { name: 'Wheel spins' })
+  const headers = screen.getAllByRole('columnheader')
+  const userRow = screen.getByRole('row', {
+    name: /long-user-name-for-table-layout/,
+  })
+  expect(
+    within(userRow).getAllByRole('cell')[headers.indexOf(spinsColumn)]
+  ).toHaveTextContent(/^0$/)
   expect(
     screen.getByRole('columnheader', { name: 'User Group' })
   ).toBeInTheDocument()

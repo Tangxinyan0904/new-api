@@ -99,6 +99,7 @@ import {
 } from '../lib'
 import type { User } from '../types'
 import { UserQuotaDialog } from './user-quota-dialog'
+import { UserWheelSpinsControl } from './user-wheel-spins-control'
 import { useUsers } from './users-provider'
 
 type UsersMutateDrawerProps = {
@@ -490,6 +491,18 @@ export function UsersMutateDrawer({
                       </FormItem>
                     )}
                   />
+
+                  {currentRow &&
+                    currentUser &&
+                    currentUser.role >= ROLE.ADMIN &&
+                    (currentUser.role === ROLE.SUPER_ADMIN ||
+                      currentUser.role > currentRow.role) && (
+                      <UserWheelSpinsControl
+                        key={`${currentUser.id}:${currentRow.id}`}
+                        operatorId={currentUser.id}
+                        user={currentRow}
+                      />
+                    )}
 
                   <FormField
                     control={form.control}

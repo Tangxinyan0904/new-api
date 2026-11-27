@@ -24,6 +24,7 @@ import {
   CreditCard,
   FileText,
   FlaskConical,
+  Gift,
   Headset,
   Key,
   LayoutDashboard,
@@ -131,6 +132,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Wallet'),
             url: '/wallet',
             icon: Wallet,
+          },
+          {
+            title: t('Activity Center'),
+            url: '/activities',
+            icon: Gift,
           },
           {
             title: t('Profile'),

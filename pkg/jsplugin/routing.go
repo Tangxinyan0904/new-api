@@ -498,6 +498,7 @@ var reservedRouteNamespaces = []string{
 	"/task-plugins",
 	"/ticket-management",
 	"/tickets",
+	"/activities",
 	"/usage-logs",
 	"/users",
 	"/violations",

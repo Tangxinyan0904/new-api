@@ -87,6 +87,130 @@ func performManageUserRequest(t *testing.T, body string) *httptest.ResponseRecor
 	return performVerifiedManageUserRequest(t, body, service.AuthIdentity{UserID: 9999}, "")
 }
 
+func TestAdminUserListShowsGrantedSpinsIndependentlyOfWallet(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.WheelAccount{}, &model.WheelGrant{}, &model.WheelDraw{}))
+	staff := model.User{Username: "wheel-staff", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, AffCode: "qa-staff"}
+	member := model.User{Username: "wheel-member", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: 800, AffCode: "qa-user"}
+	require.NoError(t, db.Create(&staff).Error)
+	require.NoError(t, db.Create(&member).Error)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("id", staff.Id)
+		c.Set("role", staff.Role)
+		c.Set("username", staff.Username)
+	})
+	router.POST("/api/user/:id/wheel/spins", AddUserWheelSpins)
+	router.GET("/api/user/search", SearchUsers)
+	const request = `{"request_id":"11223344-1122-4011-8822-112233445566","amount":20}`
+	for range 2 {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/user/%d/wheel/spins", member.Id), strings.NewReader(request)))
+		var result struct{ Success bool }
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		require.True(t, result.Success, response.Body.String())
+	}
+	var auditCount int64
+	require.NoError(t, model.LOG_DB.Model(&model.AuditLog{}).Where("action = ?", "user.wheel_spins_add").Count(&auditCount).Error)
+	assert.EqualValues(t, 1, auditCount)
+	_, err := model.AdjustUserQuota(member.Id, staff.Role, "override", 0)
+	require.NoError(t, err)
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/user/search?keyword=wheel-member", nil))
+	var page struct {
+		Success bool
+		Data    struct {
+			Items []struct {
+				ID    int   `json:"id"`
+				Quota int   `json:"quota"`
+				Spins int64 `json:"wheel_spins"`
+			} `json:"items"`
+		}
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &page))
+	require.True(t, page.Success, response.Body.String())
+	require.Len(t, page.Data.Items, 1)
+	assert.Equal(t, member.Id, page.Data.Items[0].ID)
+	assert.Zero(t, page.Data.Items[0].Quota)
+	assert.EqualValues(t, 20, page.Data.Items[0].Spins)
+
+	// The twenty chances still work through the activity-center endpoints.
+	originalConfig, err := common.Marshal(operation_setting.GetWheelConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, operation_setting.LoadWheelConfig(string(originalConfig))) })
+	require.NoError(t, operation_setting.LoadWheelConfig(`{"enabled":true,"prizes":[{"amount_usd":0.25,"weight":1}]}`))
+	userRoutes := router.Group("/api/user", func(c *gin.Context) { c.Set("id", member.Id); c.Set("role", member.Role) })
+	userRoutes.POST("/wheel/draw", DrawActivityWheel)
+	userRoutes.GET("/wheel", GetActivityWheel)
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/user/wheel/draw", strings.NewReader(`{"count":20,"request_id":"6609580b-39ea-4730-b80a-ba8717f56e23"}`)))
+	var batch struct {
+		Success bool
+		Data    model.WheelDraw
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &batch))
+	require.True(t, batch.Success, response.Body.String())
+	assert.Len(t, batch.Data.Rewards, 20)
+	assert.Equal(t, 5.0, batch.Data.TotalUSD)
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/user/wheel", nil))
+	var state struct {
+		Success bool
+		Data    struct {
+			Spins     int64
+			Threshold int `json:"threshold_usd"`
+			History   []model.WheelDraw
+		}
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &state))
+	require.True(t, state.Success, response.Body.String())
+	assert.Zero(t, state.Data.Spins)
+	assert.Equal(t, 50, state.Data.Threshold)
+	require.Len(t, state.Data.History, 1)
+	assert.Equal(t, batch.Data.RequestID, state.Data.History[0].RequestID)
+}
+
+func TestWheelSettingsRejectAnInvalidPoolWithoutReplacingTheActiveOne(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}))
+	saved, err := common.Marshal(operation_setting.GetWheelConfig())
+	require.NoError(t, err)
+	previousUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 500_000
+	previousOptions := common.OptionMap
+	common.OptionMap = map[string]string{}
+	t.Cleanup(func() {
+		common.OptionMap = previousOptions
+		common.QuotaPerUnit = previousUnit
+		require.NoError(t, operation_setting.LoadWheelConfig(string(saved)))
+	})
+	const pool = `{"enabled":true,"prizes":[{"amount_usd":0,"weight":80},{"amount_usd":0.05,"weight":20}]}`
+	require.NoError(t, model.UpdateOption(operation_setting.WheelOptionKey, pool))
+	require.Error(t, model.UpdateOption("QuotaPerUnit", "100.123"), "changing the unit must not invalidate active prizes")
+	for _, invalid := range []string{
+		`{"enabled":true,"prizes":[]}`,
+		`{"enabled":true,"prizes":[{"weight":2}]}`,
+		`{"enabled":true,"prizes":[{"amount_usd":1,"weight":0}]}`,
+		`{"enabled":true,"prizes":[{"amount_usd":-0.01,"weight":2}]}`,
+		`{"enabled":true,"prizes":[{"amount_usd":0.0000001,"weight":2}]}`,
+	} {
+		require.Error(t, model.UpdateOption(operation_setting.WheelOptionKey, invalid))
+	}
+	var stored model.Option
+	require.NoError(t, db.Where(&model.Option{Key: operation_setting.WheelOptionKey}).First(&stored).Error)
+	assert.JSONEq(t, pool, stored.Value)
+	active, err := common.Marshal(operation_setting.GetWheelConfig())
+	require.NoError(t, err)
+	assert.JSONEq(t, pool, string(active))
+	// A follower may load this valid persisted pool before its matching
+	// QuotaPerUnit=1,000,000 option. It must not silently disable the activity.
+	const microPool = `{"enabled":true,"prizes":[{"amount_usd":0.000001,"weight":1}]}`
+	require.Error(t, operation_setting.ValidateWheelConfig(microPool))
+	require.NoError(t, operation_setting.LoadWheelConfig(microPool))
+	assert.True(t, operation_setting.GetWheelConfig().Enabled)
+}
+
 // performVerifiedManageUserRequest drives ManageUser as the root operator from
 // a dashboard login session, carrying the step-up proof status or role changes need.
 func performVerifiedManageUserRequest(t *testing.T, body string, identity service.AuthIdentity, proof string) *httptest.ResponseRecorder {

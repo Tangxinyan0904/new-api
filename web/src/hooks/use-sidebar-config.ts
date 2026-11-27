@@ -54,6 +54,7 @@ const DEFAULT_SIDEBAR_MODULES: SidebarModulesAdminConfig = {
   personal: {
     enabled: true,
     topup: true,
+    activities: true,
     personal: true,
     violations: true,
     security: true,
@@ -112,6 +113,7 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/usage-logs/drawing': { section: 'console', module: 'midjourney' },
   '/usage-logs/task': { section: 'console', module: 'task' },
   '/wallet': { section: 'personal', module: 'topup' },
+  '/activities': { section: 'personal', module: 'activities' },
   '/profile': { section: 'personal', module: 'personal' },
   '/violations': { section: 'personal', module: 'violations' },
   '/security': { section: 'personal', module: 'security' },
