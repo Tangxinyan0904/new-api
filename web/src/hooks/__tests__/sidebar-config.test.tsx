@@ -115,6 +115,7 @@ describe('security sidebar visibility', () => {
         ?.items.map((item) => item.title)
     ).toEqual([
       'Wallet',
+      'Activity Center',
       'Profile',
       'Security & Access',
       'Violation Records',

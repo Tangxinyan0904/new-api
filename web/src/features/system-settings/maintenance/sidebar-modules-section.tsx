@@ -124,6 +124,10 @@ export function SidebarModulesSection({
       },
     },
     personal: {
+      activities: {
+        title: t('Activity Center'),
+        description: t('Prize wheel'),
+      },
       topup: {
         title: t('Wallet'),
         description: t('Top up balance and view billing history.'),

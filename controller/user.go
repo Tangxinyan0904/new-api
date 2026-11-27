@@ -344,11 +344,7 @@ func GetAllUsers(c *gin.Context) {
 		return
 	}
 
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(users)
-
-	common.ApiSuccess(c, pageInfo)
-	return
+	sendAdminUserPage(c, pageInfo, users, total)
 }
 
 func SearchUsers(c *gin.Context) {
@@ -374,10 +370,7 @@ func SearchUsers(c *gin.Context) {
 		return
 	}
 
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(users)
-	common.ApiSuccess(c, pageInfo)
-	return
+	sendAdminUserPage(c, pageInfo, users, total)
 }
 
 func canManageTargetRole(myRole int, targetRole int) bool {
@@ -401,10 +394,15 @@ func GetUser(c *gin.Context) {
 		return
 	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
+	account, err := model.GetWheelAccount(id)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
-		"data":    user,
+		"data":    adminUserWithSpins{User: user, WheelSpins: account.Spins},
 	})
 	return
 }

@@ -103,6 +103,18 @@ export async function getUser(id: number): Promise<ApiResponse<User>> {
   return res.data
 }
 
+export async function addUserWheelSpins(
+  id: number,
+  amount: number,
+  requestId: string
+) {
+  const res = await api.post<ApiResponse>(`/api/user/${id}/wheel/spins`, {
+    amount,
+    request_id: requestId,
+  })
+  return res.data
+}
+
 /**
  * Create a new user. Creating an administrator requires an
  * `admin.user.create` proof.

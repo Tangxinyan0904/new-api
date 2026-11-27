@@ -372,6 +372,7 @@ export type BillingSettings = {
 }
 
 export type OperationsSettings = {
+  activity_wheel: string
   'ticket_setting.admin_email': string
   DefaultCollapseSidebar: boolean
   DemoSiteEnabled: boolean

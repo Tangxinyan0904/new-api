@@ -36,6 +36,7 @@ func AllOption() ([]*Option, error) {
 func InitOptionMap() {
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = make(map[string]string)
+	common.OptionMap[operation_setting.WheelOptionKey] = `{"enabled":false,"prizes":[]}`
 
 	// 添加原有的系统配置
 	common.OptionMap["FileUploadPermission"] = strconv.Itoa(common.FileUploadPermission)
@@ -254,6 +255,18 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == operation_setting.WheelOptionKey {
+		return operation_setting.ValidateWheelConfig(value)
+	}
+	if key == "QuotaPerUnit" {
+		if wheel := operation_setting.GetWheelConfig(); wheel.Enabled {
+			unit, err := strconv.ParseFloat(value, 64)
+			if err != nil {
+				return common.NewMessage("Invalid wheel quota conversion.")
+			}
+			return wheel.ValidateQuotaUnit(unit)
+		}
+	}
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
 	}
@@ -310,6 +323,8 @@ func validateOptionValue(key string, value string) error {
 
 func UpdateOption(key string, value string) error {
 	switch key {
+	case operation_setting.WheelOptionKey:
+		return UpdateOptionsBulk(map[string]string{key: value})
 	case operation_setting.EpaySignTypeOptionKey, operation_setting.EpayMerchantPrivateKeyOptionKey, operation_setting.EpayPlatformPublicKeyOptionKey:
 		// The live gateway must only switch credentials or signing mode after commit.
 		return UpdateOptionsBulk(map[string]string{key: value})
@@ -481,6 +496,9 @@ func updateOptionMap(key string, value string) (err error) {
 	common.OptionMapRWMutex.Lock()
 	defer common.OptionMapRWMutex.Unlock()
 	common.OptionMap[key] = value
+	if key == operation_setting.WheelOptionKey {
+		return operation_setting.LoadWheelConfig(value)
+	}
 	if key == ratio_setting.GroupGroupRatioWalletDisplayOption {
 		return ratio_setting.UpdateGroupGroupRatioWalletDisplayByJSONString(value)
 	}

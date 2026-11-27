@@ -121,6 +121,20 @@ afterEach(() => {
   useAuthStore.getState().auth.reset()
 })
 
+it.each([10, 100])(
+  'only a higher-ranking operator or root can give an administrator wheel spins (viewer role %s)',
+  async (role) => {
+    renderPermissions(role)
+    await screen.findByDisplayValue('Managed admin')
+    const action = screen.queryByRole('button', { name: 'Add wheel spins' })
+    if (role === 100) {
+      expect(action).toBeVisible()
+    } else {
+      expect(action).not.toBeInTheDocument()
+    }
+  }
+)
+
 it.each([undefined, true])(
   'root can save an audit grant or revocation after step-up verification (previous=%s)',
   async (allowed) => {
