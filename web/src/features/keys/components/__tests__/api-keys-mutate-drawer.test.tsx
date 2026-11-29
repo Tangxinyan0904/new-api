@@ -232,7 +232,15 @@ describe('API keys mutate drawer Auto group integration', () => {
     const trigger = getControlByLabel('Group')
     selectComboboxOption(trigger, 'Standard access')
     expect(within(trigger).queryByText('partners group rate')).toBeNull()
-    selectComboboxOption(trigger, 'Priority access')
+    fireEvent.click(trigger)
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'Chinese models and others' })
+    )
+    expect(
+      screen.queryByRole('option', { name: /Automatic routing/ })
+    ).toBeNull()
+    expect(createdPayloads).toHaveLength(0)
+    fireEvent.click(screen.getByRole('option', { name: /Priority access/ }))
     expect(within(trigger).getByText('2x', { selector: 'del' })).toBeVisible()
     expect(within(trigger).getByText('0x')).toBeVisible()
     expect(within(trigger).getByText('partners group rate')).toBeVisible()

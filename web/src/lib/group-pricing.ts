@@ -19,9 +19,18 @@ For commercial licensing, please contact support@quantumnous.com
 const groupCategories = ['Claude', 'GPT', 'Other'] as const
 type GroupCategory = (typeof groupCategories)[number]
 
-const nameOrder = new Intl.Collator(undefined, { numeric: true })
+export const apiKeyGroupCategories = [
+  'GPT',
+  'Claude',
+  'Gemini',
+  'Chinese models and others',
+] as const
+export type ApiKeyGroupCategory = (typeof apiKeyGroupCategories)[number]
 
-function sortableRatio(value: number | string | null | undefined): number {
+const nameOrder = new Intl.Collator(undefined, { numeric: true })
+type GroupRatio = number | string | null | undefined
+
+function sortableRatio(value: GroupRatio): number {
   if (value == null || (typeof value === 'string' && value.trim() === '')) {
     return Infinity
   }
@@ -29,34 +38,61 @@ function sortableRatio(value: number | string | null | undefined): number {
   return Number.isFinite(ratio) ? ratio : Infinity
 }
 
+function apiKeyGroupCategory(groupName: string): ApiKeyGroupCategory {
+  const name = groupName.toLowerCase()
+  if (name.includes('claude')) return 'Claude'
+  if (name.includes('gpt') || name.includes('codex')) return 'GPT'
+  if (name.includes('gemini')) return 'Gemini'
+  return 'Chinese models and others'
+}
+
+function categorizeGroups<T, Category extends string>(
+  items: readonly T[],
+  getName: (item: T) => string,
+  getRatio: (item: T) => GroupRatio,
+  categoryOrder: readonly Category[],
+  getCategory: (groupName: string) => Category
+): { label: Category; items: T[] }[] {
+  const categories = new Map<Category, T[]>()
+  for (const item of items) {
+    const category = getCategory(getName(item))
+    const bucket = categories.get(category)
+    if (bucket) bucket.push(item)
+    else categories.set(category, [item])
+  }
+  return categoryOrder.flatMap((label) => {
+    const bucket = categories.get(label)
+    if (!bucket) return []
+    bucket.sort(
+      (a, b) =>
+        sortableRatio(getRatio(a)) - sortableRatio(getRatio(b)) ||
+        nameOrder.compare(getName(a), getName(b))
+    )
+    return [{ label, items: bucket }]
+  })
+}
+
 export function categorizePricingGroups<T>(
   items: readonly T[],
   getName: (item: T) => string,
-  getRatio: (item: T) => number | string | null | undefined
+  getRatio: (item: T) => GroupRatio
 ): { label: GroupCategory; items: T[] }[] {
-  const categories: Record<GroupCategory, T[]> = {
-    Claude: [],
-    GPT: [],
-    Other: [],
-  }
-  for (const item of items) {
-    const name = getName(item).toLowerCase()
-    if (name.includes('claude')) {
-      categories.Claude.push(item)
-    } else if (name.includes('gpt') || name.includes('codex')) {
-      categories.GPT.push(item)
-    } else {
-      categories.Other.push(item)
-    }
-  }
-  return groupCategories
-    .filter((label) => categories[label].length > 0)
-    .map((label) => ({
-      label,
-      items: categories[label].sort(
-        (a, b) =>
-          sortableRatio(getRatio(a)) - sortableRatio(getRatio(b)) ||
-          nameOrder.compare(getName(a), getName(b))
-      ),
-    }))
+  return categorizeGroups(items, getName, getRatio, groupCategories, (name) => {
+    const category = apiKeyGroupCategory(name)
+    return category === 'Claude' || category === 'GPT' ? category : 'Other'
+  })
+}
+
+export function categorizeApiKeyGroups<T>(
+  items: readonly T[],
+  getName: (item: T) => string,
+  getRatio: (item: T) => GroupRatio
+): { label: ApiKeyGroupCategory; items: T[] }[] {
+  return categorizeGroups(
+    items,
+    getName,
+    getRatio,
+    apiKeyGroupCategories,
+    apiKeyGroupCategory
+  )
 }
