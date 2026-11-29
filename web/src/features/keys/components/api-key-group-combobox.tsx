@@ -17,10 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Check, ChevronsUpDown } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Command,
   CommandEmpty,
@@ -29,13 +30,18 @@ import {
   CommandItem,
   CommandList,
 } from '@/components/ui/command'
+import { Label } from '@/components/ui/label'
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { useMediaQuery } from '@/hooks'
-import { categorizePricingGroups } from '@/lib/group-pricing'
+import {
+  apiKeyGroupCategories,
+  categorizeApiKeyGroups,
+  type ApiKeyGroupCategory,
+} from '@/lib/group-pricing'
 import { cn } from '@/lib/utils'
 
 import {
@@ -72,11 +78,15 @@ export function ApiKeyGroupCombobox({
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [searchValue, setSearchValue] = useState('')
+  const [selectedCategories, setSelectedCategories] = useState<
+    ApiKeyGroupCategory[]
+  >([])
+  const searchInput = useRef<HTMLInputElement>(null)
   const shouldReduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const selectedOption = options.find((option) => option.value === value)
   const isAutoSelected = selectedOption?.value === 'auto'
 
-  const visibleGroups = useMemo(() => {
+  const matchingGroups = useMemo(() => {
     const search = searchValue.trim().toLowerCase()
     const filtered = search
       ? options.filter((option) => {
@@ -90,22 +100,36 @@ export function ApiKeyGroupCombobox({
         })
       : options
     const auto = filtered.find((option) => option.value === 'auto')
-    const categories = categorizePricingGroups(
+    const categories = categorizeApiKeyGroups(
       filtered.filter((option) => option.value !== 'auto'),
       (option) => option.value,
       (option) => option.ratio
     )
     return auto ? [{ label: null, items: [auto] }, ...categories] : categories
   }, [options, searchValue])
+  const visibleGroups = selectedCategories.length
+    ? matchingGroups.filter(
+        (group) =>
+          group.label !== null && selectedCategories.includes(group.label)
+      )
+    : matchingGroups
 
   const handleSelect = (selectedValue: string) => {
     onValueChange(selectedValue)
     setOpen(false)
-    setSearchValue('')
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen) {
+          setSearchValue('')
+          setSelectedCategories([])
+        }
+        setOpen(nextOpen)
+      }}
+    >
       <PopoverTrigger
         render={
           <Button
@@ -165,14 +189,40 @@ export function ApiKeyGroupCombobox({
       <PopoverContent
         className={cn(
           'data-closed:zoom-out-100 data-open:zoom-in-100 data-[side=bottom]:slide-in-from-top-0 data-[side=left]:slide-in-from-right-0 data-[side=right]:slide-in-from-left-0 data-[side=top]:slide-in-from-bottom-0 w-[var(--anchor-width)] overflow-hidden rounded-xl p-0 shadow-lg data-closed:duration-75 data-open:duration-100',
-          compact && 'min-w-[min(16rem,var(--available-width))]'
+          '@container max-h-[var(--available-height)] max-w-[var(--available-width)] gap-0',
+          compact && 'min-w-[min(18rem,var(--available-width))]'
         )}
+        initialFocus={(interaction) =>
+          interaction === 'touch' ? true : searchInput.current
+        }
         onWheel={(event) => event.stopPropagation()}
         onTouchMove={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <Command shouldFilter={false}>
+        <fieldset className='grid min-w-0 shrink-0 grid-cols-2 gap-1 border-b p-2 @min-[30rem]:grid-cols-4'>
+          <legend className='sr-only'>{t('Filter by group category')}</legend>
+          {apiKeyGroupCategories.map((category) => (
+            <Label
+              key={category}
+              className='hover:bg-accent has-data-checked:bg-accent flex min-h-8 cursor-pointer gap-2 rounded-md px-2 py-1 text-xs leading-tight'
+            >
+              <Checkbox
+                checked={selectedCategories.includes(category)}
+                onCheckedChange={(checked) =>
+                  setSelectedCategories((current) =>
+                    checked
+                      ? [...current, category]
+                      : current.filter((item) => item !== category)
+                  )
+                }
+              />
+              {t(category)}
+            </Label>
+          ))}
+        </fieldset>
+        <Command shouldFilter={false} className='min-h-0'>
           <CommandInput
+            ref={searchInput}
             placeholder={t('Search...')}
             value={searchValue}
             onValueChange={setSearchValue}

@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
 
+import { screen } from '@testing-library/react'
 import { afterAll, test } from 'vitest'
 
 import type { ApiKey } from '../../types'
@@ -137,7 +138,7 @@ test('inline group switching sends only group-selection fields', async () => {
               apiKey={apiKey}
               groupOptions={[
                 { value: 'default', label: 'default', desc: 'Default group' },
-                { value: 'vip', label: 'vip', desc: 'Priority group' },
+                { value: 'gemini-vip', label: 'vip', desc: 'Priority group' },
               ]}
             />
           </ApiKeysProvider>
@@ -151,10 +152,11 @@ test('inline group switching sends only group-selection fields', async () => {
   )
   assert.ok(trigger)
   await act(async () => trigger.click())
-  const vipOption = [
-    ...document.querySelectorAll<HTMLElement>('[data-slot="command-item"]'),
-  ].find((candidate) => candidate.textContent?.includes('Priority group'))
-  assert.ok(vipOption)
+  const category = screen.getByRole('checkbox', { name: 'Gemini' })
+  await act(async () => category.click())
+  assert.equal(screen.queryByRole('option', { name: /Default group/ }), null)
+  assert.deepEqual(calls, [])
+  const vipOption = screen.getByRole('option', { name: /Priority group/ })
   await act(async () => {
     vipOption.click()
     await Promise.resolve()
@@ -164,7 +166,7 @@ test('inline group switching sends only group-selection fields', async () => {
     {
       url: '/api/token/17/group',
       data: {
-        group: 'vip',
+        group: 'gemini-vip',
         auto_groups: [],
         cross_group_retry: false,
       },

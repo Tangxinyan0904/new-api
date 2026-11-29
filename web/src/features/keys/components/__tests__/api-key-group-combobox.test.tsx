@@ -128,15 +128,15 @@ test('pins Auto and shows matching families in price order while keyboard search
   expect(within(trigger).getByText('Special ratios')).toBeVisible()
   await user.click(trigger)
   const list = screen.getByRole('listbox')
-  for (const category of ['Claude', 'GPT', 'Other']) {
+  for (const category of ['GPT', 'Claude', 'Chinese models and others']) {
     expect(within(list).getByRole('group', { name: category })).toBeVisible()
   }
   const rows = within(list).getAllByRole('option')
   expect(rows.map((row) => row.getAttribute('data-value'))).toEqual([
     'auto',
-    'Claude-main',
     'gpt-free',
     'GPT-pro',
+    'Claude-main',
     'misc',
   ])
   expect(
@@ -156,6 +156,57 @@ test('pins Auto and shows matching families in price order while keyboard search
   expect(within(list).getByRole('group', { name: 'GPT' })).toBeVisible()
   await user.keyboard('{End}{Enter}')
   expect(onSelect).toHaveBeenCalledWith('GPT-pro')
+})
+
+test('combines checked categories with search and restores all groups when the filter is cleared or reopened', async () => {
+  const user = userEvent.setup()
+  const onSelect = vi.fn()
+  render(
+    <I18nextProvider i18n={i18n}>
+      <ApiKeyGroupCombobox
+        value='auto'
+        onValueChange={onSelect}
+        options={[
+          { value: 'auto', label: 'Automatic route' },
+          { value: 'codex', label: 'Coding route' },
+          { value: 'claude', label: 'Writing route' },
+          { value: 'gemini-pro', label: 'Vision route' },
+          { value: 'deepseek', label: 'Reasoning route' },
+        ]}
+      />
+    </I18nextProvider>
+  )
+  const trigger = getTrigger()
+  await user.click(trigger)
+  for (const name of ['GPT', 'Claude', 'Gemini', 'Chinese models and others']) {
+    expect(screen.getByRole('checkbox', { name })).not.toBeChecked()
+  }
+
+  const gpt = screen.getByRole('checkbox', { name: 'GPT' })
+  const gemini = screen.getByRole('checkbox', { name: 'Gemini' })
+  await user.click(gpt)
+  await user.click(gemini)
+  expect(gpt).toBeChecked()
+  expect(gemini).toBeChecked()
+  expect(screen.getAllByRole('option')).toHaveLength(2)
+  expect(screen.getByRole('option', { name: /Coding route/ })).toBeVisible()
+  expect(screen.getByRole('option', { name: /Vision route/ })).toBeVisible()
+
+  const search = screen.getByPlaceholderText('Search...')
+  await user.type(search, 'writing')
+  expect(screen.queryByRole('option')).toBeNull()
+  expect(screen.getByText('No group found.')).toBeVisible()
+  await user.clear(search)
+  await user.click(gpt)
+  await user.click(gemini)
+  expect(screen.getAllByRole('option')).toHaveLength(5)
+  await user.click(gpt)
+  await user.keyboard('{Escape}')
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  expect(onSelect).not.toHaveBeenCalled()
+  await user.click(trigger)
+  expect(screen.getByRole('checkbox', { name: 'GPT' })).not.toBeChecked()
+  expect(screen.getAllByRole('option')).toHaveLength(5)
 })
 
 describe('API key group combobox Auto effect', () => {
