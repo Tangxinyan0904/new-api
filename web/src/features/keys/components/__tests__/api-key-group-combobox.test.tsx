@@ -16,7 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, test, vi } from 'vitest'
 
@@ -178,9 +184,25 @@ test('combines checked categories with search and restores all groups when the f
   )
   const trigger = getTrigger()
   await user.click(trigger)
-  for (const name of ['GPT', 'Claude', 'Gemini', 'Chinese models and others']) {
-    expect(screen.getByRole('checkbox', { name })).not.toBeChecked()
-  }
+  const filters = within(
+    screen.getByRole('group', { name: 'Filter by group category' })
+  ).getAllByRole('checkbox')
+  expect(filters).toHaveLength(4)
+  await waitFor(() => {
+    for (const [index, name] of [
+      'GPT',
+      'Claude',
+      'Gemini',
+      'Chinese models and others',
+    ].entries()) {
+      const filter = filters[index]
+      expect(filter).toHaveAccessibleName(name)
+      expect(filter).not.toBeChecked()
+      expect(
+        filter.closest('label')?.querySelector('[aria-hidden="true"] svg')
+      ).toBeVisible()
+    }
+  })
 
   const gpt = screen.getByRole('checkbox', { name: 'GPT' })
   const gemini = screen.getByRole('checkbox', { name: 'Gemini' })

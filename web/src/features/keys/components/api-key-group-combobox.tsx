@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, ChevronsUpDown } from 'lucide-react'
+import { Check, ChevronsUpDown, Layers } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -42,6 +42,7 @@ import {
   categorizeApiKeyGroups,
   type ApiKeyGroupCategory,
 } from '@/lib/group-pricing'
+import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
 import {
@@ -49,6 +50,13 @@ import {
   AutoGroupFlowBorder,
   GroupRatioBadge,
 } from './auto-group-visuals'
+
+const categoryIcons = {
+  GPT: getLobeIcon('OpenAI', 16),
+  Claude: getLobeIcon('Claude.Color', 16),
+  Gemini: getLobeIcon('Gemini.Color', 16),
+  'Chinese models and others': <Layers className='size-4' />,
+}
 
 export type ApiKeyGroupOption = {
   value: string
@@ -190,7 +198,7 @@ export function ApiKeyGroupCombobox({
         className={cn(
           'data-closed:zoom-out-100 data-open:zoom-in-100 data-[side=bottom]:slide-in-from-top-0 data-[side=left]:slide-in-from-right-0 data-[side=right]:slide-in-from-left-0 data-[side=top]:slide-in-from-bottom-0 w-[var(--anchor-width)] overflow-hidden rounded-xl p-0 shadow-lg data-closed:duration-75 data-open:duration-100',
           '@container max-h-[var(--available-height)] max-w-[var(--available-width)] gap-0',
-          compact && 'min-w-[min(18rem,var(--available-width))]'
+          compact && 'min-w-[min(20rem,var(--available-width))]'
         )}
         initialFocus={(interaction) =>
           interaction === 'touch' ? true : searchInput.current
@@ -199,13 +207,20 @@ export function ApiKeyGroupCombobox({
         onTouchMove={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <fieldset className='grid min-w-0 shrink-0 grid-cols-2 gap-1 border-b p-2 @min-[30rem]:grid-cols-4'>
+        <fieldset className='grid min-w-0 shrink-0 grid-cols-2 gap-1.5 border-b p-2 @min-[30rem]:grid-cols-4'>
           <legend className='sr-only'>{t('Filter by group category')}</legend>
           {apiKeyGroupCategories.map((category) => (
             <Label
               key={category}
-              className='hover:bg-accent has-data-checked:bg-accent flex min-h-8 cursor-pointer gap-2 rounded-md px-2 py-1 text-xs leading-tight'
+              className='border-border hover:bg-accent has-data-checked:border-primary/50 has-data-checked:bg-primary/5 min-h-8 cursor-pointer gap-1.5 rounded-full border px-2 py-1 text-xs leading-tight'
             >
+              <span
+                aria-hidden='true'
+                className='flex size-4 shrink-0 items-center justify-center'
+              >
+                {categoryIcons[category]}
+              </span>
+              <span className='min-w-0 flex-1'>{t(category)}</span>
               <Checkbox
                 checked={selectedCategories.includes(category)}
                 onCheckedChange={(checked) =>
@@ -216,7 +231,6 @@ export function ApiKeyGroupCombobox({
                   )
                 }
               />
-              {t(category)}
             </Label>
           ))}
         </fieldset>
