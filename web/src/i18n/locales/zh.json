@@ -8472,6 +8472,10 @@
     "Vivid": "鲜艳",
     "Your images will appear here": "生成的图片会显示在这里",
     "Invalid image compression.": "图片压缩率无效。",
-    "Invalid image dimensions.": "图片尺寸无效。"
+    "Invalid image dimensions.": "图片尺寸无效。",
+    "Request URL": "请求 URL",
+    "The selected API address could not be reached. Check its connection and CORS settings.": "无法连接所选 API 地址，请检查网络连接和跨域（CORS）设置。",
+    "The selected API address did not return an image API response.": "所选 API 地址没有返回生图接口响应。",
+    "Use HTTPS to select a different API address.": "如需选择其他 API 地址，请通过 HTTPS 打开本站。"
   }
 }

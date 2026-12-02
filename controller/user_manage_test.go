@@ -1,10 +1,12 @@
 package controller
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -20,7 +22,9 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/go-redis/redis/v8"
 
@@ -29,6 +33,108 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestImageStudioRouteTicket(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	const group = "线路生图"
+	const route = "/pg/images/generations"
+	const ticketEndpoint = "/api/user/image-studio/route-ticket"
+	const target = "https://edge.test/gateway/v1/"
+	const payload = `{"model":"image-model","prompt":"a tree"}`
+	config := console_setting.GetConsoleSetting()
+	previous := *config
+	previousRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		*config = previous
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousRatios))
+	})
+	config.ApiInfoEnabled, config.ApiInfo = true, `[{"url":"https://edge.test/gateway/v1/"}]`
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"线路生图":1}`))
+	member := model.User{Username: "route-member", Group: group, Status: common.UserStatusEnabled, Role: common.RoleCommonUser, AuthVersion: 1, AffCode: "rtimage"}
+	require.NoError(t, db.Create(&member).Error)
+	bundle, err := service.CreateLoginSession(member.Id, "password", "127.0.0.1", "route-test")
+	require.NoError(t, err)
+	engine := gin.New()
+	engine.POST(ticketEndpoint, middleware.UserAuth(), IssueImageStudioRouteTicket)
+	engine.POST(route, middleware.ImageStudioAuth(), func(c *gin.Context) {
+		assert.Equal(t, member.Id, c.GetInt("id"))
+		assert.Equal(t, member.Group, c.GetString("user_group"))
+		assert.Empty(t, c.GetHeader("X-Image-Studio-Ticket"))
+		data, err := c.GetRawData()
+		require.NoError(t, err)
+		assert.Equal(t, payload, string(data))
+		c.Status(http.StatusNoContent)
+	})
+	engine.GET("/api/user/self", middleware.UserAuth(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	issue := func(base, selectedGroup string, want int) string {
+		input, err := common.Marshal(service.ImageStudioRouteRequest{BaseURL: base, Path: route, Group: selectedGroup, BodySHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(payload)))})
+		require.NoError(t, err)
+		req := httptest.NewRequest("POST", ticketEndpoint, strings.NewReader(string(input)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+bundle.AccessToken)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, want, rec.Code)
+		if want != 200 {
+			return ""
+		}
+		var response struct {
+			Data struct {
+				Ticket string `json:"ticket"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+		require.NotEmpty(t, response.Data.Ticket)
+		return response.Data.Ticket
+	}
+	redeem := func(host, selectedGroup, body, ticket string) int {
+		req := httptest.NewRequest("POST", "https://"+host+route+"?group="+url.QueryEscape(selectedGroup), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Image-Studio-Ticket", ticket)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	issue("https://other.test", "线路生图", http.StatusBadRequest)
+	issue(target, "Hidden生图", http.StatusForbidden)
+	ticket := issue(target, group, 200)
+	req := httptest.NewRequest("GET", "/api/user/self", nil)
+	req.Header.Set("X-Image-Studio-Ticket", ticket)
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	assert.Equal(t, 401, rec.Code)
+	assert.Equal(t, 401, redeem("other.test", group, payload, ticket))
+	_, _, err = service.RedeemImageStudioRouteTicket(ticket, "edge.test", "/pg/models/banana:generateContent", group, []byte(payload))
+	assert.ErrorIs(t, err, model.ErrAuthFlowInvalid)
+	assert.Equal(t, 401, redeem("edge.test", "Another生图", payload, ticket))
+	assert.Equal(t, 401, redeem("edge.test", group, payload+" ", ticket))
+	assert.Equal(t, 204, redeem("edge.test", group, payload, ticket))
+	assert.Equal(t, 401, redeem("edge.test", group, payload, ticket))
+
+	overlap := issue(target, group, 200)
+	start := make(chan struct{})
+	outcomes := make(chan error, 2)
+	for range 2 {
+		go func() {
+			<-start
+			_, _, err := service.RedeemImageStudioRouteTicket(overlap, "edge.test", route, group, []byte(payload))
+			outcomes <- err
+		}()
+	}
+	close(start)
+	results := []error{<-outcomes, <-outcomes}
+	assert.ElementsMatch(t, []error{nil, model.ErrAuthFlowConsumed}, results)
+
+	expired := issue(target, group, 200)
+	require.NoError(t, db.Model(&model.AuthFlow{}).Where("user_id = ? AND consumed_at IS NULL", member.Id).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	assert.Equal(t, 401, redeem("edge.test", group, payload, expired))
+	revoked := issue(target, group, 200)
+	config.ApiInfo = "[]"
+	assert.Equal(t, 401, redeem("edge.test", group, payload, revoked))
+	config.ApiInfo = `[{"url":"https://edge.test/gateway/v1/"}]`
+	require.NoError(t, db.Model(&model.UserSession{}).Where("user_id = ?", member.Id).Update("status", model.UserSessionStatusRevoked).Error)
+	assert.Equal(t, 401, redeem("edge.test", group, payload, revoked))
+}
 
 func setupManageUserTestDB(t *testing.T) *gorm.DB {
 	t.Helper()

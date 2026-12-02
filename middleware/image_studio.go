@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -119,7 +120,41 @@ func studioRelayPayload(c *gin.Context, format types.RelayFormat) (string, []byt
 	return modelName, encoded, err
 }
 
-// PrepareImageStudio runs after UserAuth and before rate limiting and channel
+// ImageStudioAuth accepts a dashboard session locally or the one-time grant
+// issued specifically for this image request on a configured gateway.
+func ImageStudioAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		const ticketHeader = "X-Image-Studio-Ticket"
+		tickets := c.Request.Header.Values(ticketHeader)
+		if len(tickets) == 0 {
+			authHelper(c, common.RoleCommonUser)
+			return
+		}
+		c.Request.Header.Del(ticketHeader)
+		if len(tickets) != 1 || len(tickets[0]) != base64.RawURLEncoding.EncodedLen(model.AuthFlowTokenBytes) || c.GetHeader("Authorization") != "" {
+			writeDashboardAuthError(c, service.ErrAuthTokenInvalid)
+			return
+		}
+		reader := http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+		body, err := io.ReadAll(reader)
+		_ = reader.Close()
+		if err != nil {
+			common.ApiErrorStatus(c, invalidRequestStatus(err), common.NewMessage("Invalid parameters"))
+			c.Abort()
+			return
+		}
+		user, identity, err := service.RedeemImageStudioRouteTicket(tickets[0], c.Request.Host, c.Request.URL.Path, c.Query("group"), body)
+		if err != nil || user.Role < common.RoleCommonUser || !validUserInfo(user.Username, user.Role) {
+			writeDashboardAuthError(c, service.ErrAuthTokenInvalid)
+			return
+		}
+		setDashboardAuthContext(c, user, identity, false)
+		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		c.Next()
+	}
+}
+
+// PrepareImageStudio runs after authentication and before rate limiting and channel
 // selection. It uses a virtual token, exactly as the playground does, with
 // the authenticated user's actual funding and the selected group's pricing.
 func PrepareImageStudio(format types.RelayFormat) gin.HandlerFunc {

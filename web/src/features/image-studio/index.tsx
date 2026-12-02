@@ -33,6 +33,7 @@ import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Label } from '@/components/ui/label'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
 import { TitledCard } from '@/components/ui/titled-card'
 import { getUserGroups, getUserModels } from '@/features/playground/api'
@@ -47,6 +48,7 @@ import {
   validCustomSize,
   validCompression,
 } from './parameters'
+import { useStudioRequestURLs } from './request-url'
 
 export function ImageStudio() {
   const { t } = useTranslation()
@@ -66,6 +68,11 @@ function StudioForm({ userID }: { userID: number }) {
   const [group, setGroup] = useState('')
   const [model, setModel] = useState('')
   const [prompt, setPrompt] = useState('')
+  const [selectedURL, setSelectedURL] = useState('')
+  const addresses = useStudioRequestURLs()
+  const requestURL =
+    addresses.find((address) => address.url === selectedURL)?.url ??
+    addresses[0].url
   const [values, setValues] = useState<Record<string, string>>({})
   const groups = useQuery({
     queryKey: ['image-studio', 'groups', userID],
@@ -86,7 +93,13 @@ function StudioForm({ userID }: { userID: number }) {
       submitting.current = false
     },
     mutationFn: () =>
-      generateImages(allowedGroup, activeModel, prompt.trim(), values),
+      generateImages(
+        allowedGroup,
+        activeModel,
+        prompt.trim(),
+        values,
+        requestURL
+      ),
     retry: false,
   })
   const busy = generation.isPending
@@ -146,6 +159,23 @@ function StudioForm({ userID }: { userID: number }) {
         disableHoverEffect
       >
         <form className='space-y-5' onSubmit={submit}>
+          <div className='min-w-0 space-y-2 [&_[data-slot=native-select-wrapper]]:w-full'>
+            <Label htmlFor='studio-request-url'>{t('Request URL')}</Label>
+            <NativeSelect
+              id='studio-request-url'
+              value={requestURL}
+              onChange={(event) => setSelectedURL(event.target.value)}
+              disabled={busy}
+            >
+              {addresses.map((address) => (
+                <NativeSelectOption key={address.url} value={address.url}>
+                  {address.label
+                    ? `${address.label} · ${address.url}`
+                    : address.url}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
           <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2'>
             <div className='min-w-0 space-y-2'>
               <Label htmlFor='studio-group'>{t('Group')}</Label>

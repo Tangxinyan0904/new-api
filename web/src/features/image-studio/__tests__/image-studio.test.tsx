@@ -23,14 +23,17 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 
 import { getUserGroups, getUserModels } from '@/features/playground/api'
 import { api } from '@/lib/api'
+import { STATUS_QUERY_KEY } from '@/lib/status-query'
 
 import { ImageStudio } from '..'
+import * as imageApi from '../api'
 import { readGeneratedImages } from '../api'
 import {
   imageParameters,
   makeImageRequest,
   validCustomSize,
 } from '../parameters'
+import { normalizeStudioBaseURL } from '../request-url'
 
 vi.mock('@/lib/api', () => ({ api: { post: vi.fn() } }))
 vi.mock('@/features/playground/api', () => ({
@@ -73,6 +76,7 @@ describe('image studio', () => {
         mutations: { retry: false },
       },
     })
+    client.setQueryData(STATUS_QUERY_KEY, { api_info: [] })
     render(
       <QueryClientProvider client={client}>
         <ImageStudio />
@@ -112,6 +116,87 @@ describe('image studio', () => {
       expect.objectContaining({ singleUseAuthorization: true })
     )
     client.clear()
+  })
+  it('offers configured request URLs and submits the selected address', async () => {
+    vi.mocked(getUserGroups).mockResolvedValue([
+      { value: '生图', label: '生图', ratio: 1 },
+    ])
+    vi.mocked(getUserModels).mockResolvedValue([
+      { value: 'gpt-image-2', label: 'gpt-image-2' },
+    ])
+    const generate = vi.spyOn(imageApi, 'generateImages').mockResolvedValue([])
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    const jp = 'https://jp.example.test/gateway/v1/'
+    client.setQueryData(STATUS_QUERY_KEY, {
+      api_info_enabled: true,
+      api_info: [
+        { route: 'Main', url: `${window.location.origin}/v1` },
+        { route: 'Japan', url: jp },
+        { route: 'Duplicate', url: 'https://jp.example.test/gateway/' },
+        { route: 'Unsafe', url: 'http://unsafe.example.test' },
+      ],
+    })
+    const user = userEvent.setup()
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <ImageStudio />
+        </QueryClientProvider>
+      )
+      const select = await screen.findByRole('combobox', {
+        name: 'Request URL',
+      })
+      expect(select).toHaveDisplayValue(new RegExp('Main'))
+      expect(
+        screen.getByRole('option', {
+          name: new RegExp('Japan.*jp.example.test'),
+        })
+      ).toBeVisible()
+      expect(
+        screen.queryByRole('option', { name: /Unsafe|Duplicate/ })
+      ).toBeNull()
+      await user.selectOptions(select, jp)
+      await user.click(screen.getByRole('combobox', { name: 'Group' }))
+      await user.click(await screen.findByRole('option', { name: '生图' }))
+      await user.click(await screen.findByRole('combobox', { name: 'Model' }))
+      await user.click(
+        await screen.findByRole('option', { name: 'gpt-image-2' })
+      )
+      await user.type(screen.getByLabelText('Image prompt'), 'A red apple')
+      await user.click(screen.getByRole('button', { name: 'Generate image' }))
+      expect(generate).toHaveBeenCalledWith(
+        '生图',
+        'gpt-image-2',
+        'A red apple',
+        {},
+        jp
+      )
+    } finally {
+      generate.mockRestore()
+      client.clear()
+    }
+  })
+  it('normalizes configured API prefixes and rejects unsafe endpoints', () => {
+    const origin = 'http://localhost:31880'
+    expect(normalizeStudioBaseURL(`${origin}/v1/`, origin)).toBe(origin)
+    expect(
+      normalizeStudioBaseURL('https://jp.example.test/gateway/v1/', origin)
+    ).toBe('https://jp.example.test/gateway')
+    for (const raw of [
+      'http://other.test',
+      'ftp://other.test',
+      '//other.test',
+      'https://user@jp.example.test',
+      'https://@jp.example.test',
+      'https://jp.example.test/gateway/%2e%2e/v1',
+      'http://localhost:31880/proxy/v1',
+      'https://jp.example.test/?a',
+      'https://jp.example.test/#fragment',
+    ]) {
+      expect(normalizeStudioBaseURL(raw, origin)).toBeNull()
+    }
   })
   it('keeps GPT-only settings out of Gemini requests and preserves zero JPEG compression', () => {
     const values = {

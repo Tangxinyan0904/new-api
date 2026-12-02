@@ -123,21 +123,4 @@ export async function fetchPluginSourceText(
   return text
 }
 
-/**
- * SHA-256 of the source bytes, hex encoded. Returns `null` when WebCrypto is
- * unavailable (an insecure-context deployment): the hash is only an early
- * client-side check, the authoritative comparison happens on upload where the
- * server re-hashes the bytes it received.
- */
-export async function computeSourceSha256(
-  source: string
-): Promise<string | null> {
-  if (!globalThis.crypto?.subtle) return null
-  const digest = await globalThis.crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(source)
-  )
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('')
-}
+export { sha256Hex as computeSourceSha256 } from '@/lib/sha256'

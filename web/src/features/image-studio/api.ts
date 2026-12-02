@@ -16,11 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import i18next from 'i18next'
 import { nanoid } from 'nanoid'
 
 import { api } from '@/lib/api'
+import {
+  createServerError,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
+import { sha256Hex } from '@/lib/sha256'
 
 import { isGeminiImageModel, makeImageRequest } from './parameters'
+import { normalizeStudioBaseURL } from './request-url'
 
 export interface StudioImage {
   id: string
@@ -113,12 +120,78 @@ export async function generateImages(
   group: string,
   model: string,
   prompt: string,
-  values: Record<string, string>
+  values: Record<string, string>,
+  baseURL = window.location.origin
 ) {
   const request = makeImageRequest(group, model, prompt, values)
-  const { data } = await api.post<ImageResponse>(request.path, request.body, {
-    singleUseAuthorization: true,
-    timeout: 0,
-  })
+  const base = normalizeStudioBaseURL(baseURL)
+  if (!base) throw createServerError({ message_key: 'Invalid parameters' })
+  if (base === window.location.origin) {
+    const { data } = await api.post<ImageResponse>(request.path, request.body, {
+      singleUseAuthorization: true,
+      timeout: 0,
+    })
+    return readGeneratedImages(data, model, values.output_format)
+  }
+
+  // Keep the user's dashboard bearer on this origin. The other node can redeem
+  // the ticket once, for this payload, group and image generation route only.
+  const body = JSON.stringify(request.body)
+  const hash = await sha256Hex(body)
+  if (!hash)
+    {throw new Error(i18next.t('Use HTTPS to select a different API address.'))}
+  const grant = await api.post<{ success: boolean; data?: { ticket: string } }>(
+    '/api/user/image-studio/route-ticket',
+    {
+      base_url: baseURL,
+      path: request.path.split('?')[0],
+      group,
+      body_sha256: hash,
+    },
+    { singleUseAuthorization: true }
+  )
+  const ticket = requireServerSuccess(grant.data).data?.ticket
+  if (!ticket)
+    {throw new Error(
+      i18next.t(
+        'The selected API address did not return an image API response.'
+      )
+    )}
+  let response: Response
+  try {
+    response = await fetch(base + request.path, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Image-Studio-Ticket': ticket,
+      },
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      body,
+    })
+  } catch {
+    throw new Error(
+      i18next.t(
+        'The selected API address could not be reached. Check its connection and CORS settings.'
+      )
+    )
+  }
+  const data = await response.json().catch(() => null)
+  if (!data || typeof data !== 'object')
+    {throw new Error(
+      i18next.t(
+        'The selected API address did not return an image API response.'
+      )
+    )}
+  if (!response.ok || data.error || data.success === false)
+    {throw createServerError(data, `HTTP ${response.status}`)}
+  if (!('candidates' in data || 'promptFeedback' in data || 'data' in data)) {
+    throw new Error(
+      i18next.t(
+        'The selected API address did not return an image API response.'
+      )
+    )
+  }
   return readGeneratedImages(data, model, values.output_format)
 }

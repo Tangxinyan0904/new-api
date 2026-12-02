@@ -8472,6 +8472,10 @@
     "Vivid": "Vivid",
     "Your images will appear here": "Your images will appear here",
     "Invalid image compression.": "Invalid image compression.",
-    "Invalid image dimensions.": "Invalid image dimensions."
+    "Invalid image dimensions.": "Invalid image dimensions.",
+    "Request URL": "Request URL",
+    "The selected API address could not be reached. Check its connection and CORS settings.": "The selected API address could not be reached. Check its connection and CORS settings.",
+    "The selected API address did not return an image API response.": "The selected API address did not return an image API response.",
+    "Use HTTPS to select a different API address.": "Use HTTPS to select a different API address."
   }
 }
