@@ -92,6 +92,10 @@ export function SidebarModulesSection({
         title: t('Playground'),
         description: t('Experiment with prompts and models in real time.'),
       },
+      image_studio: {
+        title: t('Image studio'),
+        description: t('Generate images with your account balance.'),
+      },
       chat: {
         title: t('Chat'),
         description: t('Access previous conversations and start new ones.'),
@@ -101,10 +105,6 @@ export function SidebarModulesSection({
       detail: {
         title: t('Dashboard'),
         description: t('Aggregated usage metrics and trend charts.'),
-      },
-      image_studio: {
-        title: t('Image studio'),
-        description: t('Generate images with your account balance.'),
       },
       token: {
         title: t('Token management'),

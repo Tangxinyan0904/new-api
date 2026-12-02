@@ -76,6 +76,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: FlaskConical,
           },
           {
+            title: t('Image studio'),
+            url: '/image-studio',
+            icon: ImagePlus,
+          },
+          {
             title: t('Chat'),
             icon: MessageSquare,
             type: 'chat-presets',
@@ -90,11 +95,6 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Overview'),
             url: '/dashboard/overview',
             icon: Activity,
-          },
-          {
-            title: t('Image studio'),
-            url: '/image-studio',
-            icon: ImagePlus,
           },
           {
             title: t('Dashboard'),

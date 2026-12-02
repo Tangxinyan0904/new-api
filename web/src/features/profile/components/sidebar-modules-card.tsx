@@ -31,7 +31,10 @@ import {
 } from '@/components/ui/card'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Switch } from '@/components/ui/switch'
-import { parseSidebarModulesAdmin } from '@/features/system-settings/maintenance/config'
+import {
+  migrateImageStudioPreference,
+  parseSidebarModulesAdmin,
+} from '@/features/system-settings/maintenance/config'
 import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -69,6 +72,11 @@ export function SidebarModulesCard() {
           key: 'playground',
           title: t('Playground'),
           description: t('AI model testing environment'),
+        },
+        {
+          key: 'image_studio',
+          title: t('Image studio'),
+          description: t('Generate images with your account balance.'),
         },
         {
           key: 'chat',
@@ -159,7 +167,7 @@ export function SidebarModulesCard() {
       if (res.data.success && res.data.data?.sidebar_modules) {
         const raw = res.data.data.sidebar_modules
         const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
-        setConfig(parsed)
+        setConfig(migrateImageStudioPreference(parsed))
       } else {
         setConfig({})
       }

@@ -103,13 +103,28 @@ function sidebarFor(admin?: object, user?: object, canConfigure = true) {
   return result
 }
 
-it('places image generation immediately after Overview for existing sidebar configurations', () => {
-  const { result } = sidebarFor({ console: { enabled: true, detail: true } })
-  const titles = result.current
-    .find((group) => group.id === 'general')
-    ?.items.map((item) => item.title)
-  expect(titles?.slice(0, 2)).toEqual(['Overview', 'Image studio'])
+it('places image generation directly below Playground even when the General section is hidden', () => {
+  const { result } = sidebarFor({ console: { enabled: false } })
+  const chat = result.current.find((group) => group.id === 'chat')
+  expect(chat?.items.slice(0, 2).map((item) => item.title)).toEqual([
+    'Playground',
+    'Image studio',
+  ])
 })
+
+it.each([
+  [{ chat: { enabled: false } }, undefined],
+  [{ chat: { image_studio: false } }, undefined],
+  [undefined, { console: { image_studio: false } }],
+])(
+  'honors section and module visibility for image generation',
+  (admin, user) => {
+    const { result } = sidebarFor(admin, user)
+    expect(
+      result.current.flatMap((g) => g.items).map((item) => item.title)
+    ).not.toContain('Image studio')
+  }
+)
 
 describe('security sidebar visibility', () => {
   it('old configurations show Security & Access immediately after Profile and keep API Keys', () => {
