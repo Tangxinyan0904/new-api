@@ -8476,6 +8476,11 @@
     "Request URL": "URL запроса",
     "The selected API address could not be reached. Check its connection and CORS settings.": "Не удалось подключиться к выбранному адресу API. Проверьте соединение и настройки CORS.",
     "The selected API address did not return an image API response.": "Выбранный адрес API не вернул ответ API генерации изображений.",
-    "Use HTTPS to select a different API address.": "Откройте сайт по HTTPS, чтобы выбрать другой адрес API."
+    "Use HTTPS to select a different API address.": "Откройте сайт по HTTPS, чтобы выбрать другой адрес API.",
+    "Switch to current site": "Переключиться на текущий сайт",
+    "The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.": "Выбранный адрес API недоступен (HTTP {{status}}). Проверьте шлюз или повторите попытку позже.",
+    "This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.": "По этому адресу API не удалось подтвердить запрос на генерацию от этого сайта. Убедитесь, что оба узла используют общую основную базу данных и один секрет сеанса.",
+    "This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.": "Этот адрес API не поддерживает маршрутизацию запросов на генерацию изображений. Обновите целевой узел и настройте проксирование путей /pg.",
+    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "Не удалось подготовить маршрут запроса на генерацию изображений. Обновите страницу и проверьте версию сайта."
   }
 }

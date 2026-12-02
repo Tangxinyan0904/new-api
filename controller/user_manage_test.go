@@ -56,6 +56,8 @@ func TestImageStudioRouteTicket(t *testing.T) {
 	require.NoError(t, err)
 	engine := gin.New()
 	engine.POST(ticketEndpoint, middleware.UserAuth(), IssueImageStudioRouteTicket)
+	const capabilityRoute = "/pg/image-studio/capabilities"
+	engine.GET(capabilityRoute, ImageStudioCapabilities)
 	engine.POST(route, middleware.ImageStudioAuth(), func(c *gin.Context) {
 		assert.Equal(t, member.Id, c.GetInt("id"))
 		assert.Equal(t, member.Group, c.GetString("user_group"))
@@ -66,6 +68,7 @@ func TestImageStudioRouteTicket(t *testing.T) {
 		c.Status(http.StatusNoContent)
 	})
 	engine.GET("/api/user/self", middleware.UserAuth(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	var issued service.ImageStudioRouteTicket
 	issue := func(base, selectedGroup string, want int) string {
 		input, err := common.Marshal(service.ImageStudioRouteRequest{BaseURL: base, Path: route, Group: selectedGroup, BodySHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(payload)))})
 		require.NoError(t, err)
@@ -79,12 +82,11 @@ func TestImageStudioRouteTicket(t *testing.T) {
 			return ""
 		}
 		var response struct {
-			Data struct {
-				Ticket string `json:"ticket"`
-			} `json:"data"`
+			Data service.ImageStudioRouteTicket `json:"data"`
 		}
 		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
 		require.NotEmpty(t, response.Data.Ticket)
+		issued = response.Data
 		return response.Data.Ticket
 	}
 	redeem := func(host, selectedGroup, body, ticket string) int {
@@ -98,6 +100,33 @@ func TestImageStudioRouteTicket(t *testing.T) {
 	issue("https://other.test", "线路生图", http.StatusBadRequest)
 	issue(target, "Hidden生图", http.StatusForbidden)
 	ticket := issue(target, group, 200)
+	check := func(host, probe string) string {
+		req := httptest.NewRequest("GET", "https://"+host+capabilityRoute, nil)
+		req.Header.Set("X-Image-Studio-Probe", probe)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var result struct {
+			Data struct {
+				Protocol     string
+				Confirmation string
+			}
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+		assert.Equal(t, "image-studio-route-v1", result.Data.Protocol)
+		return result.Data.Confirmation
+	}
+	require.NotEmpty(t, issued.Confirmation)
+	require.NotEmpty(t, issued.Probe)
+	assert.Empty(t, check("edge.test", ""))
+	assert.Empty(t, check("edge.test", strings.Repeat("0", 64)))
+	assert.Empty(t, check("other.test", issued.Probe))
+	assert.Equal(t, issued.Confirmation, check("edge.test", issued.Probe))
+	originalSecret := common.SessionSecret
+	common.SessionSecret = "independent-staging-secret"
+	assert.NotEqual(t, issued.Confirmation, check("edge.test", issued.Probe))
+	common.SessionSecret = originalSecret
+	assert.Equal(t, 401, redeem("edge.test", group, payload, issued.Probe))
 	req := httptest.NewRequest("GET", "/api/user/self", nil)
 	req.Header.Set("X-Image-Studio-Ticket", ticket)
 	rec := httptest.NewRecorder()
@@ -109,6 +138,7 @@ func TestImageStudioRouteTicket(t *testing.T) {
 	assert.Equal(t, 401, redeem("edge.test", "Another生图", payload, ticket))
 	assert.Equal(t, 401, redeem("edge.test", group, payload+" ", ticket))
 	assert.Equal(t, 204, redeem("edge.test", group, payload, ticket))
+	assert.Empty(t, check("edge.test", issued.Probe))
 	assert.Equal(t, 401, redeem("edge.test", group, payload, ticket))
 
 	overlap := issue(target, group, 200)
@@ -127,6 +157,7 @@ func TestImageStudioRouteTicket(t *testing.T) {
 
 	expired := issue(target, group, 200)
 	require.NoError(t, db.Model(&model.AuthFlow{}).Where("user_id = ? AND consumed_at IS NULL", member.Id).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	assert.Empty(t, check("edge.test", issued.Probe))
 	assert.Equal(t, 401, redeem("edge.test", group, payload, expired))
 	revoked := issue(target, group, 200)
 	config.ApiInfo = "[]"

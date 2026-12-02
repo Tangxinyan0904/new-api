@@ -47,9 +47,9 @@ export function normalizeStudioBaseURL(
 export function useStudioRequestURLs() {
   const { t } = useTranslation()
   const { items } = useApiInfo()
-  const { status } = useStatus()
+  const { status, loading } = useStatus()
   const serverAddress = status?.server_address
-  return useMemo(() => {
+  const addresses = useMemo(() => {
     const origin = window.location.origin
     const options = new Map<string, { url: string; label: string }>()
     const configured =
@@ -76,4 +76,5 @@ export function useStudioRequestURLs() {
     options.delete(origin)
     return [current, ...options.values()]
   }, [items, serverAddress, t])
+  return { addresses, loading }
 }

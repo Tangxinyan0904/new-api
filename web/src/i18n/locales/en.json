@@ -8476,6 +8476,11 @@
     "Request URL": "Request URL",
     "The selected API address could not be reached. Check its connection and CORS settings.": "The selected API address could not be reached. Check its connection and CORS settings.",
     "The selected API address did not return an image API response.": "The selected API address did not return an image API response.",
-    "Use HTTPS to select a different API address.": "Use HTTPS to select a different API address."
+    "Use HTTPS to select a different API address.": "Use HTTPS to select a different API address.",
+    "Switch to current site": "Switch to current site",
+    "The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.": "The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.",
+    "This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.": "This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.",
+    "This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.": "This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.",
+    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "This site could not prepare the image route. Refresh the page and check that this site is up to date."
   }
 }

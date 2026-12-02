@@ -27,7 +27,7 @@ func IssueImageStudioRouteTicket(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
 		return
 	}
-	token, err := service.IssueImageStudioRouteTicket(identity, input)
+	grant, err := service.IssueImageStudioRouteTicket(identity, input)
 	if errors.Is(err, model.ErrAuthFlowInvalid) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return
@@ -36,5 +36,14 @@ func IssueImageStudioRouteTicket(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Database error, please contact the administrator"))
 		return
 	}
-	common.ApiSuccess(c, gin.H{"ticket": token})
+	common.ApiSuccess(c, grant)
+}
+
+func ImageStudioCapabilities(c *gin.Context) {
+	confirmation, err := service.CheckImageStudioRoute(c.Request.Context(), c.Request.Host, c.GetHeader("X-Image-Studio-Probe"))
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"protocol": "image-studio-route-v1", "confirmation": confirmation})
 }

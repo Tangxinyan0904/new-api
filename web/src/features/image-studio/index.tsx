@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useStore } from 'zustand'
 
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
@@ -39,6 +40,7 @@ import { TitledCard } from '@/components/ui/titled-card'
 import { getUserGroups, getUserModels } from '@/features/playground/api'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
+import { createImageStudioDraftStore } from '@/stores/image-studio-draft-store'
 
 import { generateImages } from './api'
 import { ImageResults } from './image-results'
@@ -65,15 +67,13 @@ export function ImageStudio() {
 
 function StudioForm({ userID }: { userID: number }) {
   const { t } = useTranslation()
-  const [group, setGroup] = useState('')
-  const [model, setModel] = useState('')
-  const [prompt, setPrompt] = useState('')
-  const [selectedURL, setSelectedURL] = useState('')
-  const addresses = useStudioRequestURLs()
-  const requestURL =
-    addresses.find((address) => address.url === selectedURL)?.url ??
-    addresses[0].url
-  const [values, setValues] = useState<Record<string, string>>({})
+  const [draftStore] = useState(() => createImageStudioDraftStore(userID))
+  const { draft, update } = useStore(draftStore)
+  const { group, model, prompt, selectedURL, values } = draft
+  const { addresses, loading: loadingURLs } = useStudioRequestURLs()
+  const savedAddress = addresses.find((address) => address.url === selectedURL)
+  const requestURL = savedAddress?.url ?? addresses[0].url
+  const resolvingURL = Boolean(selectedURL && !savedAddress && loadingURLs)
   const groups = useQuery({
     queryKey: ['image-studio', 'groups', userID],
     queryFn: getUserGroups,
@@ -109,19 +109,26 @@ function StudioForm({ userID }: { userID: number }) {
     !supportsCompression(values.output_format) ||
     validCompression(values.compression)
   const ready =
-    !!activeModel && !!prompt.trim() && sizeOK && compressionOK && !busy
+    !!activeModel &&
+    !!prompt.trim() &&
+    sizeOK &&
+    compressionOK &&
+    !busy &&
+    !resolvingURL
   function changeValue(key: string, value: string) {
-    setValues((previous) => {
-      const next = { ...previous, [key]: value }
-      if (
-        key === 'output_format' &&
-        value === 'jpeg' &&
-        next.background === 'transparent'
-      ) {
-        delete next.background
-      }
-      return next
-    })
+    const next = { ...values, [key]: value }
+    if (
+      key === 'output_format' &&
+      value === 'jpeg' &&
+      next.background === 'transparent'
+    ) {
+      delete next.background
+    }
+    update({ values: next })
+  }
+  function changeRequestURL(url: string) {
+    update({ selectedURL: url })
+    if (generation.isError) generation.reset()
   }
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -164,7 +171,7 @@ function StudioForm({ userID }: { userID: number }) {
             <NativeSelect
               id='studio-request-url'
               value={requestURL}
-              onChange={(event) => setSelectedURL(event.target.value)}
+              onChange={(event) => changeRequestURL(event.target.value)}
               disabled={busy}
             >
               {addresses.map((address) => (
@@ -186,11 +193,9 @@ function StudioForm({ userID }: { userID: number }) {
                 disabled={busy}
                 options={groups.data}
                 value={allowedGroup}
-                onValueChange={(v) => {
-                  setGroup(v ?? '')
-                  setModel('')
-                  setValues({})
-                }}
+                onValueChange={(v) =>
+                  update({ group: v ?? '', model: '', values: {} })
+                }
               />
             </div>
             <div className='min-w-0 space-y-2'>
@@ -202,10 +207,7 @@ function StudioForm({ userID }: { userID: number }) {
                 disabled={busy || !allowedGroup || !models.data?.length}
                 options={allowedGroup ? (models.data ?? []) : []}
                 value={activeModel}
-                onValueChange={(v) => {
-                  setModel(v ?? '')
-                  setValues({})
-                }}
+                onValueChange={(v) => update({ model: v ?? '', values: {} })}
               />
               {allowedGroup && models.isFetching && (
                 <span role='status' className='text-muted-foreground text-xs'>
@@ -232,7 +234,7 @@ function StudioForm({ userID }: { userID: number }) {
               className='min-h-32 resize-y'
               value={prompt}
               disabled={busy}
-              onChange={(e) => setPrompt(e.target.value)}
+              onChange={(e) => update({ prompt: e.target.value })}
               placeholder={t('Describe the image you want to create…')}
               required
             />
@@ -261,6 +263,11 @@ function StudioForm({ userID }: { userID: number }) {
             pending={busy}
             error={generation.error}
             images={generation.data}
+            onUseCurrentSite={
+              requestURL !== addresses[0].url
+                ? () => changeRequestURL(addresses[0].url)
+                : undefined
+            }
           />
         </div>
       </TitledCard>

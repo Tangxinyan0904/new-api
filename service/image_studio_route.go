@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -22,6 +23,49 @@ type ImageStudioRouteRequest struct {
 	Path       string `json:"path"`
 	Group      string `json:"group"`
 	BodySHA256 string `json:"body_sha256"`
+}
+
+// Probe is an opaque row locator, not the spendable ticket. Only the issuing
+// node and a destination that can read this flow can calculate Confirmation.
+type ImageStudioRouteTicket struct {
+	Ticket       string `json:"ticket"`
+	Probe        string `json:"probe"`
+	Confirmation string `json:"confirmation"`
+}
+
+func imageStudioRouteConfirmation(flow *model.AuthFlow) string {
+	return common.GenerateHMACWithKey([]byte("image-studio-readiness-v1:"+common.SessionSecret), flow.TokenHash+"|"+flow.Payload)
+}
+
+// CheckImageStudioRoute reads only the live, address-bound flow. It neither
+// consumes the ticket nor returns user information. Actual generation still
+// validates the browser session, body and permissions at redemption.
+func CheckImageStudioRoute(ctx context.Context, host, probe string) (string, error) {
+	if len(probe) != sha256.Size*2 {
+		return "", nil
+	}
+	if _, err := hex.DecodeString(probe); err != nil {
+		return "", nil
+	}
+	origin, err := common.NormalizeOrigin("https://" + host)
+	if err != nil {
+		return "", nil
+	}
+	var flow model.AuthFlow
+	res := model.DB.WithContext(ctx).Select("token_hash", "payload").
+		Where("token_hash = ? AND purpose = ? AND consumed_at IS NULL AND expires_at > ?", probe, imageStudioRoutePurpose, time.Now()).
+		Limit(1).Find(&flow)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return "", res.Error
+	}
+	var grant imageStudioRouteGrant
+	if err := common.UnmarshalJsonStr(flow.Payload, &grant); err != nil {
+		return "", err
+	}
+	if imageStudioRouteOrigin(grant.BaseURL) != origin {
+		return "", nil
+	}
+	return imageStudioRouteConfirmation(&flow), nil
 }
 
 type imageStudioRouteGrant struct {
@@ -58,30 +102,33 @@ func imageStudioRouteOrigin(base string) string {
 	return origin
 }
 
-func IssueImageStudioRouteTicket(identity AuthIdentity, input ImageStudioRouteRequest) (string, error) {
+func IssueImageStudioRouteTicket(identity AuthIdentity, input ImageStudioRouteRequest) (*ImageStudioRouteTicket, error) {
 	input.BaseURL = strings.TrimSpace(input.BaseURL)
 	inputPath, err := url.PathUnescape(input.Path)
 	bodyHash, hashErr := hex.DecodeString(input.BodySHA256)
 	_, personalToken := model.ParseAccessTokenSessionID(identity.SessionID)
 	if personalToken || identity.UserID <= 0 || identity.SessionID == "" || identity.SessionVersion <= 0 || identity.UserAuthVersion <= 0 {
-		return "", model.ErrAuthFlowInvalid
+		return nil, model.ErrAuthFlowInvalid
 	}
 	if err != nil || hashErr != nil || len(bodyHash) != sha256.Size ||
 		imageStudioRouteOrigin(input.BaseURL) == "" || !strings.Contains(input.Group, "生图") ||
 		(inputPath != "/pg/images/generations" && !(strings.HasPrefix(inputPath, "/pg/models/") && strings.HasSuffix(inputPath, ":generateContent"))) {
-		return "", model.ErrAuthFlowInvalid
+		return nil, model.ErrAuthFlowInvalid
 	}
 	input.Path = inputPath
 	input.BodySHA256 = hex.EncodeToString(bodyHash)
 	payload, err := common.Marshal(imageStudioRouteGrant{input, identity})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	token, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
+	token, flow, err := model.CreateAuthFlow(model.AuthFlowCreate{
 		Purpose: imageStudioRoutePurpose, UserId: identity.UserID, SessionId: identity.SessionID,
 		Payload: string(payload), ExpiresAt: time.Now().Add(time.Minute),
 	})
-	return token, err
+	if err != nil {
+		return nil, err
+	}
+	return &ImageStudioRouteTicket{Ticket: token, Probe: flow.TokenHash, Confirmation: imageStudioRouteConfirmation(flow)}, nil
 }
 
 // RedeemImageStudioRouteTicket consumes the exact paid operation once, after

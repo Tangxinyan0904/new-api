@@ -8476,6 +8476,11 @@
     "Request URL": "URL yêu cầu",
     "The selected API address could not be reached. Check its connection and CORS settings.": "Không thể kết nối với địa chỉ API đã chọn. Hãy kiểm tra kết nối và cài đặt CORS.",
     "The selected API address did not return an image API response.": "Địa chỉ API đã chọn không trả về phản hồi từ API tạo ảnh.",
-    "Use HTTPS to select a different API address.": "Hãy mở trang web bằng HTTPS để chọn địa chỉ API khác."
+    "Use HTTPS to select a different API address.": "Hãy mở trang web bằng HTTPS để chọn địa chỉ API khác.",
+    "Switch to current site": "Chuyển sang trang hiện tại",
+    "The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.": "Địa chỉ API đã chọn tạm thời không khả dụng (HTTP {{status}}). Hãy kiểm tra cổng kết nối hoặc thử lại sau.",
+    "This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.": "Địa chỉ API này không xác thực được yêu cầu tạo ảnh của trang hiện tại. Hãy kiểm tra hai nút có dùng chung cơ sở dữ liệu chính và khóa phiên hay không.",
+    "This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.": "Địa chỉ API này chưa hỗ trợ tạo ảnh qua tuyến khác. Hãy cập nhật nút đích và cấu hình proxy để chuyển tiếp các đường dẫn /pg.",
+    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "Trang hiện tại không thể chuẩn bị tuyến tạo ảnh. Hãy tải lại trang và kiểm tra phiên bản của trang."
   }
 }

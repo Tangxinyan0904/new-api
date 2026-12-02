@@ -8476,6 +8476,11 @@
     "Request URL": "請求 URL",
     "The selected API address could not be reached. Check its connection and CORS settings.": "無法連線至所選 API 位址，請檢查網路連線與跨來源（CORS）設定。",
     "The selected API address did not return an image API response.": "所選 API 位址未傳回生圖介面的回應。",
-    "Use HTTPS to select a different API address.": "如需選擇其他 API 位址，請透過 HTTPS 開啟本站。"
+    "Use HTTPS to select a different API address.": "如需選擇其他 API 位址，請透過 HTTPS 開啟本站。",
+    "Switch to current site": "切換至目前網站",
+    "The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.": "所選 API 位址暫時無法使用（HTTP {{status}}）。請檢查閘道或稍後再試。",
+    "This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.": "此 API 位址無法驗證本站的生圖請求。請確認兩個節點共用主資料庫與工作階段密鑰。",
+    "This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.": "此 API 位址尚不支援跨線路生圖。請更新目標節點，並確認反向代理已轉送 /pg 路徑。",
+    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "本站無法準備所選生圖線路。請重新整理頁面，並確認本站已更新。"
   }
 }

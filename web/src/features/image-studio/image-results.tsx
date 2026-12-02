@@ -21,23 +21,39 @@ import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
 import { LoadingState } from '@/components/loading-state'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 
-import type { StudioImage } from './api'
+import { StudioRouteCompatibilityError, type StudioImage } from './api'
 
 export function ImageResults(props: {
   pending: boolean
   error: Error | null
   images?: StudioImage[]
+  onUseCurrentSite?: () => void
 }) {
   const { t } = useTranslation()
   if (props.pending) return <LoadingState message={t('Generating images…')} />
   if (props.error) {
     return (
-      <p role='alert' className='text-destructive break-words'>
-        {getServerErrorMessage(props.error)}
-      </p>
+      <Alert variant='destructive'>
+        <AlertDescription className='break-words'>
+          {getServerErrorMessage(props.error)}
+        </AlertDescription>
+        {props.error instanceof StudioRouteCompatibilityError &&
+          props.onUseCurrentSite && (
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              className='mt-2 w-fit'
+              onClick={props.onUseCurrentSite}
+            >
+              {t('Switch to current site')}
+            </Button>
+          )}
+      </Alert>
     )
   }
   if (!props.images?.length) {

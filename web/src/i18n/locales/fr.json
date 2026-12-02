@@ -8476,6 +8476,11 @@
     "Request URL": "URL de la requête",
     "The selected API address could not be reached. Check its connection and CORS settings.": "Impossible de joindre l’adresse API sélectionnée. Vérifiez la connexion et les paramètres CORS.",
     "The selected API address did not return an image API response.": "L’adresse API sélectionnée n’a pas renvoyé de réponse de l’API de génération d’images.",
-    "Use HTTPS to select a different API address.": "Ouvrez ce site en HTTPS pour choisir une autre adresse API."
+    "Use HTTPS to select a different API address.": "Ouvrez ce site en HTTPS pour choisir une autre adresse API.",
+    "Switch to current site": "Utiliser ce site",
+    "The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.": "L’adresse API sélectionnée est indisponible (HTTP {{status}}). Vérifiez la passerelle ou réessayez plus tard.",
+    "This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.": "Cette adresse API ne peut pas vérifier la requête de génération d’images de ce site. Vérifiez que les deux nœuds utilisent la même base de données principale et le même secret de session.",
+    "This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.": "Cette adresse API ne prend pas en charge le routage des requêtes de génération d’images. Mettez à jour le nœud de destination et configurez le proxy pour transmettre les requêtes /pg.",
+    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "Ce site n’a pas pu préparer le routage de la requête de génération d’images. Actualisez la page et vérifiez que ce site est à jour."
   }
 }

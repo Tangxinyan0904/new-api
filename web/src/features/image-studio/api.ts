@@ -22,6 +22,7 @@ import { nanoid } from 'nanoid'
 import { api } from '@/lib/api'
 import {
   createServerError,
+  getServerErrorStatus,
   requireServerSuccess,
 } from '@/lib/server-error-message'
 import { sha256Hex } from '@/lib/sha256'
@@ -116,6 +117,63 @@ export function readGeneratedImages(
   return images
 }
 
+// Only failures detected before a paid generation POST may offer a safe
+// switch to the current site. A network failure after submission is ambiguous.
+export class StudioRouteCompatibilityError extends Error {}
+
+async function checkStudioRoute(
+  base: string,
+  probe: string,
+  confirmation: string
+) {
+  let response: Response
+  try {
+    response = await fetch(`${base}/pg/image-studio/capabilities`, {
+      method: 'GET',
+      headers: { 'X-Image-Studio-Probe': probe },
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10000),
+    })
+  } catch {
+    throw new StudioRouteCompatibilityError(
+      i18next.t(
+        'The selected API address could not be reached. Check its connection and CORS settings.'
+      )
+    )
+  }
+  if (!response.ok && response.status !== 404 && response.status !== 405) {
+    throw new StudioRouteCompatibilityError(
+      i18next.t(
+        'The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.',
+        { status: response.status }
+      )
+    )
+  }
+  const capability = response.ok
+    ? await response.json().catch(() => null)
+    : null
+  if (
+    capability?.success !== true ||
+    capability?.data?.protocol !== 'image-studio-route-v1'
+  ) {
+    throw new StudioRouteCompatibilityError(
+      i18next.t(
+        'This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.'
+      )
+    )
+  }
+  if (capability.data.confirmation !== confirmation) {
+    throw new StudioRouteCompatibilityError(
+      i18next.t(
+        'This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.'
+      )
+    )
+  }
+}
+
 export async function generateImages(
   group: string,
   model: string,
@@ -138,32 +196,45 @@ export async function generateImages(
   // the ticket once, for this payload, group and image generation route only.
   const body = JSON.stringify(request.body)
   const hash = await sha256Hex(body)
-  if (!hash)
-    {throw new Error(i18next.t('Use HTTPS to select a different API address.'))}
-  const grant = await api.post<{ success: boolean; data?: { ticket: string } }>(
-    '/api/user/image-studio/route-ticket',
-    {
-      base_url: baseURL,
-      path: request.path.split('?')[0],
-      group,
-      body_sha256: hash,
-    },
-    { singleUseAuthorization: true }
-  )
-  const ticket = requireServerSuccess(grant.data).data?.ticket
-  if (!ticket)
-    {throw new Error(
+  if (!hash) {
+    throw new StudioRouteCompatibilityError(
+      i18next.t('Use HTTPS to select a different API address.')
+    )
+  }
+  let issued:
+    | { ticket?: string; probe?: string; confirmation?: string }
+    | undefined
+  try {
+    const grant = await api.post<{ success: boolean; data?: typeof issued }>(
+      '/api/user/image-studio/route-ticket',
+      {
+        base_url: baseURL,
+        path: request.path.split('?')[0],
+        group,
+        body_sha256: hash,
+      },
+      { singleUseAuthorization: true }
+    )
+    issued = requireServerSuccess(grant.data)?.data
+  } catch (error) {
+    const status = getServerErrorStatus(error)
+    if (status !== 404 && status !== 405) throw error
+  }
+  if (!issued?.ticket || !issued.probe || !issued.confirmation) {
+    throw new StudioRouteCompatibilityError(
       i18next.t(
-        'The selected API address did not return an image API response.'
+        'This site could not prepare the image route. Refresh the page and check that this site is up to date.'
       )
-    )}
+    )
+  }
+  await checkStudioRoute(base, issued.probe, issued.confirmation)
   let response: Response
   try {
     response = await fetch(base + request.path, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-Image-Studio-Ticket': ticket,
+        'X-Image-Studio-Ticket': issued.ticket,
       },
       credentials: 'omit',
       redirect: 'error',
@@ -178,14 +249,23 @@ export async function generateImages(
     )
   }
   const data = await response.json().catch(() => null)
-  if (!data || typeof data !== 'object')
-    {throw new Error(
+  if (!response.ok) {
+    const message = i18next.t(
+      'The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.',
+      { status: response.status }
+    )
+    throw createServerError(data, message)
+  }
+  if (!data || typeof data !== 'object') {
+    throw new Error(
       i18next.t(
         'The selected API address did not return an image API response.'
       )
-    )}
-  if (!response.ok || data.error || data.success === false)
-    {throw createServerError(data, `HTTP ${response.status}`)}
+    )
+  }
+  if (data.error || data.success === false) {
+    throw createServerError(data)
+  }
   if (!('candidates' in data || 'promptFeedback' in data || 'data' in data)) {
     throw new Error(
       i18next.t(

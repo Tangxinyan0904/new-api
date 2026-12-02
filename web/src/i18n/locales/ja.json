@@ -8476,6 +8476,11 @@
     "Request URL": "リクエスト URL",
     "The selected API address could not be reached. Check its connection and CORS settings.": "選択した API アドレスに接続できません。接続状況と CORS 設定を確認してください。",
     "The selected API address did not return an image API response.": "選択した API アドレスから画像生成 API の応答がありませんでした。",
-    "Use HTTPS to select a different API address.": "別の API アドレスを選択するには、このサイトを HTTPS で開いてください。"
+    "Use HTTPS to select a different API address.": "別の API アドレスを選択するには、このサイトを HTTPS で開いてください。",
+    "Switch to current site": "現在のサイトに切り替える",
+    "The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.": "選択した API アドレスを利用できません（HTTP {{status}}）。ゲートウェイを確認するか、しばらくしてからお試しください。",
+    "This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.": "この API アドレスではこのサイトの画像生成リクエストを検証できません。両方のノードが同じメインデータベースとセッションシークレットを使っているか確認してください。",
+    "This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.": "この API アドレスは別経路からの画像生成に対応していません。接続先ノードを更新し、リバースプロキシで /pg を転送してください。",
+    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "このサイトで画像生成の経路を準備できませんでした。ページを再読み込みし、サイトが最新版か確認してください。"
   }
 }

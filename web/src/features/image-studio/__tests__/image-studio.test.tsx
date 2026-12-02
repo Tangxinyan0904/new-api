@@ -24,6 +24,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { getUserGroups, getUserModels } from '@/features/playground/api'
 import { api } from '@/lib/api'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
+import { createImageStudioDraftStore } from '@/stores/image-studio-draft-store'
 
 import { ImageStudio } from '..'
 import * as imageApi from '../api'
@@ -43,13 +44,117 @@ vi.mock('@/features/playground/api', () => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
+let signedInUserID = 1
 vi.mock('@/stores/auth-store', () => ({
   useAuthStore: (select: (s: { auth: { user: { id: number } } }) => number) =>
-    select({ auth: { user: { id: 1 } } }),
+    select({ auth: { user: { id: signedInUserID } } }),
 }))
 
 describe('image studio', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    signedInUserID = 1
+    window.localStorage.clear()
+  })
+  it('recovers from damaged drafts and discards obsolete model parameters', () => {
+    const key = 'image-studio-draft:v1:1'
+    window.localStorage.setItem(key, '{')
+    const empty = createImageStudioDraftStore(1).getState().draft
+    expect(empty.prompt).toBe('')
+    expect(empty.values).toEqual({})
+
+    window.localStorage.setItem(
+      key,
+      JSON.stringify({
+        model: 'gpt-image-2',
+        prompt: 'Draft',
+        values: {
+          quality: 'high',
+          size: 'obsolete',
+          background: 'transparent',
+          output_format: 'jpeg',
+          compression: '0',
+          ticket: 'discard',
+        },
+        images: ['discard'],
+      })
+    )
+    const restored = createImageStudioDraftStore(1).getState().draft
+    expect(restored).toEqual({
+      group: '',
+      selectedURL: '',
+      prompt: 'Draft',
+      model: 'gpt-image-2',
+      values: { quality: 'high', output_format: 'jpeg', compression: '0' },
+    })
+  })
+  it('restores the signed-in user’s draft after navigation and reload without generating again', async () => {
+    const jp = 'https://jp.example.test'
+    const groups = [{ value: '生图 A', label: '生图 A', ratio: 1 }]
+    const models = [{ value: 'gpt-image-2', label: 'gpt-image-2' }]
+    vi.mocked(getUserGroups).mockResolvedValue(groups)
+    vi.mocked(getUserModels).mockResolvedValue(models)
+    function mount() {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+      })
+      client.setQueryData(STATUS_QUERY_KEY, {
+        api_info: [{ route: 'Japan', url: jp }],
+      })
+      const view = render(
+        <QueryClientProvider client={client}>
+          <ImageStudio />
+        </QueryClientProvider>
+      )
+      return () => {
+        view.unmount()
+        client.clear()
+      }
+    }
+    const user = userEvent.setup()
+    let leave = mount()
+    await user.selectOptions(await screen.findByLabelText('Request URL'), jp)
+    await user.click(screen.getByRole('combobox', { name: 'Group' }))
+    await user.click(await screen.findByRole('option', { name: '生图 A' }))
+    await user.click(screen.getByRole('combobox', { name: 'Model' }))
+    await user.click(await screen.findByRole('option', { name: 'gpt-image-2' }))
+    await user.selectOptions(screen.getByLabelText('Image quality'), 'high')
+    await user.type(screen.getByLabelText('Image prompt'), 'Skyline at dawn')
+    leave()
+
+    signedInUserID = 2
+    leave = mount()
+    expect(await screen.findByLabelText('Image prompt')).toHaveValue('')
+    expect(screen.getByRole('combobox', { name: 'Model' })).toBeDisabled()
+    expect(screen.getByLabelText('Request URL')).toHaveValue(
+      window.location.origin
+    )
+    leave()
+
+    signedInUserID = 1
+    leave = mount()
+    expect(await screen.findByLabelText('Image prompt')).toHaveValue(
+      'Skyline at dawn'
+    )
+    expect(screen.getByLabelText('Request URL')).toHaveValue(jp)
+    expect(await screen.findByLabelText('Image quality')).toHaveValue('high')
+    expect(screen.getByRole('button', { name: 'Generate image' })).toBeEnabled()
+    expect(api.post).not.toHaveBeenCalled()
+    leave()
+
+    vi.mocked(getUserGroups).mockResolvedValue([
+      { value: '新的生图', label: '新的生图', ratio: 1 },
+    ])
+    leave = mount()
+    expect(await screen.findByLabelText('Image prompt')).toHaveValue(
+      'Skyline at dawn'
+    )
+    expect(screen.getByRole('combobox', { name: 'Model' })).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Generate image' })
+    ).toBeDisabled()
+    leave()
+  })
   it('offers only entitled image groups, then their models, and submits using the site session', async () => {
     vi.mocked(getUserGroups).mockResolvedValue([
       { value: 'VIP', label: 'VIP', desc: '生图', ratio: 1 },

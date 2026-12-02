@@ -22,14 +22,42 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 
-import { generateImages } from '../api'
+import { generateImages, StudioRouteCompatibilityError } from '../api'
 
 vi.mock('@/lib/api', () => ({ api: { post: vi.fn() } }))
-vi.mock('i18next', () => ({ default: { t: (key: string) => key } }))
+vi.mock('i18next', () => ({
+  default: {
+    t: (key: string, vars?: { status: number }) =>
+      key.replace('{{status}}', String(vars?.status ?? '')),
+  },
+}))
 
 const remote = 'https://region.example.test/gateway/v1/'
 const local = () => window.location.origin
 const group = '生图 A'
+const grant = {
+  ticket: 'one-time-fixture',
+  probe: 'lookup-fixture',
+  confirmation: 'paired-fixture',
+}
+function compatible() {
+  return Response.json({
+    success: true,
+    data: {
+      protocol: 'image-studio-route-v1',
+      confirmation: grant.confirmation,
+    },
+  })
+}
+function remoteGeneration() {
+  return generateImages(
+    group,
+    'gpt-image-2',
+    'private image prompt',
+    {},
+    remote
+  )
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -61,19 +89,21 @@ it('keeps normal session authentication only on the current gateway', async () =
 
 it('posts the exact authorized payload through the selected prefix without any login credentials', async () => {
   vi.mocked(api.post).mockResolvedValue({
-    data: { success: true, data: { ticket: 'one-time-fixture' } },
+    data: { success: true, data: grant },
   })
-  vi.mocked(fetch).mockResolvedValue(
-    Response.json({
-      candidates: [
-        {
-          content: {
-            parts: [{ inlineData: { mimeType: 'image/png', data: 'aA==' } }],
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(compatible())
+    .mockResolvedValueOnce(
+      Response.json({
+        candidates: [
+          {
+            content: {
+              parts: [{ inlineData: { mimeType: 'image/png', data: 'aA==' } }],
+            },
           },
-        },
-      ],
-    })
-  )
+        ],
+      })
+    )
   const images = await generateImages(
     group,
     'google/banana-pro',
@@ -81,7 +111,22 @@ it('posts the exact authorized payload through the selected prefix without any l
     {},
     remote
   )
-  const [destination, options] = vi.mocked(fetch).mock.calls[0]
+  const [probeCall, [destination, options]] = vi.mocked(fetch).mock.calls
+  expect(probeCall[0]).toBe(
+    'https://region.example.test/gateway/pg/image-studio/capabilities'
+  )
+  expect(probeCall[1]).toMatchObject({
+    method: 'GET',
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+  })
+  expect(probeCall[1]?.headers).toEqual({ 'X-Image-Studio-Probe': grant.probe })
+  expect(probeCall[1]?.body).toBeUndefined()
+  expect(JSON.stringify(probeCall)).not.toContain(grant.confirmation)
+  expect(JSON.stringify(probeCall)).not.toContain(grant.ticket)
+
   const body = String(options?.body)
   expect(JSON.parse(body).contents[0].parts[0].text).toBe('明月')
   expect(api.post).toHaveBeenCalledTimes(1)
@@ -120,12 +165,104 @@ it('does not submit after a rejected ticket and does not resubmit after an ambig
   ).rejects.toThrow('unlisted route')
   expect(fetch).not.toHaveBeenCalled()
   vi.mocked(api.post).mockResolvedValueOnce({
-    data: { success: true, data: { ticket: 'one-time-fixture' } },
+    data: { success: true, data: grant },
   })
-  vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
-  await expect(
-    generateImages(group, 'gpt-image-2', 'test', {}, remote)
-  ).rejects.toThrow('The selected API address could not be reached')
-  expect(fetch).toHaveBeenCalledTimes(1)
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(compatible())
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  const error = await remoteGeneration().catch((error: unknown) => error)
+  expect(error).toBeInstanceOf(Error)
+  expect(error).not.toBeInstanceOf(StudioRouteCompatibilityError)
+  expect(fetch).toHaveBeenCalledTimes(2)
   expect(api.post).toHaveBeenCalledTimes(2)
+})
+
+it('identifies an outdated issuer before contacting the selected URL', async () => {
+  vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 404 } })
+  const error = await remoteGeneration().catch((e) => e)
+  expect(error).toBeInstanceOf(StudioRouteCompatibilityError)
+  expect(error.message).toContain('This site could not prepare the image route')
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each([
+  [
+    'retired route',
+    () => new Response(null, { status: 404 }),
+    'Update the destination node',
+  ],
+  [
+    'SPA fallback',
+    () => new Response('<html>index</html>'),
+    'Update the destination node',
+  ],
+  [
+    'method unavailable',
+    () => new Response(null, { status: 405 }),
+    'Update the destination node',
+  ],
+  ['busy gateway', () => new Response('busy', { status: 503 }), 'HTTP 503'],
+  ['rate limited', () => new Response('busy', { status: 429 }), 'HTTP 429'],
+  [
+    'independent account deployment',
+    () =>
+      Response.json({
+        success: true,
+        data: {
+          protocol: 'image-studio-route-v1',
+          confirmation: 'other-signature',
+        },
+      }),
+    'share the main database',
+  ],
+])(
+  'blocks %s before sending any paid POST or sensitive input',
+  async (_, reply, message) => {
+    vi.mocked(api.post).mockResolvedValue({
+      data: { success: true, data: grant },
+    })
+    vi.mocked(fetch).mockResolvedValueOnce(reply())
+    const result = await remoteGeneration().catch((e) => e)
+    expect(result).toBeInstanceOf(StudioRouteCompatibilityError)
+    expect(result.message).toContain(message)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const [url, options] = vi.mocked(fetch).mock.calls[0]
+    expect(options?.method).toBe('GET')
+    expect(options?.body).toBeUndefined()
+    expect(JSON.stringify([url, options])).not.toContain(grant.ticket)
+  }
+)
+
+it('preserves the upstream error after a successful route check', async () => {
+  vi.mocked(api.post).mockResolvedValue({
+    data: { success: true, data: grant },
+  })
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(compatible())
+    .mockResolvedValueOnce(
+      Response.json(
+        { error: { message: 'upstream quota exhausted' } },
+        { status: 429 }
+      )
+    )
+  const error = await remoteGeneration().catch((e) => e)
+  expect(error).toBeInstanceOf(Error)
+  expect(error).not.toBeInstanceOf(StudioRouteCompatibilityError)
+  expect(error.message).toBe('upstream quota exhausted')
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('reports a non-JSON upstream HTTP error with its status and no fallback', async () => {
+  vi.mocked(api.post).mockResolvedValue({
+    data: { success: true, data: grant },
+  })
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(compatible())
+    .mockResolvedValueOnce(
+      new Response('<html>bad gateway</html>', { status: 502 })
+    )
+  const error = await remoteGeneration().catch((e) => e)
+  expect(error).not.toBeInstanceOf(StudioRouteCompatibilityError)
+  expect(error.message).toContain('HTTP 502')
+  expect(fetch).toHaveBeenCalledTimes(2)
 })

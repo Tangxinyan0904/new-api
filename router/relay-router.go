@@ -65,6 +65,7 @@ func SetRelayRouter(router *gin.Engine) {
 	playgroundRouter.Use(middleware.RouteTag("relay"))
 	playgroundRouter.Use(middleware.SystemPerformanceCheck())
 	{
+		playgroundRouter.GET("/image-studio/capabilities", middleware.DisableCache(), middleware.GlobalAPIRateLimit(), controller.ImageStudioCapabilities)
 		playgroundRouter.POST("/chat/completions", middleware.UserAuth(), middleware.Distribute(), controller.Playground)
 		playgroundRouter.POST("/images/generations", middleware.ImageStudioAuth(), middleware.PrepareImageStudio(types.RelayFormatOpenAIImage), middleware.ModelRequestRateLimit(),
 			middleware.RouteTaskPluginEndpoint(), middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(), relayOpenAIImageEndpoint)
