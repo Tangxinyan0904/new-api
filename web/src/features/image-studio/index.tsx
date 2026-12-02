@@ -1,0 +1,239 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useMutation, useQuery } from '@tanstack/react-query'
+import {
+  Aperture,
+  Image as ImageIcon,
+  Loader2,
+  WandSparkles,
+} from 'lucide-react'
+import { useRef, useState, type FormEvent } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
+import { SectionPageLayout } from '@/components/layout'
+import { LoadingState } from '@/components/loading-state'
+import { Button } from '@/components/ui/button'
+import { Combobox } from '@/components/ui/combobox'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { TitledCard } from '@/components/ui/titled-card'
+import { getUserGroups, getUserModels } from '@/features/playground/api'
+import { getServerErrorMessage } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
+
+import { generateImages } from './api'
+import { ImageResults } from './image-results'
+import { ModelSettings } from './model-settings'
+import {
+  supportsCompression,
+  validCustomSize,
+  validCompression,
+} from './parameters'
+
+export function ImageStudio() {
+  const { t } = useTranslation()
+  const userID = useAuthStore((s) => s.auth.user?.id)
+  return (
+    <SectionPageLayout>
+      <SectionPageLayout.Title>{t('Image studio')}</SectionPageLayout.Title>
+      <SectionPageLayout.Content>
+        {userID != null && <StudioForm key={userID} userID={userID} />}
+      </SectionPageLayout.Content>
+    </SectionPageLayout>
+  )
+}
+
+function StudioForm({ userID }: { userID: number }) {
+  const { t } = useTranslation()
+  const [group, setGroup] = useState('')
+  const [model, setModel] = useState('')
+  const [prompt, setPrompt] = useState('')
+  const [values, setValues] = useState<Record<string, string>>({})
+  const groups = useQuery({
+    queryKey: ['image-studio', 'groups', userID],
+    queryFn: getUserGroups,
+    select: (list) => list.filter((g) => g.value.includes('生图')),
+  })
+  const allowedGroup = groups.data?.some((g) => g.value === group) ? group : ''
+  const models = useQuery({
+    queryKey: ['image-studio', 'models', userID, allowedGroup],
+    queryFn: () => getUserModels(allowedGroup),
+    enabled: !!allowedGroup,
+  })
+  const activeModel =
+    allowedGroup && models.data?.some((m) => m.value === model) ? model : ''
+  const submitting = useRef(false)
+  const generation = useMutation({
+    onSettled: () => {
+      submitting.current = false
+    },
+    mutationFn: () =>
+      generateImages(allowedGroup, activeModel, prompt.trim(), values),
+    retry: false,
+  })
+  const busy = generation.isPending
+  const custom = values.size === 'custom'
+  const sizeOK = !custom || validCustomSize(values.customSize ?? '')
+  const compressionOK =
+    !supportsCompression(values.output_format) ||
+    validCompression(values.compression)
+  const ready =
+    !!activeModel && !!prompt.trim() && sizeOK && compressionOK && !busy
+  function changeValue(key: string, value: string) {
+    setValues((previous) => {
+      const next = { ...previous, [key]: value }
+      if (
+        key === 'output_format' &&
+        value === 'jpeg' &&
+        next.background === 'transparent'
+      ) {
+        delete next.background
+      }
+      return next
+    })
+  }
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    if (ready && !submitting.current) {
+      submitting.current = true
+      generation.mutate()
+    }
+  }
+  if (groups.isPending) return <LoadingState />
+  if (groups.isError) {
+    return (
+      <ErrorState
+        description={getServerErrorMessage(groups.error)}
+        onRetry={() => void groups.refetch()}
+      />
+    )
+  }
+  if (!groups.data.length) {
+    return (
+      <EmptyState
+        icon={ImageIcon}
+        title={t('No image generation groups available')}
+        description={t(
+          'Ask an administrator for access to a group with 生图 in its name.'
+        )}
+        bordered
+      />
+    )
+  }
+  return (
+    <div className='mx-auto grid w-full max-w-6xl items-start gap-5 pb-6 lg:grid-cols-[minmax(20rem,0.9fr)_minmax(0,1.1fr)]'>
+      <TitledCard
+        title={t('Generation settings')}
+        icon={<WandSparkles />}
+        disableHoverEffect
+      >
+        <form className='space-y-5' onSubmit={submit}>
+          <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2'>
+            <div className='min-w-0 space-y-2'>
+              <Label htmlFor='studio-group'>{t('Group')}</Label>
+              <Combobox
+                id='studio-group'
+                aria-label={t('Group')}
+                placeholder={t('Select a group')}
+                disabled={busy}
+                options={groups.data}
+                value={allowedGroup}
+                onValueChange={(v) => {
+                  setGroup(v ?? '')
+                  setModel('')
+                  setValues({})
+                }}
+              />
+            </div>
+            <div className='min-w-0 space-y-2'>
+              <Label htmlFor='studio-model'>{t('Model')}</Label>
+              <Combobox
+                id='studio-model'
+                aria-label={t('Model')}
+                placeholder={t('Select model')}
+                disabled={busy || !allowedGroup || !models.data?.length}
+                options={allowedGroup ? (models.data ?? []) : []}
+                value={activeModel}
+                onValueChange={(v) => {
+                  setModel(v ?? '')
+                  setValues({})
+                }}
+              />
+              {allowedGroup && models.isFetching && (
+                <span role='status' className='text-muted-foreground text-xs'>
+                  {t('Loading...')}
+                </span>
+              )}
+              {allowedGroup && models.isSuccess && !models.data.length && (
+                <span role='status' className='text-xs'>
+                  {t('No models available')}
+                </span>
+              )}
+            </div>
+          </div>
+          {allowedGroup && models.isError && (
+            <ErrorState
+              description={getServerErrorMessage(models.error)}
+              onRetry={() => void models.refetch()}
+            />
+          )}
+          <div className='space-y-2'>
+            <Label htmlFor='studio-prompt'>{t('Image prompt')}</Label>
+            <Textarea
+              id='studio-prompt'
+              className='min-h-32 resize-y'
+              value={prompt}
+              disabled={busy}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder={t('Describe the image you want to create…')}
+              required
+            />
+          </div>
+          {activeModel && (
+            <ModelSettings
+              model={activeModel}
+              values={values}
+              disabled={busy}
+              onChange={changeValue}
+            />
+          )}
+          <Button type='submit' className='w-full' disabled={!ready}>
+            {busy ? <Loader2 className='animate-spin' /> : <WandSparkles />}
+            {busy ? t('Generating images…') : t('Generate image')}
+          </Button>
+        </form>
+      </TitledCard>
+      <TitledCard
+        title={t('Generated images')}
+        icon={<Aperture />}
+        disableHoverEffect
+      >
+        <div aria-live='polite' aria-busy={busy}>
+          <ImageResults
+            pending={busy}
+            error={generation.error}
+            images={generation.data}
+          />
+        </div>
+      </TitledCard>
+    </div>
+  )
+}

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -49,6 +49,7 @@ import {
   type UpstreamBillingFormValues,
 } from '../lib/upstream-billing-form'
 import type { ChannelCostChannel, ChannelUpstreamBillingInput } from '../types'
+import { UpstreamAccountFields } from './upstream-account-fields'
 
 function formValues(channel: ChannelCostChannel): UpstreamBillingFormValues {
   const billing = channel.upstream_billing
@@ -57,7 +58,14 @@ function formValues(channel: ChannelCostChannel): UpstreamBillingFormValues {
     usd_rate: billing?.usd_rate ?? 1,
     upstream_user_id: channel.newapi_login?.upstream_user_id ?? 0,
     access_token: '',
-    access_token_set: channel.newapi_login !== null,
+    access_token_set: Boolean(channel.newapi_login),
+    auth_method: billing?.auth_method ?? 'token',
+    username: '',
+    password: '',
+    saved_password_kind:
+      billing?.auth_method === 'password' && billing.has_password
+        ? billing.kind
+        : null,
   }
 }
 
@@ -75,12 +83,13 @@ export function UpstreamBillingDialog(props: {
 }) {
   const { t, i18n } = useTranslation()
   const formId = useId()
-  const [saving, setSaving] = useState(false)
   const form = useForm<UpstreamBillingFormValues>({
     resolver: zodResolver(upstreamBillingFormSchema),
     defaultValues: formValues(props.channel),
   })
   const kind = useWatch({ control: form.control, name: 'kind' })
+  const authMethod = useWatch({ control: form.control, name: 'auth_method' })
+  const saving = form.formState.isSubmitting
   const kindItems = [
     { value: 'none', label: t('Cost ratio (no upstream bill)') },
     { value: 'sub2api', label: 'sub2api' },
@@ -96,14 +105,23 @@ export function UpstreamBillingDialog(props: {
   }, [form, props.channel, props.open])
 
   const submit = async (values: UpstreamBillingFormValues) => {
-    setSaving(true)
-    const saved = await props.onSave({
-      kind: values.kind === 'none' ? '' : values.kind,
-      usd_rate: values.usd_rate,
-      upstream_user_id: values.upstream_user_id,
-      access_token: values.access_token,
-    })
-    setSaving(false)
+    const saved = await props.onSave(
+      values.kind !== 'none' && values.auth_method === 'password'
+        ? {
+            kind: values.kind,
+            usd_rate: values.usd_rate,
+            auth_method: 'password',
+            username: values.username,
+            password: values.password,
+          }
+        : {
+            kind: values.kind === 'none' ? '' : values.kind,
+            usd_rate: values.usd_rate,
+            upstream_user_id:
+              values.kind === 'newapi' ? values.upstream_user_id : 0,
+            access_token: values.kind === 'newapi' ? values.access_token : '',
+          }
+    )
     if (saved) props.onOpenChange(false)
   }
 
@@ -147,7 +165,26 @@ export function UpstreamBillingDialog(props: {
                   items={kindItems}
                   value={field.value}
                   onValueChange={(value) => {
-                    if (typeof value === 'string') field.onChange(value)
+                    if (
+                      value !== 'none' &&
+                      value !== 'newapi' &&
+                      value !== 'sub2api'
+                    ) {
+                      return
+                    }
+                    if (value === field.value) return
+                    field.onChange(value)
+                    form.resetField('username')
+                    form.resetField('password')
+                    form.resetField('upstream_user_id')
+                    form.resetField('access_token')
+                    form.setValue(
+                      'auth_method',
+                      props.channel.upstream_billing?.kind === value
+                        ? (props.channel.upstream_billing.auth_method ??
+                            'token')
+                        : 'token'
+                    )
                   }}
                 >
                   <FormControl>
@@ -165,7 +202,7 @@ export function UpstreamBillingDialog(props: {
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-                {kind === 'sub2api' && (
+                {kind === 'sub2api' && authMethod === 'token' && (
                   <FormDescription>
                     {t(
                       "Uses the channel's own key to read what the key was charged. Needs a sub2api released after May 2026."
@@ -182,6 +219,7 @@ export function UpstreamBillingDialog(props: {
               </FormItem>
             )}
           />
+          {kind !== 'none' && <UpstreamAccountFields kind={kind} />}
           {kind !== 'none' && (
             <FormField
               control={form.control}
@@ -216,7 +254,7 @@ export function UpstreamBillingDialog(props: {
               )}
             />
           )}
-          {kind === 'newapi' && (
+          {kind === 'newapi' && authMethod === 'token' && (
             <>
               <FormField
                 control={form.control}

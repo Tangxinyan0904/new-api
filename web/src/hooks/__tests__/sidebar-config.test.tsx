@@ -103,6 +103,14 @@ function sidebarFor(admin?: object, user?: object, canConfigure = true) {
   return result
 }
 
+it('places image generation immediately after Overview for existing sidebar configurations', () => {
+  const { result } = sidebarFor({ console: { enabled: true, detail: true } })
+  const titles = result.current
+    .find((group) => group.id === 'general')
+    ?.items.map((item) => item.title)
+  expect(titles?.slice(0, 2)).toEqual(['Overview', 'Image studio'])
+})
+
 describe('security sidebar visibility', () => {
   it('old configurations show Security & Access immediately after Profile and keep API Keys', () => {
     const { result } = sidebarFor(

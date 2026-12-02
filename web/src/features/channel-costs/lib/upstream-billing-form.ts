@@ -28,6 +28,10 @@ export const upstreamBillingFormSchema = z
     upstream_user_id: z.number(),
     access_token: z.string().trim(),
     access_token_set: z.boolean(),
+    auth_method: z.enum(['token', 'password']),
+    username: z.string().trim(),
+    password: z.string(),
+    saved_password_kind: z.enum(['sub2api', 'newapi']).nullable(),
   })
   .superRefine((values, ctx) => {
     if (values.kind === 'none') return
@@ -41,6 +45,37 @@ export const upstreamBillingFormSchema = z
         path: ['usd_rate'],
         message: 'The dollar rate must be greater than 0 and at most 100',
       })
+    }
+    if (values.auth_method === 'password') {
+      if (
+        values.saved_password_kind === values.kind &&
+        !values.username &&
+        !values.password
+      ) {
+        return
+      }
+      if (
+        !values.username ||
+        (values.kind === 'sub2api' &&
+          !z.email().safeParse(values.username).success)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['username'],
+          message:
+            values.kind === 'sub2api'
+              ? 'Invalid email address'
+              : 'Enter your username',
+        })
+      }
+      if (!values.password) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['password'],
+          message: 'Please enter your password',
+        })
+      }
+      return
     }
     if (values.kind !== 'newapi') return
     if (
