@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { Table } from '@tanstack/react-table'
-import * as React from 'react'
+import type { ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -32,7 +32,7 @@ import {
 
 type DataTableViewOptionsProps<TData> = {
   table: Table<TData>
-  buttonVariant?: React.ComponentProps<typeof Button>['variant']
+  buttonVariant?: ComponentProps<typeof Button>['variant']
 }
 
 export function DataTableViewOptions<TData>({
@@ -41,16 +41,12 @@ export function DataTableViewOptions<TData>({
 }: DataTableViewOptionsProps<TData>) {
   const { t } = useTranslation()
 
-  const hideableColumns = React.useMemo(
-    () =>
-      table
-        .getAllColumns()
-        .filter(
-          (column) =>
-            typeof column.accessorFn !== 'undefined' && column.getCanHide()
-        ),
-    [table]
-  )
+  const hideableColumns = table
+    .getAllColumns()
+    .filter(
+      (column) =>
+        typeof column.accessorFn !== 'undefined' && column.getCanHide()
+    )
 
   return (
     <DropdownMenu modal={false}>

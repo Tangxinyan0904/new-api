@@ -890,7 +890,7 @@ export function useCommonLogsColumns(
       {
         accessorKey: 'content',
         header: t('Details'),
-        cell: function DetailsCell({ row }) {
+        cell: function DetailsCell({ row, table }) {
           const { t, i18n } = useTranslation()
           const [dialogOpen, setDialogOpen] = useState(false)
           const log = row.original
@@ -964,6 +964,9 @@ export function useCommonLogsColumns(
                 log={log}
                 isAdmin={isAdmin}
                 isRoot={isRoot}
+                requestIpVisible={
+                  isAdmin && table.getColumn('request_ip')?.getIsVisible()
+                }
                 open={dialogOpen}
                 onOpenChange={setDialogOpen}
               />

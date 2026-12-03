@@ -516,6 +516,7 @@ interface DetailsDialogProps {
   log: UsageLog
   isAdmin: boolean
   isRoot: boolean
+  requestIpVisible?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
 }
@@ -549,7 +550,8 @@ export function DetailsDialog(props: DetailsDialogProps) {
   )
   const hasAudioTokens = other?.ws || other?.audio
   const showTiming = isTimingLogType(props.log.type)
-  const showRequestIp = showTiming && (props.isAdmin || !!props.log.ip)
+  const showRequestIp =
+    showTiming && (props.isAdmin ? props.requestIpVisible : !!props.log.ip)
   const showTopupIp = props.isAdmin && isTopup && !!props.log.ip
   const adminInfo = other?.admin_info
   const topupAuditFields =

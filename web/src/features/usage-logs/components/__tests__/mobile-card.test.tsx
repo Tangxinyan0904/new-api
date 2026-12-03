@@ -145,6 +145,20 @@ it('keeps an admin request IP masked in the full details dialog', async () => {
   expect(within(dialog).queryByText(ip)).not.toBeInTheDocument()
 })
 
+it('omits the request IP from admin details while the column is unchecked', async () => {
+  const user = userEvent.setup()
+  const ip = '2001:db8::51'
+  renderLogs({
+    desktop: true,
+    visibility: { request_ip: false },
+    logs: [{ ...log, ip }],
+  })
+  await user.click(screen.getByTitle('Click to view full details'))
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).queryByText('Request IP')).not.toBeInTheDocument()
+  expect(within(dialog).queryByText(ip)).not.toBeInTheDocument()
+})
+
 it('shows a placeholder in admin details when a historical request has no IP', async () => {
   const user = userEvent.setup()
   renderLogs({ desktop: true, logs: [{ ...log, ip: '' }] })

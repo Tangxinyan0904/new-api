@@ -56,6 +56,7 @@ async function renderLogs(props: {
   role: number
   enabledPlans: boolean[]
   activeSubscription: boolean
+  requestIP?: string
 }) {
   useAuthStore
     .getState()
@@ -69,6 +70,7 @@ async function renderLogs(props: {
       content: '',
       quota: 5000,
       other: JSON.stringify({ billing_source: source }),
+      ip: index === 0 ? props.requestIP : undefined,
     })
   )
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
@@ -126,7 +128,66 @@ afterEach(() => {
   useAuthStore.setState(useAuthStore.getInitialState(), true)
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
   localStorage.clear()
+  vi.unstubAllGlobals()
 })
+
+test.each(['desktop', 'mobile'])(
+  'only shows the request IP after opting in through View and remembers the choice on %s',
+  async (layout) => {
+    if (layout === 'mobile') {
+      const originalMatchMedia = window.matchMedia
+      vi.stubGlobal('matchMedia', (query: string) => {
+        const media = originalMatchMedia(query)
+        return {
+          ...media,
+          matches: query === '(max-width: 640px)' || media.matches,
+        }
+      })
+      // A stored layout from before the request IP column was introduced.
+      localStorage.setItem(
+        'usage-logs:common:admin:column-visibility',
+        JSON.stringify({ channel: false })
+      )
+    }
+    const user = userEvent.setup()
+    const ip = '203.0.113.18'
+    const props = {
+      role: ROLE.ADMIN,
+      enabledPlans: [],
+      activeSubscription: false,
+      requestIP: ip,
+    }
+    await renderLogs(props)
+    expect(screen.queryByText(ip)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'View' }))
+    const toggle = await screen.findByRole('menuitemcheckbox', {
+      name: 'Request IP',
+    })
+    expect(toggle).not.toBeChecked()
+    await user.click(toggle)
+    await user.keyboard('{Escape}')
+    expect(await screen.findByText(ip)).toBeVisible()
+
+    cleanup()
+    await renderLogs(props)
+    expect(screen.getByText(ip)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'View' }))
+    const savedToggle = await screen.findByRole('menuitemcheckbox', {
+      name: 'Request IP',
+    })
+    expect(savedToggle).toBeChecked()
+    await user.click(savedToggle)
+    await user.keyboard('{Escape}')
+    expect(screen.queryByText(ip)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Switch scope' }))
+    await user.click(screen.getByRole('button', { name: 'View' }))
+    await screen.findByRole('menu')
+    expect(
+      screen.queryByRole('menuitemcheckbox', { name: 'Request IP' })
+    ).not.toBeInTheDocument()
+  }
+)
 
 test.each([{ enabledPlans: [] }, { enabledPlans: [false] }])(
   'hides the wallet icon in admin view when no plan is enabled but keeps the subscription marker ($enabledPlans)',
