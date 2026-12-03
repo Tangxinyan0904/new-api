@@ -8432,6 +8432,11 @@
     "Cache hit threshold must be from 1 to 100, or empty": "キャッシュヒット率の基準は 1〜100 の整数か空欄にしてください",
     "Cache ≥ {{threshold}}%": "キャッシュ ≥ {{threshold}}%",
     "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate": "直近 1 時間の入力ありの成功リクエストのうち {{hits}} / {{total}} 件がキャッシュヒット率 {{threshold}}% に達しました",
-    "{{group}} users": "{{group}} ユーザー"
+    "{{group}} users": "{{group}} ユーザー",
+    "Reset usage counter": "使用量をリセット",
+    "Start counting usage for {{name}} from zero?": "「{{name}}」の使用量をゼロから集計しますか？",
+    "Usage counter reset": "使用量をリセットしました",
+    "Usage since reset": "集計開始後の使用量",
+    "Reset channel usage counter (ID: {{id}})": "チャネルの使用量をリセットしました（ID：{{id}}）"
   }
 }

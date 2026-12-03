@@ -42,10 +42,12 @@ const SENSITIVE_MASK = '••••'
 function ChannelCardComponent({
   row,
   isSelected,
+  usageCounterVisible,
   reorderEnabled = false,
 }: {
   row: Row<Channel>
   isSelected: boolean
+  usageCounterVisible: boolean
   reorderEnabled?: boolean
 }) {
   const { t } = useTranslation()
@@ -155,6 +157,13 @@ function ChannelCardComponent({
             </dl>
           </div>
         </StatusBadgeTypeContext.Provider>
+
+        {usageCounterVisible && (
+          <div className='flex items-center gap-2'>
+            <span className={labelClass}>{t('Usage since reset')}</span>
+            {renderCell('usage_since_reset')}
+          </div>
+        )}
 
         {/* Groups retain their compact, full-width footer. */}
         <div className='min-w-0'>

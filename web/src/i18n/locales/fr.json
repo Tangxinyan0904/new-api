@@ -8432,6 +8432,11 @@
     "Cache hit threshold must be from 1 to 100, or empty": "Le seuil de succès du cache doit être un entier de 1 à 100, ou vide",
     "Cache ≥ {{threshold}}%": "Cache ≥ {{threshold}} %",
     "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate": "{{hits}} sur {{total}} requêtes réussies avec entrée de la dernière heure ont atteint un taux de succès du cache de {{threshold}} %",
-    "{{group}} users": "Utilisateurs {{group}}"
+    "{{group}} users": "Utilisateurs {{group}}",
+    "Reset usage counter": "Remettre le compteur à zéro",
+    "Start counting usage for {{name}} from zero?": "Recommencer à compter la consommation de {{name}} à partir de zéro ?",
+    "Usage counter reset": "Compteur remis à zéro",
+    "Usage since reset": "Depuis la remise à zéro",
+    "Reset channel usage counter (ID: {{id}})": "Compteur de consommation du canal remis à zéro (ID : {{id}})"
   }
 }

@@ -492,6 +492,8 @@ export function ChannelsTable() {
     ]
   }, [t, typeCounts, typeFilter])
 
+  const usageCounterVisible =
+    table.getColumn('usage_since_reset')?.getIsVisible() === true
   const groupFilterOptions = [
     { label: t('All Groups'), value: 'all' },
     ...groupOptions.map((option) => ({
@@ -541,6 +543,7 @@ export function ChannelsTable() {
             <ChannelCard
               row={row}
               isSelected={isSelected}
+              usageCounterVisible={usageCounterVisible}
               reorderEnabled={reorderActive}
             />
           )}

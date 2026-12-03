@@ -8432,6 +8432,11 @@
     "Cache hit threshold must be from 1 to 100, or empty": "Cache hit threshold must be from 1 to 100, or empty",
     "Cache ≥ {{threshold}}%": "Cache ≥ {{threshold}}%",
     "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate": "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate",
-    "{{group}} users": "{{group}} users"
+    "{{group}} users": "{{group}} users",
+    "Reset usage counter": "Reset usage counter",
+    "Start counting usage for {{name}} from zero?": "Start counting usage for {{name}} from zero?",
+    "Usage counter reset": "Usage counter reset",
+    "Usage since reset": "Usage since reset",
+    "Reset channel usage counter (ID: {{id}})": "Reset channel usage counter (ID: {{id}})"
   }
 }

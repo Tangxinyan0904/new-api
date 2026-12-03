@@ -98,6 +98,7 @@ import { ChannelBalanceDetails } from './channel-balance-details'
 import { ChannelGroupsCell } from './channel-groups-cell'
 import { ChannelRowActionsLayoutContext } from './channel-row-actions-context'
 import { TaskPluginChannelBadge } from './channel-type-badge'
+import { ChannelUsageCounterCell } from './channel-usage-counter-cell'
 import { useChannels } from './channels-provider'
 import { DataTableRowActions } from './data-table-row-actions'
 import { DataTableTagRowActions } from './data-table-tag-row-actions'
@@ -985,7 +986,15 @@ export function useChannelsColumns(
           }
           return value.includes(String(row.getValue(id)))
         },
-        size: 220,
+        size: 145,
+        enableSorting: false,
+      },
+
+      {
+        accessorKey: 'usage_since_reset',
+        header: t('Usage since reset'),
+        cell: ({ row }) => <ChannelUsageCounterCell channel={row.original} />,
+        size: 145,
         enableSorting: false,
       },
 

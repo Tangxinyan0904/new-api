@@ -99,7 +99,7 @@ func batchUpdate() {
 					common.SysLog(common.LogText("failed to batch update token quota: %s", err.Error()))
 				}
 			case BatchUpdateTypeChannelUsedQuota:
-				updateChannelUsedQuota(key, value)
+				flushChannelUsedQuota(key, value)
 			}
 		}
 	}

@@ -3086,6 +3086,41 @@
         ]
       }
     },
+    "/api/channel/{id}/reset_usage_counter": {
+      "post": {
+        "summary": "清零渠道的手动消耗统计",
+        "description": "需要管理员的渠道操作权限。该渠道从零开始新一轮统计，历史累计用量和余额保持原值。",
+        "tags": ["渠道管理"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean" },
+                    "message": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          { "Combination343": [] },
+          { "Combination1243": [] }
+        ]
+      }
+    },
     "/api/channel/{id}/key": {
       "post": {
         "summary": "获取渠道密钥",
@@ -5487,6 +5522,12 @@
       "Channel": {
         "type": "object",
         "properties": {
+          "usage_since_reset": {
+            "type": "integer",
+            "format": "int64",
+            "readOnly": true,
+            "description": "本渠道自统计开始或最近清零以来的净消耗，单位为站内额度。"
+          },
           "id": {
             "type": "integer"
           },

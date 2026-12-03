@@ -8432,6 +8432,11 @@
     "Cache hit threshold must be from 1 to 100, or empty": "快取命中率達標線須為 1 到 100 的整數，或留空",
     "Cache ≥ {{threshold}}%": "快取 ≥ {{threshold}}%",
     "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate": "最近一小時有輸入的成功請求中，{{hits}} / {{total}} 個快取命中率達到 {{threshold}}%",
-    "{{group}} users": "{{group}} 使用者"
+    "{{group}} users": "{{group}} 使用者",
+    "Reset usage counter": "統計歸零",
+    "Start counting usage for {{name}} from zero?": "將「{{name}}」的本次用量歸零並重新統計？",
+    "Usage counter reset": "本次用量已歸零",
+    "Usage since reset": "自統計起已消耗",
+    "Reset channel usage counter (ID: {{id}})": "已將渠道用量統計歸零（ID：{{id}}）"
   }
 }

@@ -80,6 +80,15 @@ export async function reorderChannelPriority(
   return requireServerSuccess(response.data).data
 }
 
+export async function resetChannelUsageCounter(
+  channelId: number
+): Promise<void> {
+  const response = await api.post<{ success: boolean; message?: string }>(
+    `/api/channel/${channelId}/reset_usage_counter`
+  )
+  requireServerSuccess(response.data)
+}
+
 export async function getInferenceStatus(
   channelId: number,
   provider: 'vllm' | 'sglang',
