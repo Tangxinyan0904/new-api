@@ -25,6 +25,7 @@ import { getUserGroups, getUserModels } from '@/features/playground/api'
 import { api } from '@/lib/api'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { createImageStudioDraftStore } from '@/stores/image-studio-draft-store'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { ImageStudio } from '..'
 import * as imageApi from '../api'
@@ -41,8 +42,15 @@ vi.mock('@/features/playground/api', () => ({
   getUserGroups: vi.fn(),
   getUserModels: vi.fn(),
 }))
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+vi.mock('react-i18next', async () => {
+  const { createInstance } = await import('i18next')
+  const i18n = createInstance()
+  await i18n.init({ lng: 'en', resources: { en: { translation: {} } } })
+  return { useTranslation: () => ({ t: i18n.t.bind(i18n), i18n }) }
+})
+vi.mock('../api', async (importOriginal) => ({
+  ...(await importOriginal<typeof imageApi>()),
+  getImageStudioPricing: vi.fn(),
 }))
 let signedInUserID = 1
 vi.mock('@/stores/auth-store', () => ({
@@ -53,9 +61,142 @@ vi.mock('@/stores/auth-store', () => ({
 describe('image studio', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(imageApi.getImageStudioPricing).mockRejectedValue(
+      new Error('No pricing')
+    )
     signedInUserID = 1
     window.localStorage.clear()
   })
+  it('shows the current group’s estimate as soon as a model is selected and updates it for the requested count', async () => {
+    const fullPrice = '生图 A'
+    const discount = '生图 B'
+    const model = 'gpt-image-2'
+    vi.mocked(getUserGroups).mockResolvedValue(
+      [fullPrice, discount].map((name) => ({
+        value: name,
+        label: name,
+        ratio: 1,
+      }))
+    )
+    vi.mocked(getUserModels).mockResolvedValue([{ value: model, label: model }])
+    vi.mocked(imageApi.getImageStudioPricing).mockImplementation(
+      async (group) => ({
+        group_ratio: group === discount ? 0.25 : 1,
+        model: {
+          id: 1,
+          model_name: model,
+          quota_type: 1,
+          model_price: 0.08,
+          model_ratio: 0,
+          completion_ratio: 0,
+          enable_groups: [group],
+        },
+      })
+    )
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    client.setQueryData(STATUS_QUERY_KEY, { api_info: [] })
+    const user = userEvent.setup()
+    render(
+      <QueryClientProvider client={client}>
+        <ImageStudio />
+      </QueryClientProvider>
+    )
+    const selectGroup = await screen.findByRole('combobox', { name: 'Group' })
+    expect(screen.queryByText('Estimated charge')).toBeNull()
+    await user.click(selectGroup)
+    await user.click(await screen.findByRole('option', { name: fullPrice }))
+    const selectModel = screen.getByRole('combobox', { name: 'Model' })
+    await user.click(selectModel)
+    await user.click(await screen.findByRole('option', { name: model }))
+    expect(await screen.findByText('$0.08')).toBeVisible()
+    await user.selectOptions(
+      screen.getByLabelText('Number of images to generate'),
+      '3'
+    )
+    expect(screen.getByText('$0.24')).toBeVisible()
+    await user.click(selectGroup)
+    await user.click(await screen.findByRole('option', { name: discount }))
+    expect(screen.queryByText('$0.24')).toBeNull()
+    await user.click(selectModel)
+    await user.click(await screen.findByRole('option', { name: model }))
+    expect(await screen.findByText('$0.02')).toBeVisible()
+    expect(screen.getByText(/\$0\.08\/image.*0\.25/)).toBeVisible()
+    await user.selectOptions(
+      screen.getByLabelText('Authentication Method'),
+      'api-key'
+    )
+    expect(screen.getByText('Site reference price')).toBeVisible()
+    expect(screen.queryByText('Estimated charge')).toBeNull()
+    expect(api.post).not.toHaveBeenCalled()
+    client.clear()
+  })
+  it.each([
+    {
+      label: 'Image Out',
+      price: '2.5',
+      billing: {
+        billing_mode: 'tiered_expr',
+        billing_expr: 'tier("base", p * 2 + c * 8 + img_o * 10)',
+      },
+    },
+    {
+      label: 'Image In',
+      price: '1.75',
+      billing: { model_ratio: 7, image_ratio: 1 },
+    },
+  ])(
+    'shows the effective $label rate when one dollar buys a million quota units',
+    async ({ label, price, billing }) => {
+      const group = '生图'
+      const model = 'gemini-3-pro-image'
+      window.localStorage.setItem(
+        'image-studio-draft:v1:1',
+        JSON.stringify({ group, model })
+      )
+      vi.mocked(getUserGroups).mockResolvedValue([
+        { value: group, label: group, ratio: 0.25 },
+      ])
+      vi.mocked(getUserModels).mockResolvedValue([
+        { value: model, label: model },
+      ])
+      vi.mocked(imageApi.getImageStudioPricing).mockResolvedValue({
+        group_ratio: 0.25,
+        model: {
+          id: 1,
+          model_name: model,
+          enable_groups: [group],
+          quota_type: 0,
+          model_ratio: 0,
+          completion_ratio: 0,
+          ...billing,
+        },
+      })
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      client.setQueryData(STATUS_QUERY_KEY, { api_info: [] })
+      const currency = useSystemConfigStore.getState().config.currency
+      useSystemConfigStore
+        .getState()
+        .setConfig({ currency: { ...currency, quotaPerUnit: 1_000_000 } })
+      const view = render(
+        <QueryClientProvider client={client}>
+          <ImageStudio />
+        </QueryClientProvider>
+      )
+      try {
+        expect(await screen.findByText('Billed on actual usage')).toBeVisible()
+        expect(screen.getByText(label).parentElement).toHaveTextContent(price)
+        expect(screen.getByText(/0\.25/)).toBeVisible()
+      } finally {
+        view.unmount()
+        useSystemConfigStore.getState().setConfig({ currency })
+        client.clear()
+      }
+    }
+  )
   it('recovers from damaged drafts and discards obsolete model parameters', () => {
     const key = 'image-studio-draft:v1:1'
     window.localStorage.setItem(key, '{')
@@ -202,6 +343,7 @@ describe('image studio', () => {
     await user.click(
       await screen.findByRole('option', { name: 'my-BANANA-pro' })
     )
+    expect(await screen.findByText('Estimate unavailable')).toBeVisible()
     expect(screen.queryByLabelText('Image quality')).toBeNull()
     await user.selectOptions(screen.getByLabelText('Aspect ratio'), '16:9')
     await user.selectOptions(screen.getByLabelText('Output resolution'), '2K')

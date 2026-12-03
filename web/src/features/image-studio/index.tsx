@@ -51,6 +51,7 @@ import {
   validCustomSize,
   validCompression,
 } from './parameters'
+import { StudioPricePreview } from './price-preview'
 import { useStudioRequestURLs } from './request-url'
 
 export function ImageStudio() {
@@ -300,6 +301,15 @@ function StudioForm({ userID }: { userID: number }) {
               )}
             </div>
           </div>
+          {activeModel && (
+            <StudioPricePreview
+              group={allowedGroup}
+              model={activeModel}
+              values={values}
+              prompt={prompt}
+              referenceOnly={useGatewayKey}
+            />
+          )}
           {allowedGroup && models.isError && (
             <ErrorState
               description={getServerErrorMessage(models.error)}

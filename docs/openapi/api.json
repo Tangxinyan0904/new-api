@@ -349,6 +349,41 @@
         ]
       }
     },
+    "/api/user/image-studio/price": {
+      "get": {
+        "summary": "查询所选生图模型的计费信息",
+        "tags": ["用户"],
+        "description": "登录用户可查询自己有权使用的生图分组及模型。返回模型定价和适用于当前账户的分组倍率，供生成前估算费用。",
+        "parameters": [
+          { "name": "group", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "model", "in": "query", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "查询结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": { "type": "boolean" },
+                    "message": { "type": "string" },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "model": { "type": "object", "description": "模型的按次、按量或表达式定价信息" },
+                        "group_ratio": { "type": "number", "description": "当前用户在所选分组享受的最终倍率" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [{ "Combination343": [] }, { "Combination1243": [] }]
+      }
+    },
     "/api/models": {
       "get": {
         "summary": "获取模型列表",

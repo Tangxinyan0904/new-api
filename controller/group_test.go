@@ -3,11 +3,13 @@ package controller
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
@@ -15,6 +17,68 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestImageStudioPriceForSelectedGroup(t *testing.T) {
+	const group = "公开生图"
+	const hidden = "内部生图"
+	const priced = "studio-price-available"
+	const unpriced = "studio-price-unconfigured"
+	db := setupModelListControllerTestDB(t)
+	withSelfUseModeDisabled(t)
+	model.InvalidatePricingCache()
+	t.Cleanup(model.InvalidatePricingCache)
+	base, special, usable := ratio_setting.GroupRatio2JSONString(), ratio_setting.GroupGroupRatio2JSONString(), setting.UserUsableGroups2JSONString()
+	oldPrices := ratio_setting.ModelPrice2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(base))
+		require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(special))
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(usable))
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(oldPrices))
+	})
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"公开生图":2,"内部生图":3,"chat":1}`))
+	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"vip":{"公开生图":0}}`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"公开生图":"Images","chat":"Chat"}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"studio-price-available":0.08,"studio-price-private":0.7}`))
+	require.NoError(t, db.Create(&[]model.Ability{
+		{Model: priced, Group: group, ChannelId: 1, Enabled: true},
+		{Model: priced, Group: hidden, ChannelId: 2, Enabled: true},
+		{Model: priced, Group: "chat", ChannelId: 3, Enabled: true},
+		{Model: "studio-price-private", Group: hidden, ChannelId: 2, Enabled: true},
+		{Model: unpriced, Group: group, ChannelId: 1, Enabled: true},
+	}).Error)
+	get := func(userGroup, selectedGroup, name string, allowUnset bool) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		query := url.Values{"group": {selectedGroup}, "model": {name}}
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/user/image-studio/price?"+query.Encode(), nil)
+		common.SetContextKey(c, constant.ContextKeyUserGroup, userGroup)
+		common.SetContextKey(c, constant.ContextKeyUserSetting, dto.UserSetting{AcceptUnsetRatioModel: allowUnset})
+		GetImageStudioPrice(c)
+		return rec
+	}
+	for viewer, expectedRatio := range map[string]float64{"default": 2, "vip": 0} {
+		rec := get(viewer, group, priced, false)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var response struct {
+			Data struct {
+				Model      model.Pricing `json:"model"`
+				GroupRatio *float64      `json:"group_ratio"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+		require.NotNil(t, response.Data.GroupRatio)
+		assert.Equal(t, expectedRatio, *response.Data.GroupRatio)
+		assert.Equal(t, priced, response.Data.Model.ModelName)
+		assert.Equal(t, 0.08, response.Data.Model.ModelPrice)
+		assert.Equal(t, []string{group}, response.Data.Model.EnableGroup)
+	}
+	for _, inputs := range [][2]string{{group, "unknown"}, {group, "studio-price-private"}, {hidden, priced}, {"chat", priced}, {group, unpriced}} {
+		rec := get("vip", inputs[0], inputs[1], false)
+		require.Equal(t, http.StatusNotFound, rec.Code)
+		assert.NotContains(t, rec.Body.String(), "model_price")
+	}
+	assert.Equal(t, http.StatusOK, get("vip", group, unpriced, true).Code)
+}
 
 func TestGetGroupRatiosListsBaseAndSpecialRatios(t *testing.T) {
 	originalRatios := ratio_setting.GroupRatio2JSONString()

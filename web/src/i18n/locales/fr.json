@@ -8489,6 +8489,12 @@
     "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.": "L’API de génération d’images sélectionnée a renvoyé le statut HTTP {{status}}. Vérifiez la clé API, l’accès au modèle ou l’état du service en amont.",
     "This API address is not enabled for image generation.": "La génération d’images n’est pas activée pour cette adresse API.",
     "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.": "Utilisez une clé de l’adresse API choisie. Son groupe et ses tarifs s’appliquent. La clé est effacée si vous changez d’adresse ou quittez la page.",
-    "Use HTTPS or localhost to enter an API key.": "Ouvrez cette page via HTTPS ou localhost pour saisir une clé API."
+    "Use HTTPS or localhost to enter an API key.": "Ouvrez cette page via HTTPS ou localhost pour saisir une clé API.",
+    "Billed on actual usage": "Facturé selon la consommation réelle",
+    "Estimate unavailable": "Estimation indisponible",
+    "Estimated charge": "Montant estimé",
+    "Site reference price": "Prix indicatif du site",
+    "{{price}} × {{ratio}} group rate": "{{price}} × coefficient du groupe {{ratio}}",
+    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "{{price}}/image × {{quantity}} × coefficient du groupe {{ratio}}"
   }
 }

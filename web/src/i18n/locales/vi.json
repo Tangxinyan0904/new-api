@@ -8489,6 +8489,12 @@
     "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.": "API tạo ảnh đã chọn trả về HTTP {{status}}. Hãy kiểm tra khóa API, quyền truy cập mô hình hoặc trạng thái dịch vụ thượng nguồn.",
     "This API address is not enabled for image generation.": "Địa chỉ API này chưa bật tính năng tạo ảnh.",
     "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.": "Nhập khóa của địa chỉ API đã chọn. Nhóm và mức phí được xác định theo khóa này. Khóa sẽ bị xóa khi đổi địa chỉ hoặc rời khỏi trang.",
-    "Use HTTPS or localhost to enter an API key.": "Mở trang qua HTTPS hoặc localhost để nhập khóa API."
+    "Use HTTPS or localhost to enter an API key.": "Mở trang qua HTTPS hoặc localhost để nhập khóa API.",
+    "Billed on actual usage": "Tính theo mức sử dụng thực tế",
+    "Estimate unavailable": "Chưa thể ước tính",
+    "Estimated charge": "Phí ước tính",
+    "Site reference price": "Giá tham khảo của trang",
+    "{{price}} × {{ratio}} group rate": "{{price}} × hệ số nhóm {{ratio}}",
+    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "{{price}}/ảnh × {{quantity}} ảnh × hệ số nhóm {{ratio}}"
   }
 }

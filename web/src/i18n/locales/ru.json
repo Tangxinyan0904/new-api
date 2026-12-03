@@ -8489,6 +8489,12 @@
     "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.": "Выбранный API генерации изображений вернул HTTP {{status}}. Проверьте API-ключ, права доступа к модели или состояние сервиса провайдера.",
     "This API address is not enabled for image generation.": "Генерация изображений для этого адреса API не включена.",
     "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.": "Введите ключ выбранного адреса API. Группа и тариф определяются ключом. При смене адреса или выходе со страницы ключ очищается.",
-    "Use HTTPS or localhost to enter an API key.": "Откройте страницу через HTTPS или localhost, чтобы ввести API-ключ."
+    "Use HTTPS or localhost to enter an API key.": "Откройте страницу через HTTPS или localhost, чтобы ввести API-ключ.",
+    "Billed on actual usage": "По фактическому расходу",
+    "Estimate unavailable": "Оценка недоступна",
+    "Estimated charge": "Ориентировочная стоимость",
+    "Site reference price": "Ориентир по тарифам сайта",
+    "{{price}} × {{ratio}} group rate": "{{price}} × коэффициент группы {{ratio}}",
+    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "{{price}} за изображение × {{quantity}} × коэффициент группы {{ratio}}"
   }
 }

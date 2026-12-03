@@ -1,10 +1,17 @@
 package controller
 
 import (
+	"net/http"
+	"slices"
+	"strings"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -52,6 +59,39 @@ func GetPricing(c *gin.Context) {
 		"auto_groups":          service.GetUserAutoGroup(userGroup),
 		"pricing_version":      "a42d372ccf0b5dd13ecf71203521f9d2",
 	})
+}
+
+func GetImageStudioPrice(c *gin.Context) {
+	group, name := c.Query("group"), c.Query("model")
+	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	if name == "" || !strings.Contains(group, "生图") || !service.IsUserSelectableGroup(userGroup, group) ||
+		!slices.Contains(model.GetGroupEnabledModels(group), name) {
+		common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("Model not found"))
+		return
+	}
+
+	for _, price := range model.GetPricing() {
+		if price.ModelName != name {
+			continue
+		}
+		if price.BillingExpr == "" && len(price.BillingPluginVariants) == 0 {
+			settings, _ := common.GetContextKeyType[dto.UserSetting](c, constant.ContextKeyUserSetting)
+			if billing_setting.GetBillingMode(name) == billing_setting.BillingModeTieredExpr ||
+				(!settings.AcceptUnsetRatioModel && !helper.HasModelBillingConfig(name)) {
+				break
+			}
+		}
+		ratios, _ := ratio_setting.GetVisibleGroupRatios(userGroup, map[string]string{group: ""})
+		ratio, ok := ratios[group]
+		if !ok {
+			break
+		}
+		// The catalog is shared by every viewer. Limit this copy to the requested group.
+		price.EnableGroup = []string{group}
+		common.ApiSuccess(c, gin.H{"model": price, "group_ratio": ratio})
+		return
+	}
+	common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("Model not found"))
 }
 
 func ResetModelRatio(c *gin.Context) {

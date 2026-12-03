@@ -8489,6 +8489,12 @@
     "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.": "所選生圖介面回傳 HTTP {{status}}。請檢查 API 金鑰、模型權限或上游服務狀態。",
     "This API address is not enabled for image generation.": "此 API 位址未啟用生圖。",
     "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.": "請填入所選線路的 API 金鑰，依該金鑰的群組與費率計費。切換線路或離開頁面後，金鑰會清除。",
-    "Use HTTPS or localhost to enter an API key.": "請透過 HTTPS 或 localhost 開啟頁面後輸入 API 金鑰。"
+    "Use HTTPS or localhost to enter an API key.": "請透過 HTTPS 或 localhost 開啟頁面後輸入 API 金鑰。",
+    "Billed on actual usage": "依實際用量計費",
+    "Estimate unavailable": "暫時無法估算",
+    "Estimated charge": "預估扣款",
+    "Site reference price": "本站參考價",
+    "{{price}} × {{ratio}} group rate": "{{price}} × 群組倍率 {{ratio}}",
+    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "{{price}}/張 × {{quantity}} 張 × 群組倍率 {{ratio}}"
   }
 }

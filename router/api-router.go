@@ -101,6 +101,7 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.DELETE("/sessions/:sid", middleware.DisableCache(), controller.DeleteLoginSession)
 				selfRoute.POST("/sessions/revoke-others", middleware.DisableCache(), controller.RevokeOtherLoginSessions)
 				selfRoute.GET("/self/groups", controller.GetUserGroups)
+				selfRoute.GET("/image-studio/price", controller.GetImageStudioPrice)
 				selfRoute.POST("/image-studio/route-ticket", middleware.UserCriticalRateLimit("image-studio-ticket"), controller.IssueImageStudioRouteTicket)
 				selfRoute.GET("/self", controller.GetSelf)
 				selfRoute.GET("/wallet/special-ratios", controller.GetWalletSpecialRatioRules)

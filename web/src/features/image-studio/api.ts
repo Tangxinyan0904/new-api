@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import i18next from 'i18next'
 import { nanoid } from 'nanoid'
 
+import type { PricingModel } from '@/features/pricing/types'
 import { api } from '@/lib/api'
 import {
   createServerError,
@@ -30,6 +31,15 @@ import { sha256Hex } from '@/lib/sha256'
 import { submitWithImageKey } from './key-generation'
 import { isGeminiImageModel, makeImageRequest } from './parameters'
 import { normalizeStudioBaseURL } from './request-url'
+
+export async function getImageStudioPricing(group: string, model: string) {
+  const response = await api.get<{
+    success: boolean
+    message?: string
+    data: { model: PricingModel; group_ratio: number }
+  }>('/api/user/image-studio/price', { params: { group, model } })
+  return requireServerSuccess(response.data).data
+}
 
 export interface StudioImage {
   id: string

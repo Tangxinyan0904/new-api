@@ -8489,6 +8489,12 @@
     "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.": "選択した画像生成 API が HTTP {{status}} を返しました。API キー、モデルの利用権限、または接続先の稼働状況を確認してください。",
     "This API address is not enabled for image generation.": "この API アドレスでは画像生成が有効になっていません。",
     "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.": "選択した API アドレスのキーを入力してください。そのキーのグループと料金が適用されます。アドレスを変更するかページを離れると、入力したキーは消去されます。",
-    "Use HTTPS or localhost to enter an API key.": "API キーを入力するには、HTTPS または localhost でページを開いてください。"
+    "Use HTTPS or localhost to enter an API key.": "API キーを入力するには、HTTPS または localhost でページを開いてください。",
+    "Billed on actual usage": "実際の使用量に応じて課金",
+    "Estimate unavailable": "見積もりできません",
+    "Estimated charge": "予想料金",
+    "Site reference price": "当サイトの参考料金",
+    "{{price}} × {{ratio}} group rate": "{{price}} × グループ倍率 {{ratio}}",
+    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "1 枚 {{price}} × {{quantity}} 枚 × グループ倍率 {{ratio}}"
   }
 }

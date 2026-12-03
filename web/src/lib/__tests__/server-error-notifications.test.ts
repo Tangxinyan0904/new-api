@@ -211,6 +211,33 @@ it('lets a local handler own notifications when automatic error toasts are disab
   client.clear()
 })
 
+it('keeps an optional query failure on the current page while regular 500 errors still redirect', async () => {
+  const redirect = vi.fn()
+  const client = createAppQueryClient(redirect)
+  const error = Object.assign(new Error('Service unavailable'), { status: 500 })
+  const query = {
+    queryFn: () => Promise.reject(error),
+    retry: false,
+  }
+  await expect(
+    client.fetchQuery({
+      ...query,
+      queryKey: ['optional'],
+      meta: { errorToast: false, redirectOnServerError: false },
+    })
+  ).rejects.toBe(error)
+  expect(redirect).not.toHaveBeenCalled()
+  await expect(
+    client.fetchQuery({
+      ...query,
+      queryKey: ['required'],
+      meta: { errorToast: false },
+    })
+  ).rejects.toBe(error)
+  expect(redirect).toHaveBeenCalledOnce()
+  client.clear()
+})
+
 it('keeps cancellations silent even after wrapping them in another error', () => {
   const notify = vi.spyOn(toast, 'error').mockReturnValue('error')
   for (const error of [

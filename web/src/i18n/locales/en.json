@@ -8489,6 +8489,12 @@
     "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.": "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.",
     "This API address is not enabled for image generation.": "This API address is not enabled for image generation.",
     "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.": "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.",
-    "Use HTTPS or localhost to enter an API key.": "Use HTTPS or localhost to enter an API key."
+    "Use HTTPS or localhost to enter an API key.": "Use HTTPS or localhost to enter an API key.",
+    "Billed on actual usage": "Billed on actual usage",
+    "Estimate unavailable": "Estimate unavailable",
+    "Estimated charge": "Estimated charge",
+    "Site reference price": "Site reference price",
+    "{{price}} × {{ratio}} group rate": "{{price}} × {{ratio}} group rate",
+    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "{{price}}/image × {{quantity}} × {{ratio}} group rate"
   }
 }

@@ -8489,6 +8489,12 @@
     "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.": "所选生图接口返回 HTTP {{status}}。请检查 API 密钥、模型权限或上游服务状态。",
     "This API address is not enabled for image generation.": "此 API 地址未启用生图。",
     "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.": "请填写所选线路的 API 密钥，按该密钥的分组和费率计费。切换线路或离开页面后，密钥会清空。",
-    "Use HTTPS or localhost to enter an API key.": "请通过 HTTPS 或 localhost 打开页面后输入 API 密钥。"
+    "Use HTTPS or localhost to enter an API key.": "请通过 HTTPS 或 localhost 打开页面后输入 API 密钥。",
+    "Billed on actual usage": "按实际用量结算",
+    "Estimate unavailable": "暂无法估算",
+    "Estimated charge": "预计扣费",
+    "Site reference price": "本站参考价",
+    "{{price}} × {{ratio}} group rate": "{{price}} × 分组倍率 {{ratio}}",
+    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "{{price}}/张 × {{quantity}} 张 × 分组倍率 {{ratio}}"
   }
 }
