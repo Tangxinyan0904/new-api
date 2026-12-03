@@ -8481,6 +8481,14 @@
     "The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.": "選択した API アドレスを利用できません（HTTP {{status}}）。ゲートウェイを確認するか、しばらくしてからお試しください。",
     "This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.": "この API アドレスではこのサイトの画像生成リクエストを検証できません。両方のノードが同じメインデータベースとセッションシークレットを使っているか確認してください。",
     "This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.": "この API アドレスは別経路からの画像生成に対応していません。接続先ノードを更新し、リバースプロキシで /pg を転送してください。",
-    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "このサイトで画像生成の経路を準備できませんでした。ページを再読み込みし、サイトが最新版か確認してください。"
+    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "このサイトで画像生成の経路を準備できませんでした。ページを再読み込みし、サイトが最新版か確認してください。",
+    "Could not reach the selected image API.": "選択した画像生成 API に接続できません。",
+    "Enter a valid API key for this address.": "このアドレスで有効な API キーを入力してください。",
+    "Site account": "サイトのアカウント",
+    "The image request failed (HTTP {{status}}). Check the selected address and its API key.": "画像生成リクエストに失敗しました（HTTP {{status}}）。選択したアドレスと API キーを確認してください。",
+    "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.": "選択した画像生成 API が HTTP {{status}} を返しました。API キー、モデルの利用権限、または接続先の稼働状況を確認してください。",
+    "This API address is not enabled for image generation.": "この API アドレスでは画像生成が有効になっていません。",
+    "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.": "選択した API アドレスのキーを入力してください。そのキーのグループと料金が適用されます。アドレスを変更するかページを離れると、入力したキーは消去されます。",
+    "Use HTTPS or localhost to enter an API key.": "API キーを入力するには、HTTPS または localhost でページを開いてください。"
   }
 }

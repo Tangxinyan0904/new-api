@@ -8481,6 +8481,14 @@
     "The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.": "Выбранный адрес API недоступен (HTTP {{status}}). Проверьте шлюз или повторите попытку позже.",
     "This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.": "По этому адресу API не удалось подтвердить запрос на генерацию от этого сайта. Убедитесь, что оба узла используют общую основную базу данных и один секрет сеанса.",
     "This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.": "Этот адрес API не поддерживает маршрутизацию запросов на генерацию изображений. Обновите целевой узел и настройте проксирование путей /pg.",
-    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "Не удалось подготовить маршрут запроса на генерацию изображений. Обновите страницу и проверьте версию сайта."
+    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "Не удалось подготовить маршрут запроса на генерацию изображений. Обновите страницу и проверьте версию сайта.",
+    "Could not reach the selected image API.": "Не удалось подключиться к выбранному API генерации изображений.",
+    "Enter a valid API key for this address.": "Введите действующий API-ключ для этого адреса.",
+    "Site account": "Аккаунт сайта",
+    "The image request failed (HTTP {{status}}). Check the selected address and its API key.": "Ошибка запроса на генерацию изображения (HTTP {{status}}). Проверьте выбранный адрес и его API-ключ.",
+    "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.": "Выбранный API генерации изображений вернул HTTP {{status}}. Проверьте API-ключ, права доступа к модели или состояние сервиса провайдера.",
+    "This API address is not enabled for image generation.": "Генерация изображений для этого адреса API не включена.",
+    "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.": "Введите ключ выбранного адреса API. Группа и тариф определяются ключом. При смене адреса или выходе со страницы ключ очищается.",
+    "Use HTTPS or localhost to enter an API key.": "Откройте страницу через HTTPS или localhost, чтобы ввести API-ключ."
   }
 }

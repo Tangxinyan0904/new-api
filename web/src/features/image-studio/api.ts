@@ -27,6 +27,7 @@ import {
 } from '@/lib/server-error-message'
 import { sha256Hex } from '@/lib/sha256'
 
+import { submitWithImageKey } from './key-generation'
 import { isGeminiImageModel, makeImageRequest } from './parameters'
 import { normalizeStudioBaseURL } from './request-url'
 
@@ -41,7 +42,7 @@ interface OpenAIImage {
   url?: string
 }
 
-interface ImageResponse {
+export interface ImageResponse {
   data?: OpenAIImage | (OpenAIImage | null)[]
   candidates?: {
     content?: {
@@ -179,11 +180,23 @@ export async function generateImages(
   model: string,
   prompt: string,
   values: Record<string, string>,
-  baseURL = window.location.origin
+  baseURL = window.location.origin,
+  imageKey?: string
 ) {
   const request = makeImageRequest(group, model, prompt, values)
   const base = normalizeStudioBaseURL(baseURL)
   if (!base) throw createServerError({ message_key: 'Invalid parameters' })
+  if (imageKey !== undefined) {
+    const data = await submitWithImageKey(
+      baseURL,
+      base,
+      group,
+      model,
+      request.body,
+      imageKey
+    )
+    return readGeneratedImages(data, model, values.output_format)
+  }
   if (base === window.location.origin) {
     const { data } = await api.post<ImageResponse>(request.path, request.body, {
       singleUseAuthorization: true,

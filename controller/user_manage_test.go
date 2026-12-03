@@ -34,6 +34,58 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestImageStudioSuppliedKey(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Ability{}))
+	const group = "显式生图"
+	const key = "fixture-supplied-only"
+	const base = "https://127.0.0.1"
+	const route = "/api/user/image-studio/key-generation"
+	cfg := console_setting.GetConsoleSetting()
+	saved := *cfg
+	previousRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() { *cfg = saved; require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousRatios)) })
+	cfg.ApiInfoEnabled, cfg.ApiInfo = true, `[{"url":"https://127.0.0.1"}]`
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"显式生图":1}`))
+	u := model.User{Username: "studio-key-member", Group: group, Status: common.UserStatusEnabled, Role: common.RoleCommonUser, AuthVersion: 1, AffCode: "keyimage"}
+	require.NoError(t, db.Create(&u).Error)
+	require.NoError(t, db.Create(&model.Ability{ChannelId: 1, Model: "gpt-image-2", Group: group, Enabled: true}).Error)
+	session, err := service.CreateLoginSession(u.Id, "password", "127.0.0.1", "key-image-test")
+	require.NoError(t, err)
+	engine := gin.New()
+	engine.POST(route, middleware.ImageStudioSuppliedKeyAuth, PrepareImageStudioSuppliedKey, middleware.ModelRequestRateLimit(), GenerateImageWithSuppliedKey)
+	submit := func(token string, keys []string, selectedGroup, selectedModel, target string) *httptest.ResponseRecorder {
+		reqbody, err := common.Marshal(map[string]any{"base_url": target, "group": selectedGroup, "model": selectedModel, "request": map[string]any{"model": selectedModel, "prompt": "private-prompt"}})
+		require.NoError(t, err)
+		req := httptest.NewRequest("POST", route, strings.NewReader(string(reqbody)))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		for _, v := range keys {
+			req.Header.Add("X-Image-Studio-API-Key", v)
+		}
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		assert.Empty(t, req.Header.Get("X-Image-Studio-API-Key"))
+		assert.NotContains(t, rec.Body.String(), key)
+		assert.NotContains(t, rec.Body.String(), "private-prompt")
+		return rec
+	}
+	for _, keys := range [][]string{nil, {key, key}, {key + "\nInjected"}, {key + "," + key}} {
+		require.Equal(t, 400, submit(session.AccessToken, keys, group, "gpt-image-2", base).Code)
+	}
+	require.Equal(t, 401, submit("", []string{key}, group, "gpt-image-2", base).Code)
+	require.Equal(t, 403, submit(session.AccessToken, []string{key}, "default", "gpt-image-2", base).Code)
+	require.Equal(t, 403, submit(session.AccessToken, []string{key}, group, "other", base).Code)
+	r := submit(session.AccessToken, []string{key}, group, "gpt-image-2", "https://other.example.test")
+	require.Equal(t, 400, r.Code)
+	assert.Contains(t, r.Body.String(), "This API address is not enabled")
+	r = submit(session.AccessToken, []string{key}, group, "gpt-image-2", base)
+	require.Equal(t, 400, r.Code)
+	assert.Contains(t, r.Body.String(), "This API address is not enabled")
+}
+
 func TestImageStudioRouteTicket(t *testing.T) {
 	db := setupManageUserTestDB(t)
 	const group = "线路生图"

@@ -54,6 +54,25 @@ type studioGeminiRequest struct {
 	} `json:"generationConfig"`
 }
 
+const SuppliedImageAPIKey = "image_studio_supplied_key"
+
+// Strip the destination credential before any authentication or audit handling.
+// Only the image-generation request has access to it; do not put it in a URL.
+func ImageStudioSuppliedKeyAuth(c *gin.Context) {
+	const header = "X-Image-Studio-API-Key"
+	values := c.Request.Header.Values(header)
+	c.Request.Header.Del(header)
+	if len(values) != 1 || len(values[0]) == 0 || len(values[0]) > 4096 ||
+		strings.IndexFunc(values[0], func(r rune) bool { return r < 33 || r > 126 || r == ',' }) >= 0 {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		c.Abort()
+		return
+	}
+	c.Set(SuppliedImageAPIKey, values[0])
+	defer c.Set(SuppliedImageAPIKey, "")
+	authHelper(c, common.RoleCommonUser)
+}
+
 func validStudioImageSize(size *string) bool {
 	if size == nil || *size == "auto" {
 		return true
@@ -77,14 +96,12 @@ func validStudioImageSize(size *string) bool {
 	return long <= 3840 && long <= 3*short && pixels >= 655360 && pixels <= 8294400
 }
 
-func studioRelayPayload(c *gin.Context, format types.RelayFormat) (string, []byte, error) {
-	body := http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
-	defer body.Close()
+func ParseImageStudioPayload(body io.Reader, modelPath string, format types.RelayFormat) (string, []byte, error) {
 	var payload any
 	var modelName string
 	switch format {
 	case types.RelayFormatGemini:
-		name, ok := strings.CutSuffix(strings.TrimPrefix(c.Param("path"), "/"), ":generateContent")
+		name, ok := strings.CutSuffix(strings.TrimPrefix(modelPath, "/"), ":generateContent")
 		if !ok || name == "." || name == ".." || path.Clean(name) != name || strings.HasPrefix(name, "/") || strings.HasPrefix(name, "../") || strings.ContainsAny(name, ":?#%\\") {
 			return "", nil, errors.New("invalid image model path")
 		}
@@ -108,9 +125,7 @@ func studioRelayPayload(c *gin.Context, format types.RelayFormat) (string, []byt
 	default:
 		return "", nil, errors.New("unsupported image protocol")
 	}
-	lower := strings.ToLower(modelName)
-	gemini := strings.Contains(lower, "gemini") || strings.Contains(lower, "banana")
-	if gemini != (format == types.RelayFormatGemini) {
+	if service.IsGeminiStudioModel(modelName) != (format == types.RelayFormatGemini) {
 		return "", nil, errors.New("invalid protocol for image model")
 	}
 	if err := common.Validate.Struct(payload); err != nil {
@@ -179,7 +194,9 @@ func PrepareImageStudio(format types.RelayFormat) gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		modelName, body, err := studioRelayPayload(c, format)
+		reader := http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+		defer reader.Close()
+		modelName, body, err := ParseImageStudioPayload(reader, c.Param("path"), format)
 		if err != nil {
 			common.ApiErrorStatus(c, invalidRequestStatus(err), common.NewMessage("Invalid parameters"))
 			c.Abort()

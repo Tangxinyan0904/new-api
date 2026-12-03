@@ -992,6 +992,9 @@ export const STATIC_I18N_KEYS = [
   'Image complexity',
   'Invalid image dimensions.',
   'Invalid image compression.',
+  'This API address is not enabled for image generation.',
+  'Could not reach the selected image API.',
+  'The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.',
   'Channel not found',
   // Channel priority ordering API errors.
   'Channel priorities changed. Refresh and try again.',

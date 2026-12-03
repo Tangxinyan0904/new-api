@@ -91,6 +91,9 @@ func SetApiRouter(router *gin.Engine) {
 			userRoute.GET("/epay/notify", controller.EpayNotify)
 			userRoute.GET("/groups", controller.GetUserGroups)
 
+			userRoute.POST("/image-studio/key-generation", middleware.DisableCache(), middleware.ImageStudioSuppliedKeyAuth,
+				middleware.UserCriticalRateLimit("image-studio-key"), controller.PrepareImageStudioSuppliedKey, middleware.ModelRequestRateLimit(), controller.GenerateImageWithSuppliedKey)
+
 			selfRoute := userRoute.Group("/")
 			selfRoute.Use(middleware.DisableCache(), middleware.UserAuth())
 			{

@@ -8481,6 +8481,14 @@
     "The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.": "所选 API 地址暂时不可用（HTTP {{status}}）。请检查网关或稍后再试。",
     "This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.": "此 API 地址无法验证本站的生图请求。请确认两个节点共用主数据库和会话密钥。",
     "This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.": "此 API 地址尚不支持跨线路生图。请更新目标节点，并确认反向代理已转发 /pg 路径。",
-    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "本站未能准备所选生图线路。请刷新页面，并确认本站已更新。"
+    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "本站未能准备所选生图线路。请刷新页面，并确认本站已更新。",
+    "Could not reach the selected image API.": "无法连接到所选生图接口。",
+    "Enter a valid API key for this address.": "请输入所选线路的有效 API 密钥。",
+    "Site account": "站内账户",
+    "The image request failed (HTTP {{status}}). Check the selected address and its API key.": "生图请求失败（HTTP {{status}}）。请检查所选线路和 API 密钥。",
+    "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.": "所选生图接口返回 HTTP {{status}}。请检查 API 密钥、模型权限或上游服务状态。",
+    "This API address is not enabled for image generation.": "此 API 地址未启用生图。",
+    "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.": "请填写所选线路的 API 密钥，按该密钥的分组和费率计费。切换线路或离开页面后，密钥会清空。",
+    "Use HTTPS or localhost to enter an API key.": "请通过 HTTPS 或 localhost 打开页面后输入 API 密钥。"
   }
 }

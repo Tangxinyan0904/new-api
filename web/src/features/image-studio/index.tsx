@@ -31,6 +31,7 @@ import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
 import { LoadingState } from '@/components/loading-state'
+import { PasswordInput } from '@/components/password-input'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Label } from '@/components/ui/label'
@@ -69,10 +70,17 @@ function StudioForm({ userID }: { userID: number }) {
   const { t } = useTranslation()
   const [draftStore] = useState(() => createImageStudioDraftStore(userID))
   const { draft, update } = useStore(draftStore)
-  const { group, model, prompt, selectedURL, values } = draft
+  const { group, model, prompt, selectedURL, authMode, values } = draft
+  const [keyEntry, setKeyEntry] = useState<{
+    address: string
+    value: string
+  } | null>(null)
+  const keyInput = useRef<HTMLInputElement>(null)
   const { addresses, loading: loadingURLs } = useStudioRequestURLs()
   const savedAddress = addresses.find((address) => address.url === selectedURL)
   const requestURL = savedAddress?.url ?? addresses[0].url
+  const useGatewayKey = authMode === 'api-key'
+  const activeKey = keyEntry?.address === requestURL ? keyEntry.value : ''
   const resolvingURL = Boolean(selectedURL && !savedAddress && loadingURLs)
   const groups = useQuery({
     queryKey: ['image-studio', 'groups', userID],
@@ -92,14 +100,24 @@ function StudioForm({ userID }: { userID: number }) {
     onSettled: () => {
       submitting.current = false
     },
-    mutationFn: () =>
-      generateImages(
+    mutationFn: () => {
+      // Read only the live field so the credential is never a cached mutation variable.
+      const apiKey = useGatewayKey ? keyInput.current?.value.trim() : undefined
+      if (
+        useGatewayKey &&
+        (!apiKey || keyInput.current?.dataset.address !== requestURL)
+      ) {
+        throw new Error(t('Enter a valid API key for this address.'))
+      }
+      return generateImages(
         allowedGroup,
         activeModel,
         prompt.trim(),
         values,
-        requestURL
-      ),
+        requestURL,
+        apiKey
+      )
+    },
     retry: false,
   })
   const busy = generation.isPending
@@ -111,6 +129,7 @@ function StudioForm({ userID }: { userID: number }) {
   const ready =
     !!activeModel &&
     !!prompt.trim() &&
+    (!useGatewayKey || !!activeKey.trim()) &&
     sizeOK &&
     compressionOK &&
     !busy &&
@@ -127,6 +146,7 @@ function StudioForm({ userID }: { userID: number }) {
     update({ values: next })
   }
   function changeRequestURL(url: string) {
+    setKeyEntry(null)
     update({ selectedURL: url })
     if (generation.isError) generation.reset()
   }
@@ -182,6 +202,65 @@ function StudioForm({ userID }: { userID: number }) {
                 </NativeSelectOption>
               ))}
             </NativeSelect>
+          </div>
+          <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 [&_[data-slot=native-select-wrapper]]:w-full'>
+            <div className='min-w-0 space-y-2'>
+              <Label htmlFor='studio-auth-method'>
+                {t('Authentication Method')}
+              </Label>
+              <NativeSelect
+                id='studio-auth-method'
+                value={authMode}
+                disabled={busy}
+                onChange={(event) => {
+                  const mode = event.currentTarget.value
+                  if (mode !== 'account' && mode !== 'api-key') return
+                  setKeyEntry(null)
+                  update({ authMode: mode })
+                  if (generation.isError) generation.reset()
+                }}
+              >
+                <NativeSelectOption value='account'>
+                  {t('Site account')}
+                </NativeSelectOption>
+                <NativeSelectOption value='api-key'>
+                  {t('API Key')}
+                </NativeSelectOption>
+              </NativeSelect>
+            </div>
+            {useGatewayKey && (
+              <div className='min-w-0 space-y-2'>
+                <Label htmlFor='studio-api-key'>{t('API Key')}</Label>
+                <PasswordInput
+                  key={requestURL}
+                  ref={keyInput}
+                  id='studio-api-key'
+                  disabled={busy || resolvingURL}
+                  data-address={requestURL}
+                  autoComplete='off'
+                  autoCapitalize='none'
+                  spellCheck={false}
+                  aria-describedby='studio-api-key-hint'
+                  value={activeKey}
+                  onChange={(e) =>
+                    setKeyEntry({
+                      address: requestURL,
+                      value: e.currentTarget.value,
+                    })
+                  }
+                />
+              </div>
+            )}
+            {useGatewayKey && (
+              <p
+                id='studio-api-key-hint'
+                className='text-muted-foreground col-span-full text-xs'
+              >
+                {t(
+                  'Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.'
+                )}
+              </p>
+            )}
           </div>
           <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2'>
             <div className='min-w-0 space-y-2'>

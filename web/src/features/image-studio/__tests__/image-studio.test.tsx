@@ -83,6 +83,7 @@ describe('image studio', () => {
     expect(restored).toEqual({
       group: '',
       selectedURL: '',
+      authMode: 'account',
       prompt: 'Draft',
       model: 'gpt-image-2',
       values: { quality: 'high', output_format: 'jpeg', compression: '0' },
@@ -276,11 +277,108 @@ describe('image studio', () => {
         'gpt-image-2',
         'A red apple',
         {},
-        jp
+        jp,
+        undefined
       )
     } finally {
       generate.mockRestore()
       client.clear()
+    }
+  })
+  it('uses a separate key for the selected address and never restores its value from a draft', async () => {
+    const jp = 'https://jp.example.test'
+    const draftKey = 'image-studio-draft:v1:1'
+    window.localStorage.setItem(
+      draftKey,
+      JSON.stringify({
+        group: '生图',
+        model: 'gpt-image-2',
+        prompt: 'A red apple',
+        selectedURL: jp,
+      })
+    )
+    vi.mocked(getUserGroups).mockResolvedValue([
+      { value: '生图', label: '生图', ratio: 1 },
+    ])
+    vi.mocked(getUserModels).mockResolvedValue([
+      { value: 'gpt-image-2', label: 'gpt-image-2' },
+    ])
+    const generate = vi.spyOn(imageApi, 'generateImages').mockResolvedValue([])
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    client.setQueryData(STATUS_QUERY_KEY, {
+      api_info: [{ url: jp, route: 'Japan' }],
+    })
+    const mount = () =>
+      render(
+        <QueryClientProvider client={client}>
+          <ImageStudio />
+        </QueryClientProvider>
+      )
+    const user = userEvent.setup()
+    try {
+      const page = mount()
+      const mode = await screen.findByLabelText('Authentication Method')
+      const submit = screen.getByRole('button', { name: 'Generate image' })
+      await user.selectOptions(mode, 'api-key')
+      expect(submit).toBeDisabled()
+      const input = screen.getByLabelText('API Key', { exact: true })
+      expect(input).toHaveAttribute('type', 'password')
+      await user.type(input, 'fixture-jp-only')
+      await user.click(submit)
+      expect(generate).toHaveBeenCalledWith(
+        '生图',
+        'gpt-image-2',
+        'A red apple',
+        {},
+        jp,
+        'fixture-jp-only'
+      )
+      await user.clear(input)
+      await user.type(input, 'updated-jp-fixture')
+      await user.click(submit)
+      expect(generate).toHaveBeenLastCalledWith(
+        '生图',
+        'gpt-image-2',
+        'A red apple',
+        {},
+        jp,
+        'updated-jp-fixture'
+      )
+      await user.selectOptions(
+        screen.getByRole('combobox', { name: 'Request URL' }),
+        window.location.origin
+      )
+      expect(screen.getByLabelText('API Key', { exact: true })).toHaveValue('')
+      expect(submit).toBeDisabled()
+      await user.selectOptions(
+        screen.getByRole('combobox', { name: 'Request URL' }),
+        jp
+      )
+      expect(screen.getByLabelText('API Key', { exact: true })).toHaveValue('')
+      await user.type(
+        screen.getByLabelText('API Key', { exact: true }),
+        'temporary-fixture'
+      )
+      await user.type(screen.getByLabelText('Image prompt'), '.')
+      expect(window.localStorage.getItem(draftKey)).not.toMatch(/fixture/)
+      page.unmount()
+      mount()
+      expect(await screen.findByLabelText('Authentication Method')).toHaveValue(
+        'api-key'
+      )
+      expect(screen.getByLabelText('API Key', { exact: true })).toHaveValue('')
+      expect(
+        screen.getByRole('button', { name: 'Generate image' })
+      ).toBeDisabled()
+      expect(
+        screen.getByRole('combobox', { name: 'Request URL' }).tagName
+      ).toBe('SELECT')
+      expect(generate).toHaveBeenCalledTimes(2)
+    } finally {
+      client.clear()
+      generate.mockRestore()
     }
   })
   it('normalizes configured API prefixes and rejects unsafe endpoints', () => {

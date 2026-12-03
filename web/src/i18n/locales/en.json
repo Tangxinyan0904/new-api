@@ -8481,6 +8481,14 @@
     "The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.": "The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.",
     "This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.": "This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.",
     "This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.": "This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.",
-    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "This site could not prepare the image route. Refresh the page and check that this site is up to date."
+    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "This site could not prepare the image route. Refresh the page and check that this site is up to date.",
+    "Could not reach the selected image API.": "Could not reach the selected image API.",
+    "Enter a valid API key for this address.": "Enter a valid API key for this address.",
+    "Site account": "Site account",
+    "The image request failed (HTTP {{status}}). Check the selected address and its API key.": "The image request failed (HTTP {{status}}). Check the selected address and its API key.",
+    "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.": "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.",
+    "This API address is not enabled for image generation.": "This API address is not enabled for image generation.",
+    "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.": "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.",
+    "Use HTTPS or localhost to enter an API key.": "Use HTTPS or localhost to enter an API key."
   }
 }

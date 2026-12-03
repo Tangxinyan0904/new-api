@@ -8481,6 +8481,14 @@
     "The selected API address is unavailable (HTTP {{status}}). Check the gateway or try again later.": "Địa chỉ API đã chọn tạm thời không khả dụng (HTTP {{status}}). Hãy kiểm tra cổng kết nối hoặc thử lại sau.",
     "This API address cannot verify this site’s image request. Check that both nodes share the main database and session secret.": "Địa chỉ API này không xác thực được yêu cầu tạo ảnh của trang hiện tại. Hãy kiểm tra hai nút có dùng chung cơ sở dữ liệu chính và khóa phiên hay không.",
     "This API address does not support Image Studio routing. Update the destination node and forward its /pg routes.": "Địa chỉ API này chưa hỗ trợ tạo ảnh qua tuyến khác. Hãy cập nhật nút đích và cấu hình proxy để chuyển tiếp các đường dẫn /pg.",
-    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "Trang hiện tại không thể chuẩn bị tuyến tạo ảnh. Hãy tải lại trang và kiểm tra phiên bản của trang."
+    "This site could not prepare the image route. Refresh the page and check that this site is up to date.": "Trang hiện tại không thể chuẩn bị tuyến tạo ảnh. Hãy tải lại trang và kiểm tra phiên bản của trang.",
+    "Could not reach the selected image API.": "Không thể kết nối với API tạo ảnh đã chọn.",
+    "Enter a valid API key for this address.": "Nhập khóa API hợp lệ cho địa chỉ này.",
+    "Site account": "Tài khoản trên trang",
+    "The image request failed (HTTP {{status}}). Check the selected address and its API key.": "Yêu cầu tạo ảnh thất bại (HTTP {{status}}). Hãy kiểm tra địa chỉ đã chọn và khóa API của địa chỉ đó.",
+    "The selected image API returned HTTP {{status}}. Check the API key, model access, or upstream status.": "API tạo ảnh đã chọn trả về HTTP {{status}}. Hãy kiểm tra khóa API, quyền truy cập mô hình hoặc trạng thái dịch vụ thượng nguồn.",
+    "This API address is not enabled for image generation.": "Địa chỉ API này chưa bật tính năng tạo ảnh.",
+    "Use a key from the selected API address. Its group and billing apply. The key is cleared when you change addresses or leave this page.": "Nhập khóa của địa chỉ API đã chọn. Nhóm và mức phí được xác định theo khóa này. Khóa sẽ bị xóa khi đổi địa chỉ hoặc rời khỏi trang.",
+    "Use HTTPS or localhost to enter an API key.": "Mở trang qua HTTPS hoặc localhost để nhập khóa API."
   }
 }

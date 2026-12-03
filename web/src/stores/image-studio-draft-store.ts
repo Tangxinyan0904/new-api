@@ -28,6 +28,7 @@ const draftSchema = z.object({
   group: z.string().catch(''),
   model: z.string().catch(''),
   selectedURL: z.string().catch(''),
+  authMode: z.enum(['account', 'api-key']).catch('account'),
   prompt: z.string().catch(''),
   values: z.record(z.string(), z.string()).catch({}),
 })
@@ -62,7 +63,14 @@ function readDraft(key: string): ImageStudioDraft {
   } catch {
     // Browsers may deny storage, and a previous draft may be malformed.
   }
-  return { group: '', model: '', selectedURL: '', prompt: '', values: {} }
+  return {
+    group: '',
+    model: '',
+    selectedURL: '',
+    authMode: 'account',
+    prompt: '',
+    values: {},
+  }
 }
 
 export function createImageStudioDraftStore(userID: number) {
