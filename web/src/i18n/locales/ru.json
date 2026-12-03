@@ -8432,6 +8432,10 @@
     "Cache hit threshold must be from 1 to 100, or empty": "Порог попаданий в кэш должен быть целым числом от 1 до 100 или пустым",
     "Cache ≥ {{threshold}}%": "Кэш ≥ {{threshold}}%",
     "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate": "{{hits}} из {{total}} успешных запросов с входными данными за последний час достигли доли попаданий в кэш {{threshold}}%",
-    "{{group}} users": "Пользователи {{group}}"
+    "{{group}} users": "Пользователи {{group}}",
+    "Each wallet request reserves the higher of this amount and its estimated cost. If the available balance is too low, the request is declined. Settlement refunds or charges the difference. Set to 0 to disable the minimum.": "Для каждого запроса в кошельке резервируется большая из двух сумм: этот минимум или расчётная стоимость. При нехватке доступных средств запрос отклоняется. При расчёте разница возвращается или списывается. Значение 0 отключает минимум.",
+    "Minimum wallet reservation per request (USD)": "Минимальный резерв в кошельке на запрос (USD)",
+    "The minimum wallet reservation must be a finite non-negative USD amount within the per-request quota limit.": "Минимальный резерв в кошельке должен быть конечной неотрицательной суммой в USD в пределах квоты на запрос.",
+    "The per-request minimum applies to every wallet balance, including balances above this threshold.": "Минимальный резерв на запрос действует при любом балансе кошелька, в том числе выше этого порога."
   }
 }

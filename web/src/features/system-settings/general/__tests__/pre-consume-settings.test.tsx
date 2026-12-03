@@ -46,6 +46,7 @@ function Fixture() {
             quota_setting: {
               enable_free_model_pre_consume: true,
               trust_quota_usd: 10,
+              wallet_min_pre_consume_usd: 0,
               pre_consume_multiplier: 1,
             },
           }}
@@ -129,6 +130,55 @@ test('zero threshold disables bypass and saves as zero', async () => {
     })
   )
 })
+
+test('saves a per-request wallet minimum in USD and restores bypass when the minimum returns to zero', async () => {
+  const user = userEvent.setup()
+  await renderSettings()
+  const minimum = screen.getByRole('spinbutton', {
+    name: 'Minimum wallet reservation per request (USD)',
+  })
+  const bypass = screen.getByRole('spinbutton', {
+    name: 'Wallet pre-consume bypass threshold (USD)',
+  })
+  expect(minimum).toHaveValue(0)
+  await user.clear(minimum)
+  await user.type(minimum, '0.10')
+  expect(bypass).toHaveAccessibleDescription(
+    'The per-request minimum applies to every wallet balance, including balances above this threshold.'
+  )
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith('/api/option/', {
+      key: 'quota_setting.wallet_min_pre_consume_usd',
+      value: 0.1,
+    })
+  )
+  expect(bypass).toHaveValue(10)
+  await user.clear(minimum)
+  await user.type(minimum, '0')
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith('/api/option/', {
+      key: 'quota_setting.wallet_min_pre_consume_usd',
+      value: 0,
+    })
+  )
+  expect(bypass).toHaveAccessibleDescription(/Skip pre-consumption/)
+})
+
+test.each(['', '-0.01'])(
+  'rejects wallet minimum "%s" without updating the saved options',
+  async (value) => {
+    await renderSettings()
+    const minimum = screen.getByRole('spinbutton', {
+      name: 'Minimum wallet reservation per request (USD)',
+    })
+    fireEvent.change(minimum, { target: { value } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(minimum).toHaveAttribute('aria-invalid', 'true'))
+    expect(api.put).not.toHaveBeenCalled()
+  }
+)
 
 test.each(['', '-1'])(
   'invalid threshold "%s" prevents saving',

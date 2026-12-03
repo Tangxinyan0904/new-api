@@ -8432,6 +8432,10 @@
     "Cache hit threshold must be from 1 to 100, or empty": "キャッシュヒット率の基準は 1〜100 の整数か空欄にしてください",
     "Cache ≥ {{threshold}}%": "キャッシュ ≥ {{threshold}}%",
     "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate": "直近 1 時間の入力ありの成功リクエストのうち {{hits}} / {{total}} 件がキャッシュヒット率 {{threshold}}% に達しました",
-    "{{group}} users": "{{group}} ユーザー"
+    "{{group}} users": "{{group}} ユーザー",
+    "Each wallet request reserves the higher of this amount and its estimated cost. If the available balance is too low, the request is declined. Settlement refunds or charges the difference. Set to 0 to disable the minimum.": "ウォレットでは、リクエストごとにこの金額と見積額のうち高い方を確保します。利用可能残高が足りない場合、リクエストは拒否されます。精算時に差額を返金または追加請求します。0 にすると最低額を無効にできます。",
+    "Minimum wallet reservation per request (USD)": "リクエストごとのウォレット最低仮押さえ額（USD）",
+    "The minimum wallet reservation must be a finite non-negative USD amount within the per-request quota limit.": "ウォレットの最低仮押さえ額は、リクエストごとの上限内で、0 以上の有限の米ドル額を指定してください。",
+    "The per-request minimum applies to every wallet balance, including balances above this threshold.": "ウォレット残高がこのしきい値を超えていても、リクエストごとの最低仮押さえ額が適用されます。"
   }
 }

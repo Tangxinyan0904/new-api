@@ -2253,6 +2253,111 @@ export function reply(ctx, res) {
 	assert.Equal(t, "reply.blocked", gjson.Get(rejected.log.Other, `request_plugins.#(stage=="reply").rejected.code`).Str)
 }
 
+func TestMidjourneyWalletMinimumOnSubmission(t *testing.T) {
+	h := newRelayHarness(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Midjourney{}))
+	quotaSetting := operation_setting.GetQuotaSetting()
+	previousFreePreConsume := quotaSetting.EnableFreeModelPreConsume
+	floor, unit, prices := quotaSetting.WalletMinPreConsumeUSD, common.QuotaPerUnit, ratio_setting.ModelPrice2JSONString()
+	quotaSetting.WalletMinPreConsumeUSD, common.QuotaPerUnit = 0.10, 1000
+	t.Cleanup(func() {
+		quotaSetting.WalletMinPreConsumeUSD, common.QuotaPerUnit = floor, unit
+		quotaSetting.EnableFreeModelPreConsume = previousFreePreConsume
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(prices))
+	})
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"mj_imagine":0.03,"swap_face":0.20}`))
+	channel := h.newChannel(constant.ChannelTypeMidjourney, "fixture")
+	channel.Models = "mj_imagine,swap_face"
+	h.install(t, channel)
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", h.userID).
+		Update("setting", `{"billing_preference":"subscription_only"}`).Error)
+
+	const imaginePath, imagineBody = "/mj/submit/imagine", `{"prompt":"a cat"}`
+	const swapPath, swapBody = "/mj/insight-face/swap", `{"sourceBase64":"aa","targetBase64":"bb"}`
+	for _, tc := range []struct {
+		name, path, body string
+		price, hold      int
+	}{{"imagine", imaginePath, imagineBody, 30, 100}, {"swap", swapPath, swapBody, 200, 200}} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", h.userID).Update("quota", 500).Error)
+			h.upstream.respond = func(w http.ResponseWriter, _ int, _ capturedRequest) {
+				balance, err := model.GetUserQuota(h.userID, true)
+				assert.NoError(t, err)
+				assert.Equal(t, 500-tc.hold, balance, "wallet reservation before acceptance")
+				var token model.Token
+				assert.NoError(t, model.DB.First(&token, h.tokenID).Error)
+				assert.Equal(t, 100_000_000-tc.price, token.RemainQuota, "only reserve the task price on the token")
+				_, _ = io.WriteString(w, `{"code":1,"description":"ok","result":"accepted"}`)
+			}
+			out := h.post(t, tc.path, tc.body)
+			require.Equal(t, http.StatusOK, out.status, out.body)
+			assert.Equal(t, tc.price, out.quota)
+			balance, err := model.GetUserQuota(h.userID, true)
+			require.NoError(t, err)
+			assert.Equal(t, 500-tc.price, balance)
+			var task model.Midjourney
+			require.NoError(t, model.DB.Last(&task).Error)
+			assert.Equal(t, tc.price, task.Quota)
+			assert.Equal(t, h.tokenID, task.TokenId)
+			assert.True(t, service.RefundMidjourneyQuota(t.Context(), &task, "failed after acceptance"))
+			balance, err = model.GetUserQuota(h.userID, true)
+			require.NoError(t, err)
+			assert.Equal(t, 500, balance)
+			var token model.Token
+			require.NoError(t, model.DB.First(&token, h.tokenID).Error)
+			assert.Equal(t, 100_000_000, token.RemainQuota)
+		})
+	}
+
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", h.userID).Update("quota", 99).Error)
+	h.upstream.reset()
+	h.upstream.respond = respondWith(http.StatusOK, "application/json", `{"code":23,"description":"queue full"}`)
+	out := h.post(t, imaginePath, imagineBody)
+	assert.Equal(t, http.StatusBadRequest, out.status)
+	assert.Empty(t, h.upstream.captured())
+	assert.Zero(t, out.quota)
+
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", h.userID).Update("quota", 100).Error)
+	out = h.post(t, imaginePath, imagineBody)
+	assert.Zero(t, out.quota)
+	var rejected model.Midjourney
+	require.NoError(t, model.DB.Last(&rejected).Error)
+	assert.Zero(t, rejected.Quota)
+	balance, err := model.GetUserQuota(h.userID, true)
+	require.NoError(t, err)
+	assert.Equal(t, 100, balance)
+
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"swap_face":0,"mj_imagine":0.03}`))
+	for _, chargeFree := range []bool{false, true} {
+		quotaSetting.EnableFreeModelPreConsume = chargeFree
+		h.upstream.respond = func(w http.ResponseWriter, _ int, _ capturedRequest) {
+			during, err := model.GetUserQuota(h.userID, true)
+			assert.NoError(t, err)
+			if chargeFree {
+				assert.Zero(t, during)
+			} else {
+				assert.Equal(t, 100, during)
+			}
+			_, _ = io.WriteString(w, `{"code":1,"result":"free swap"}`)
+		}
+		out = h.post(t, swapPath, swapBody)
+		assert.Equal(t, http.StatusOK, out.status)
+		assert.Zero(t, out.quota)
+		balance, err = model.GetUserQuota(h.userID, true)
+		require.NoError(t, err)
+		assert.Equal(t, 100, balance)
+	}
+
+	h.upstream.respond = respondWith(http.StatusOK, "application/json", `{"code":1,"result":"insertion fails"}`)
+	require.NoError(t, model.DB.Migrator().DropTable(&model.Midjourney{}))
+	out = h.post(t, imaginePath, imagineBody)
+	assert.Contains(t, out.body, "insert_midjourney_task_failed")
+	assert.Zero(t, out.quota)
+	balance, err = model.GetUserQuota(h.userID, true)
+	require.NoError(t, err)
+	assert.Equal(t, 100, balance)
+}
+
 // A Midjourney submission runs the request plugins' ingress: a rejection
 // answers in Midjourney's own format and is written to the error log, and a
 // redaction reaches the upstream and the consume log.

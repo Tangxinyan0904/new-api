@@ -8432,6 +8432,10 @@
     "Cache hit threshold must be from 1 to 100, or empty": "缓存命中率达标线须为 1 到 100 的整数，或留空",
     "Cache ≥ {{threshold}}%": "缓存 ≥ {{threshold}}%",
     "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate": "最近一小时有输入的成功请求中，{{hits}} / {{total}} 个缓存命中率达到 {{threshold}}%",
-    "{{group}} users": "{{group}} 用户"
+    "{{group}} users": "{{group}} 用户",
+    "Each wallet request reserves the higher of this amount and its estimated cost. If the available balance is too low, the request is declined. Settlement refunds or charges the difference. Set to 0 to disable the minimum.": "钱包预扣时，每个请求按此金额与预计费用中的较高值预留。可用余额不足时拒绝请求，结算时按实际费用多退少补。设为 0 可关闭最低预扣。",
+    "Minimum wallet reservation per request (USD)": "钱包单次最低预扣金额（美元）",
+    "The minimum wallet reservation must be a finite non-negative USD amount within the per-request quota limit.": "钱包最低预扣金额须为有限的非负美元金额，且不超过单次请求额度上限。",
+    "The per-request minimum applies to every wallet balance, including balances above this threshold.": "已启用单次最低预扣，钱包余额高于此门槛时也需预扣。"
   }
 }

@@ -8432,6 +8432,10 @@
     "Cache hit threshold must be from 1 to 100, or empty": "快取命中率達標線須為 1 到 100 的整數，或留空",
     "Cache ≥ {{threshold}}%": "快取 ≥ {{threshold}}%",
     "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate": "最近一小時有輸入的成功請求中，{{hits}} / {{total}} 個快取命中率達到 {{threshold}}%",
-    "{{group}} users": "{{group}} 使用者"
+    "{{group}} users": "{{group}} 使用者",
+    "Each wallet request reserves the higher of this amount and its estimated cost. If the available balance is too low, the request is declined. Settlement refunds or charges the difference. Set to 0 to disable the minimum.": "錢包預扣時，每筆請求依此金額與預估費用中的較高者預留。可用餘額不足時拒絕請求，結算時依實際費用多退少補。設為 0 可停用最低預扣。",
+    "Minimum wallet reservation per request (USD)": "錢包單筆最低預扣金額（美元）",
+    "The minimum wallet reservation must be a finite non-negative USD amount within the per-request quota limit.": "錢包最低預扣金額須為有限的非負美元金額，且不得超過單筆請求的額度上限。",
+    "The per-request minimum applies to every wallet balance, including balances above this threshold.": "已啟用單筆最低預扣，錢包餘額高於此門檻時也須預扣。"
   }
 }

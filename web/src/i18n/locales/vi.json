@@ -8432,6 +8432,10 @@
     "Cache hit threshold must be from 1 to 100, or empty": "Ngưỡng tỷ lệ trúng bộ nhớ đệm phải là số nguyên từ 1 đến 100, hoặc để trống",
     "Cache ≥ {{threshold}}%": "Bộ nhớ đệm ≥ {{threshold}}%",
     "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate": "{{hits}} / {{total}} yêu cầu thành công có đầu vào trong một giờ qua đạt tỷ lệ trúng bộ nhớ đệm {{threshold}}%",
-    "{{group}} users": "Người dùng {{group}}"
+    "{{group}} users": "Người dùng {{group}}",
+    "Each wallet request reserves the higher of this amount and its estimated cost. If the available balance is too low, the request is declined. Settlement refunds or charges the difference. Set to 0 to disable the minimum.": "Với mỗi yêu cầu, ví tạm giữ mức tối thiểu này hoặc chi phí ước tính, tùy số nào cao hơn. Yêu cầu bị từ chối nếu số dư khả dụng không đủ. Phần chênh lệch được hoàn lại hoặc thu thêm khi quyết toán. Đặt bằng 0 để tắt mức tối thiểu.",
+    "Minimum wallet reservation per request (USD)": "Mức tạm giữ tối thiểu trong ví cho mỗi yêu cầu (USD)",
+    "The minimum wallet reservation must be a finite non-negative USD amount within the per-request quota limit.": "Mức tạm giữ tối thiểu trong ví phải là số tiền USD hữu hạn, không âm và không vượt quá hạn mức mỗi yêu cầu.",
+    "The per-request minimum applies to every wallet balance, including balances above this threshold.": "Mức tạm giữ tối thiểu cho mỗi yêu cầu áp dụng cả khi số dư ví vượt ngưỡng này."
   }
 }

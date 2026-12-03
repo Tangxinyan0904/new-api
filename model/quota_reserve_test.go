@@ -1,11 +1,14 @@
 package model
 
 import (
+	"context"
+	"io"
 	"math"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -101,6 +104,75 @@ func TestTryReserveQuotaWithoutRedis(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, reserved)
 	assert.Equal(t, 55, getTokenFromDB(t, token.Id).RemainQuota)
+}
+
+func TestWalletReservationAdjustmentIsVisibleToTheNextReservation(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		redis bool
+		batch bool
+	}{{"database with batch enabled", false, true}, {"Redis direct", true, false}, {"Redis with batch enabled", true, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncateTables(t)
+			resetBatchUpdateTestState(t)
+			if tc.redis {
+				useUserCacheMiniRedis(t)
+			}
+			common.BatchUpdateEnabled = tc.batch
+			user := createReserveTestUser(t, 100)
+
+			ok, err := TryReserveUserQuota(user.Id, 100)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.NoError(t, AdjustReservedWalletQuota(user.Id, 75))
+			if tc.redis && tc.batch {
+				assert.Equal(t, 100, getUserQuotaFromDB(t, user.Id))
+			}
+			ok, err = TryReserveUserQuota(user.Id, 70)
+			require.NoError(t, err)
+			require.True(t, ok, "the released balance is available immediately")
+			require.NoError(t, AdjustReservedWalletQuota(user.Id, -5))
+			ok, err = TryReserveUserQuota(user.Id, 1)
+			require.NoError(t, err)
+			assert.False(t, ok, "the settlement debit is already reflected at admission")
+			batchUpdate()
+			assert.Zero(t, getUserQuotaFromDB(t, user.Id))
+			// A concurrent top-up may already have filled the wallet.
+			full := createReserveTestUser(t, common.MaxWalletQuota)
+			require.ErrorIs(t, AdjustReservedWalletQuota(full.Id, 1), ErrWalletQuotaLimitExceeded)
+			balance, err := GetUserQuota(full.Id, false)
+			require.NoError(t, err)
+			assert.Equal(t, common.MaxWalletQuota, balance)
+		})
+	}
+}
+
+// Redis completed EXEC but the caller could not read its reply.
+type lostWalletSettlementReply struct{}
+
+func (lostWalletSettlementReply) BeforeProcess(ctx context.Context, _ redis.Cmder) (context.Context, error) {
+	return ctx, nil
+}
+func (lostWalletSettlementReply) AfterProcess(context.Context, redis.Cmder) error { return nil }
+func (lostWalletSettlementReply) BeforeProcessPipeline(ctx context.Context, _ []redis.Cmder) (context.Context, error) {
+	return ctx, nil
+}
+func (lostWalletSettlementReply) AfterProcessPipeline(context.Context, []redis.Cmder) error {
+	return io.ErrUnexpectedEOF
+}
+
+func TestWalletSettlementDoesNotCreditTwiceAfterLostRedisReply(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+	useUserCacheMiniRedis(t)
+	user := createReserveTestUser(t, 100)
+	require.NoError(t, populateUserCache(user))
+	common.RDB.AddHook(lostWalletSettlementReply{})
+	require.NoError(t, AdjustReservedWalletQuota(user.Id, 50))
+	balance, err := GetUserQuota(user.Id, false)
+	require.NoError(t, err)
+	assert.Equal(t, 150, balance)
+	assert.Equal(t, 150, getUserQuotaFromDB(t, user.Id))
 }
 
 func TestRedisBatchReserveNeverFallsBackToStaleDatabaseBalance(t *testing.T) {
