@@ -33,8 +33,8 @@ function ThemeProbe() {
   return (
     <div>
       <output data-testid='preset'>{theme.customization.preset}</output>
-      <button type='button' onClick={() => theme.setPreset('default')}>
-        Select base preset
+      <button type='button' onClick={() => theme.setPreset('simple-large')}>
+        Select large-font preset
       </button>
     </div>
   )
@@ -53,26 +53,28 @@ beforeEach(() => {
   document.body.removeAttribute('data-theme-preset')
 })
 
-test('uses simple-large when the browser has no saved preset', () => {
-  renderProvider()
-
-  expect(screen.getByTestId('preset')).toHaveTextContent('simple-large')
-  expect(document.body).toHaveAttribute('data-theme-preset', 'simple-large')
-  expect(localStorage.getItem(THEME_STORAGE_KEYS.preset)).toBeNull()
-})
-
-test('persists an explicit base preset and restores it after remount', async () => {
-  const user = userEvent.setup()
-  const first = renderProvider()
-
-  await user.click(screen.getByRole('button', { name: 'Select base preset' }))
-
-  expect(document.body).not.toHaveAttribute('data-theme-preset')
-  expect(localStorage.getItem(THEME_STORAGE_KEYS.preset)).toBe('default')
-
-  first.unmount()
+test('uses the default appearance when the browser has no saved preset', () => {
   renderProvider()
 
   expect(screen.getByTestId('preset')).toHaveTextContent('default')
   expect(document.body).not.toHaveAttribute('data-theme-preset')
+  expect(localStorage.getItem(THEME_STORAGE_KEYS.preset)).toBeNull()
+})
+
+test('restores the large-font preset after the user explicitly selects it', async () => {
+  const user = userEvent.setup()
+  const first = renderProvider()
+
+  await user.click(
+    screen.getByRole('button', { name: 'Select large-font preset' })
+  )
+
+  expect(document.body).toHaveAttribute('data-theme-preset', 'simple-large')
+  expect(localStorage.getItem(THEME_STORAGE_KEYS.preset)).toBe('simple-large')
+
+  first.unmount()
+  renderProvider()
+
+  expect(screen.getByTestId('preset')).toHaveTextContent('simple-large')
+  expect(document.body).toHaveAttribute('data-theme-preset', 'simple-large')
 })
