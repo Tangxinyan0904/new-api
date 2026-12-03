@@ -89,6 +89,7 @@ import {
   RequestPluginAdminSteps,
   RequestPluginRecord,
 } from '../request-plugin-record'
+import { useSensitiveLogValuesVisible } from '../usage-logs-provider'
 import { DetailRow, DetailSection } from './log-detail-layout'
 
 // Maps a channel-update changed-field token (as recorded by the backend audit)
@@ -520,6 +521,7 @@ interface DetailsDialogProps {
 }
 
 export function DetailsDialog(props: DetailsDialogProps) {
+  const sensitiveVisible = useSensitiveLogValuesVisible()
   const { t } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
   const other = parseLogOther(props.log.other)
@@ -547,8 +549,8 @@ export function DetailsDialog(props: DetailsDialogProps) {
   )
   const hasAudioTokens = other?.ws || other?.audio
   const showTiming = isTimingLogType(props.log.type)
-  const showAdminIp =
-    !!props.log.ip && (showTiming || (props.isAdmin && isTopup))
+  const showRequestIp = showTiming && (props.isAdmin || !!props.log.ip)
+  const showTopupIp = props.isAdmin && isTopup && !!props.log.ip
   const adminInfo = other?.admin_info
   const topupAuditFields =
     isTopup && props.isAdmin && adminInfo
@@ -754,13 +756,15 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
-          {showAdminIp && (
+          {(showRequestIp || showTopupIp) && (
             <DetailRow
-              label={t('IP Address')}
+              label={showRequestIp ? t('Request IP') : t('IP Address')}
               value={
                 <span className='flex items-center gap-1'>
                   <Globe className='size-3 text-amber-500' aria-hidden='true' />
-                  {props.log.ip}
+                  {showRequestIp && !sensitiveVisible && props.log.ip
+                    ? '••••'
+                    : props.log.ip || '—'}
                 </span>
               }
               mono

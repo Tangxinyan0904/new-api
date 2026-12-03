@@ -8432,6 +8432,9 @@
     "Cache hit threshold must be from 1 to 100, or empty": "Le seuil de succès du cache doit être un entier de 1 à 100, ou vide",
     "Cache ≥ {{threshold}}%": "Cache ≥ {{threshold}} %",
     "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate": "{{hits}} sur {{total}} requêtes réussies avec entrée de la dernière heure ont atteint un taux de succès du cache de {{threshold}} %",
-    "{{group}} users": "Utilisateurs {{group}}"
+    "{{group}} users": "Utilisateurs {{group}}",
+    "Request IP": "IP de la requête",
+    "Request IPs are recorded for administrators. Turn this on to include them in your own new usage and error logs.": "Les adresses IP des requêtes sont enregistrées pour les administrateurs. Activez cette option pour les afficher aussi dans vos prochains journaux d’utilisation et d’erreurs.",
+    "Show request IP in my logs": "Afficher l’IP des requêtes dans mes journaux"
   }
 }

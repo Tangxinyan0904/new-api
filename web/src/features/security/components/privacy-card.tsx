@@ -65,12 +65,16 @@ export function PrivacyCard(props: PrivacyCardProps) {
 
   return (
     <TitledCard
-      title={t('Record IP Address')}
-      description={t('Log IP address for usage and error logs')}
+      title={t('Request IP')}
+      description={t(
+        'Request IPs are recorded for administrators. Turn this on to include them in your own new usage and error logs.'
+      )}
       disableHoverEffect
     >
       <div className='flex items-center justify-between gap-4'>
-        <Label htmlFor='security-record-ip'>{t('Record IP Address')}</Label>
+        <Label htmlFor='security-record-ip'>
+          {t('Show request IP in my logs')}
+        </Label>
         <Switch
           id='security-record-ip'
           checked={recordIpLog}

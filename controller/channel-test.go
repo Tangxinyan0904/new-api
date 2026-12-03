@@ -193,6 +193,9 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		requestPath = strings.Replace(requestPath, ":generateContent", ":streamGenerateContent", 1)
 	}
 	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, requestPath, nil)
+	// This is a server-generated channel probe. httptest's default peer
+	// address does not identify a real client for the consume log.
+	c.Request.RemoteAddr = ""
 
 	cache, err := model.GetUserCache(testUserID)
 	if err != nil {

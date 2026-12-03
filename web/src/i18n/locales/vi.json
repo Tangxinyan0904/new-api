@@ -8432,6 +8432,9 @@
     "Cache hit threshold must be from 1 to 100, or empty": "Ngưỡng tỷ lệ trúng bộ nhớ đệm phải là số nguyên từ 1 đến 100, hoặc để trống",
     "Cache ≥ {{threshold}}%": "Bộ nhớ đệm ≥ {{threshold}}%",
     "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate": "{{hits}} / {{total}} yêu cầu thành công có đầu vào trong một giờ qua đạt tỷ lệ trúng bộ nhớ đệm {{threshold}}%",
-    "{{group}} users": "Người dùng {{group}}"
+    "{{group}} users": "Người dùng {{group}}",
+    "Request IP": "IP của yêu cầu",
+    "Request IPs are recorded for administrators. Turn this on to include them in your own new usage and error logs.": "Địa chỉ IP của yêu cầu được ghi lại cho quản trị viên. Bật tùy chọn này để xem IP trong các nhật ký sử dụng và lỗi mới của bạn.",
+    "Show request IP in my logs": "Hiện IP của yêu cầu trong nhật ký của tôi"
   }
 }

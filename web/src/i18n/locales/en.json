@@ -8432,6 +8432,9 @@
     "Cache hit threshold must be from 1 to 100, or empty": "Cache hit threshold must be from 1 to 100, or empty",
     "Cache ≥ {{threshold}}%": "Cache ≥ {{threshold}}%",
     "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate": "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate",
-    "{{group}} users": "{{group}} users"
+    "{{group}} users": "{{group}} users",
+    "Request IP": "Request IP",
+    "Request IPs are recorded for administrators. Turn this on to include them in your own new usage and error logs.": "Request IPs are recorded for administrators. Turn this on to include them in your own new usage and error logs.",
+    "Show request IP in my logs": "Show request IP in my logs"
   }
 }

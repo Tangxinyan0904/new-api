@@ -243,11 +243,20 @@ func (o *LogOther) toMap() map[string]any {
 	return result
 }
 
-func (o *LogOther) jsonString() string {
-	if o == nil {
+func (o *LogOther) jsonString(privateRequestIP string) string {
+	if o == nil && privateRequestIP == "" {
 		return ""
 	}
-	data, err := common.Marshal(o.toMap())
+	values := o.toMap()
+	if privateRequestIP != "" {
+		admin, ok := values[logOtherAdminInfoKey].(map[string]any)
+		if !ok {
+			admin = make(map[string]any)
+			values[logOtherAdminInfoKey] = admin
+		}
+		admin["request_ip"] = privateRequestIP
+	}
+	data, err := common.Marshal(values)
 	if err != nil {
 		common.SysError(common.LogText("failed to marshal log other: %s", err.Error()))
 		return ""
@@ -258,7 +267,7 @@ func (o *LogOther) jsonString() string {
 // JSONString returns the complete stored representation, including all
 // privileged scopes. API projections must use the role-specific formatter.
 func (o *LogOther) JSONString() string {
-	return o.jsonString()
+	return o.jsonString("")
 }
 
 // Snapshot returns a detached top-level view for tests and read-only
@@ -299,20 +308,24 @@ func normalizeLegacyRejectReason(values map[string]json.RawMessage) bool {
 	return true
 }
 
-// formatLogOtherJSON applies the role projection while keeping untouched JSON
+// projectMetadata applies the role projection while keeping untouched JSON
 // values as RawMessage. This preserves integers larger than JavaScript's safe
 // range instead of round-tripping them through float64.
-func formatLogOtherJSON(value string, visibility logOtherVisibility) string {
-	if value == "" {
-		return ""
+func (log *Log) projectMetadata(visibility logOtherVisibility) {
+	if visibility == logOtherVisibilityUser && log.ipFromAdminInfo {
+		log.Ip = ""
+		log.ipFromAdminInfo = false
+	}
+	if log.Other == "" {
+		return
 	}
 
 	var values map[string]json.RawMessage
-	if err := common.UnmarshalJsonStr(value, &values); err != nil {
-		if visibility == logOtherVisibilityRoot {
-			return value
+	if err := common.UnmarshalJsonStr(log.Other, &values); err != nil {
+		if visibility != logOtherVisibilityRoot {
+			log.Other = "{}"
 		}
-		return "{}"
+		return
 	}
 
 	changed := false
@@ -330,6 +343,15 @@ func formatLogOtherJSON(value string, visibility logOtherVisibility) string {
 			}
 		}
 	} else {
+		if raw, ok := values[logOtherAdminInfoKey]; ok && log.Ip == "" && (log.Type == LogTypeConsume || log.Type == LogTypeError) {
+			var admin struct {
+				RequestIP string `json:"request_ip"`
+			}
+			if common.Unmarshal(raw, &admin) == nil && admin.RequestIP != "" {
+				log.Ip = admin.RequestIP
+				log.ipFromAdminInfo = true
+			}
+		}
 		changed = normalizeLegacyRejectReason(values)
 		if visibility == logOtherVisibilityAdmin {
 			if _, exists := values[logOtherRootInfoKey]; exists {
@@ -340,14 +362,14 @@ func formatLogOtherJSON(value string, visibility logOtherVisibility) string {
 	}
 
 	if !changed {
-		return value
+		return
 	}
 	formatted, err := common.Marshal(values)
 	if err != nil {
-		if visibility == logOtherVisibilityRoot {
-			return value
+		if visibility != logOtherVisibilityRoot {
+			log.Other = "{}"
 		}
-		return "{}"
+		return
 	}
-	return string(formatted)
+	log.Other = string(formatted)
 }

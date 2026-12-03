@@ -93,6 +93,11 @@ export function useUsageLogsContext() {
   return context
 }
 
+// Standalone log details have no table visibility control.
+export function useSensitiveLogValuesVisible() {
+  return useContext(UsageLogsContext)?.sensitiveVisible ?? true
+}
+
 /**
  * Resolves the effective admin scope for usage logs: whether the current
  * user is allowed to view all users' logs (`canManageScope`), and whether

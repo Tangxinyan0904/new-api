@@ -8432,6 +8432,9 @@
     "Cache hit threshold must be from 1 to 100, or empty": "キャッシュヒット率の基準は 1〜100 の整数か空欄にしてください",
     "Cache ≥ {{threshold}}%": "キャッシュ ≥ {{threshold}}%",
     "{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate": "直近 1 時間の入力ありの成功リクエストのうち {{hits}} / {{total}} 件がキャッシュヒット率 {{threshold}}% に達しました",
-    "{{group}} users": "{{group}} ユーザー"
+    "{{group}} users": "{{group}} ユーザー",
+    "Request IP": "リクエスト元 IP",
+    "Request IPs are recorded for administrators. Turn this on to include them in your own new usage and error logs.": "リクエスト元の IP アドレスは管理者向けに記録されます。オンにすると、今後は自分の利用ログとエラーログでも確認できます。",
+    "Show request IP in my logs": "自分のログにリクエスト元 IP を表示"
   }
 }
