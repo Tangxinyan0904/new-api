@@ -206,8 +206,9 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
 			require.NoError(t, db.AutoMigrate(&model.Token{}))
 			for key, value := range map[string]string{
-				"quota_setting.trust_quota_usd":        "10.5",
-				"quota_setting.pre_consume_multiplier": "1.5",
+				"quota_setting.trust_quota_usd":            "10.5",
+				"quota_setting.pre_consume_multiplier":     "1.5",
+				"quota_setting.wallet_min_pre_consume_usd": "0.10",
 			} {
 				var response struct{ Success bool }
 				modelManagementRequest(t, UpdateOption, http.MethodPut, "/api/option/", OptionUpdateRequest{Key: key, Value: value}, &response)
@@ -225,15 +226,21 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 			for range 2 {
 				operation_setting.GetQuotaSetting().TrustQuotaUSD = 10
 				operation_setting.GetQuotaSetting().PreConsumeMultiplier = 1
+				operation_setting.GetQuotaSetting().WalletMinPreConsumeUSD = 0
 				require.NoError(t, config.GlobalConfig.LoadFromDB(stored))
 				assert.Equal(t, 10.5, operation_setting.GetQuotaSetting().TrustQuotaUSD)
 				assert.Equal(t, 1.5, operation_setting.GetQuotaSetting().PreConsumeMultiplier)
+				held, err := operation_setting.WalletMinPreConsumeQuota()
+				require.NoError(t, err)
+				assert.Equal(t, 50_000, held)
 			}
 			for _, tc := range []struct{ key, value string }{
 				{"trust_quota_usd", "-1"}, {"trust_quota_usd", "NaN"}, {"trust_quota_usd", "+Inf"},
 				{"pre_consume_multiplier", "0"}, {"pre_consume_multiplier", "-0.5"},
 				{"pre_consume_multiplier", "NaN"}, {"pre_consume_multiplier", "Inf"},
 				{"pre_consume_multiplier", "1e309"}, {"pre_consume_multiplier", ""},
+				{"wallet_min_pre_consume_usd", "-0.1"}, {"wallet_min_pre_consume_usd", "NaN"},
+				{"wallet_min_pre_consume_usd", "1e20"}, {"wallet_min_pre_consume_usd", "Inf"},
 			} {
 				key := "quota_setting." + tc.key
 				var response struct{ Success bool }
@@ -244,9 +251,10 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 				assert.Equal(t, stored[key], saved.Value, "invalid saves must preserve the previous value")
 			}
 			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
-				"billing_setting.billing_mode":    `{"policy-model":"tiered_expr"}`,
-				"billing_setting.billing_expr":    `{"policy-model":"tier(\"base\", p * 3 + c * 15)"}`,
-				"group_ratio_setting.group_ratio": `{"default":1}`,
+				"quota_setting.wallet_min_pre_consume_usd": "0",
+				"billing_setting.billing_mode":             `{"policy-model":"tiered_expr"}`,
+				"billing_setting.billing_expr":             `{"policy-model":"tier(\"base\", p * 3 + c * 15)"}`,
+				"group_ratio_setting.group_ratio":          `{"default":1}`,
 			}))
 			cases := []struct {
 				name                  string
@@ -322,4 +330,25 @@ func TestPreConsumeMultiplierRejectsInvalidRuntimeAndOverflow(t *testing.T) {
 		require.Error(t, err)
 		assert.Nil(t, info.Billing)
 	}
+}
+
+func TestWalletMinimumReservationUsesWholeQuotaUnits(t *testing.T) {
+	settings := operation_setting.GetQuotaSetting()
+	previousUSD, previousUnit := settings.WalletMinPreConsumeUSD, common.QuotaPerUnit
+	t.Cleanup(func() { settings.WalletMinPreConsumeUSD, common.QuotaPerUnit = previousUSD, previousUnit })
+	common.QuotaPerUnit = 100
+	for _, tc := range []struct {
+		usd  float64
+		want int
+	}{
+		{0, 0}, {0.10, 10}, {0.07, 7}, {0.071, 8}, {0.0001, 1},
+	} {
+		settings.WalletMinPreConsumeUSD = tc.usd
+		held, err := operation_setting.WalletMinPreConsumeQuota()
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, held, "USD=%v", tc.usd)
+	}
+	settings.WalletMinPreConsumeUSD = math.MaxFloat64
+	_, err := operation_setting.WalletMinPreConsumeQuota()
+	require.Error(t, err)
 }

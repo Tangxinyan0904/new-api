@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import i18next from 'i18next'
 import type { ChangeEvent } from 'react'
-import type { Resolver } from 'react-hook-form'
+import { useWatch, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
@@ -50,19 +50,20 @@ import { SettingsSection } from '../components/settings-section'
 import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 
+const nonnegativeUsd = z.preprocess(
+  (value) => (value === '' ? undefined : value),
+  z.coerce
+    .number({ error: () => i18next.t('Please enter a valid number') })
+    .min(0, { error: () => i18next.t('Must be greater than or equal to 0') })
+)
+
 const quotaSchema = z.object({
   QuotaForNewUser: z.coerce.number().min(0),
   TopUpLink: z.string(),
   quota_setting: z.object({
     enable_free_model_pre_consume: z.boolean(),
-    trust_quota_usd: z.preprocess(
-      (value) => (value === '' ? undefined : value),
-      z.coerce
-        .number({ error: () => i18next.t('Please enter a valid number') })
-        .min(0, {
-          error: () => i18next.t('Must be greater than or equal to 0'),
-        })
-    ),
+    trust_quota_usd: nonnegativeUsd,
+    wallet_min_pre_consume_usd: nonnegativeUsd,
     pre_consume_multiplier: z.coerce
       .number({ error: () => i18next.t('Please enter a valid number') })
       .positive({ error: () => i18next.t('Must be greater than 0') }),
@@ -109,6 +110,10 @@ export function QuotaSettingsSection({
         }
       },
     })
+  const walletMinimum = useWatch({
+    control: form.control,
+    name: 'quota_setting.wallet_min_pre_consume_usd',
+  })
 
   return (
     <SettingsSection title={t('Quota Settings')}>
@@ -153,6 +158,36 @@ export function QuotaSettingsSection({
 
             <FormField
               control={form.control}
+              name='quota_setting.wallet_min_pre_consume_usd'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>
+                    {t('Minimum wallet reservation per request (USD)')}
+                  </FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={0}
+                      step='any'
+                      value={field.value ?? ''}
+                      onChange={field.onChange}
+                      name={field.name}
+                      onBlur={field.onBlur}
+                      ref={field.ref}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t(
+                      'Each wallet request reserves the higher of this amount and its estimated cost. If the available balance is too low, the request is declined. Settlement refunds or charges the difference. Set to 0 to disable the minimum.'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
               name='quota_setting.trust_quota_usd'
               render={({ field }) => (
                 <FormItem>
@@ -172,9 +207,13 @@ export function QuotaSettingsSection({
                     />
                   </FormControl>
                   <FormDescription>
-                    {t(
-                      'Skip pre-consumption when the wallet balance and limited API key balance both exceed this amount. Set to 0 to always pre-consume. Subscriptions and asynchronous tasks always reserve quota.'
-                    )}
+                    {walletMinimum > 0
+                      ? t(
+                          'The per-request minimum applies to every wallet balance, including balances above this threshold.'
+                        )
+                      : t(
+                          'Skip pre-consumption when the wallet balance and limited API key balance both exceed this amount. Set to 0 to always pre-consume. Subscriptions and asynchronous tasks always reserve quota.'
+                        )}
                   </FormDescription>
                   <FormMessage />
                 </FormItem>

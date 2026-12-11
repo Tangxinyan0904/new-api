@@ -35,6 +35,10 @@ if tonumber(redis.call('HGET', KEYS[1], 'Id') or '0') ~= tonumber(ARGV[2])
   or redis.call('HEXISTS', KEYS[1], 'Quota') == 0 then
   return -1
 end
+if ARGV[4] and tonumber(ARGV[1]) > 0 and
+  tonumber(redis.call('HGET', KEYS[1], 'Quota')) > tonumber(ARGV[4]) - tonumber(ARGV[1]) then
+  return 0
+end
 redis.call('HINCRBY', KEYS[1], 'Quota', ARGV[1])
 return 1`
 
@@ -90,6 +94,59 @@ func cacheApplyUserQuotaDelta(userID int, delta int64) (cacheQuotaResult, error)
 	return quotaResultFromLua(result, err)
 }
 
+func cacheSettleWalletQuota(id, delta int) (cacheQuotaResult, error) {
+	ctx := context.Background()
+	// A plain EVAL may be replayed by go-redis after losing its response.
+	// TxPipeline does not replay EXEC on a read error and costs one round trip.
+	pipe := common.RDB.TxPipeline()
+	change := pipe.Eval(ctx, userQuotaDeltaScript, []string{getUserCacheKey(id)}, delta, id, userCacheSchemaVersion, common.MaxWalletQuota)
+	_, err := pipe.Exec(ctx)
+	if err != nil {
+		return cacheQuotaMiss, err
+	}
+	return quotaResultFromLua(change.Int())
+}
+
+// AdjustReservedWalletQuota reconciles a wallet hold with the final charge.
+// Positive deltas release funds, negative deltas collect an additional charge.
+func AdjustReservedWalletQuota(id, delta int) error {
+	if delta == 0 {
+		return nil
+	}
+	if delta > common.MaxWalletQuota || delta < -common.MaxWalletQuota {
+		return ErrWalletQuotaLimitExceeded
+	}
+	cached := false
+	if common.RedisEnabled {
+		result, err := cacheSettleWalletQuota(id, delta)
+		if err == nil && result == cacheQuotaMiss {
+			// Only a confirmed miss is safe to hydrate and retry.
+			if _, err = GetUserCache(id); err == nil {
+				result, err = cacheSettleWalletQuota(id, delta)
+			}
+		}
+		if err != nil {
+			// An unknown EXEC outcome must never reapply this cache increment.
+			// Record its durable counterpart exactly once below.
+			common.SysError(common.LogText("failed to synchronize wallet settlement: user_id=%d, delta=%d, error=%v", id, delta, err))
+		} else if result == cacheQuotaInsufficient {
+			return ErrWalletQuotaLimitExceeded
+		} else {
+			cached = result == cacheQuotaOK
+		}
+	}
+	if !cached {
+		return adjustUserQuotaDB(id, delta)
+	}
+	if err := persistUserQuotaDelta(id, delta); err != nil {
+		if result, undoErr := cacheSettleWalletQuota(id, -delta); undoErr != nil || result != cacheQuotaOK {
+			common.SysError(common.LogText("failed to compensate wallet settlement: user_id=%d, delta=%d, error=%v", id, delta, undoErr))
+		}
+		return err
+	}
+	return nil
+}
+
 func cacheTryReserveTokenQuota(id int, key string, amount int64) (cacheQuotaResult, error) {
 	result, err := common.RDB.Eval(context.Background(), tokenQuotaReserveScript,
 		[]string{getTokenCacheKey(key)}, amount, id, common.GetTimestamp()).Int()
@@ -108,6 +165,13 @@ func persistUserQuotaDelta(id int, delta int) error {
 	if common.BatchUpdateEnabled {
 		addNewRecord(BatchUpdateTypeUserQuota, id, delta)
 		return nil
+	}
+	return adjustUserQuotaDB(id, delta)
+}
+
+func adjustUserQuotaDB(id, delta int) error {
+	if delta > 0 {
+		return increaseUserQuota(id, delta)
 	}
 	result := DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota + ?", delta))
 	if result.Error != nil {

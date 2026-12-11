@@ -156,57 +156,71 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	return quota, nil
 }
 
-func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, modelName string,
-	usage *dto.RealtimeUsage, extraContent []*common.Message) {
+// ReserveOrChargeRealtimeUsage uses the wallet hold across responses in the
+// same connection. Only a cumulative cost above the existing hold needs more
+// wallet funds. The reported delta is the cost of the completed response.
+func ReserveOrChargeRealtimeUsage(ctx *gin.Context, info *relaycommon.RelayInfo, usage, total *dto.RealtimeUsage) (int, error) {
+	session, ok := info.Billing.(*BillingSession)
+	if !ok || session.walletMinimum == 0 {
+		return PreWssConsumeQuota(ctx, info, usage)
+	}
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if session.refunded || session.settled {
+		return 0, nil
+	}
+	cumulative, _ := realtimeSessionQuota(info, info.UpstreamModelName, total)
+	if err := session.reserveLocked(cumulative, true); err != nil {
+		return 0, err
+	}
+	delta := max(0, cumulative-session.realtimeUsageQuota)
+	session.realtimeUsageQuota = cumulative
+	return delta, nil
+}
 
-	var tieredResult *billingexpr.TieredResult
-	tieredOk, tieredQuota, tieredRes := TryTieredSettle(relayInfo, billingexpr.TokenParams{
+func realtimeSessionQuota(info *relaycommon.RelayInfo, modelName string, usage *dto.RealtimeUsage) (int, *billingexpr.TieredResult) {
+	if ok, quota, trace := TryTieredSettle(info, billingexpr.TokenParams{
 		P:   float64(usage.InputTokens),
 		C:   float64(usage.OutputTokens),
 		Len: float64(usage.InputTokens),
-	})
-	if tieredOk {
-		tieredResult = tieredRes
+	}); ok {
+		return quota, trace
 	}
+	quotaInfo := QuotaInfo{
+		InputDetails: TokenDetails{
+			TextTokens:  usage.InputTokenDetails.TextTokens,
+			AudioTokens: usage.InputTokenDetails.AudioTokens,
+		},
+		OutputDetails: TokenDetails{
+			TextTokens:  usage.OutputTokenDetails.TextTokens,
+			AudioTokens: usage.OutputTokenDetails.AudioTokens,
+		},
+		ModelName:  modelName,
+		UsePrice:   info.PriceData.UsePrice,
+		ModelRatio: info.PriceData.ModelRatio,
+		GroupRatio: info.PriceData.GroupRatioInfo.GroupRatio,
+	}
+	if session, ok := info.Billing.(*BillingSession); ok && session.walletMinimum > 0 {
+		// A legacy fixed-price connection with a wallet hold is charged once at settlement.
+		quotaInfo.ModelPrice = info.PriceData.ModelPrice
+	}
+	quota, clamp := calculateAudioQuota(quotaInfo)
+	noteQuotaClamp(info, clamp)
+	return quota, nil
+}
 
+func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, modelName string,
+	usage *dto.RealtimeUsage, extraContent []*common.Message) {
+	quota, tieredResult := realtimeSessionQuota(relayInfo, modelName, usage)
 	useTimeSeconds := time.Now().Unix() - relayInfo.StartTime.Unix()
-	textInputTokens := usage.InputTokenDetails.TextTokens
-	textOutTokens := usage.OutputTokenDetails.TextTokens
-
-	audioInputTokens := usage.InputTokenDetails.AudioTokens
-	audioOutTokens := usage.OutputTokenDetails.AudioTokens
-
 	tokenName := ctx.GetString("token_name")
 	completionRatio := decimal.NewFromFloat(ratio_setting.GetCompletionRatio(modelName))
 	audioRatio := decimal.NewFromFloat(ratio_setting.GetAudioRatio(relayInfo.OriginModelName))
 	audioCompletionRatio := decimal.NewFromFloat(ratio_setting.GetAudioCompletionRatio(modelName))
-
 	modelRatio := relayInfo.PriceData.ModelRatio
 	groupRatio := relayInfo.PriceData.GroupRatioInfo.GroupRatio
 	modelPrice := relayInfo.PriceData.ModelPrice
 	usePrice := relayInfo.PriceData.UsePrice
-
-	quotaInfo := QuotaInfo{
-		InputDetails: TokenDetails{
-			TextTokens:  textInputTokens,
-			AudioTokens: audioInputTokens,
-		},
-		OutputDetails: TokenDetails{
-			TextTokens:  textOutTokens,
-			AudioTokens: audioOutTokens,
-		},
-		ModelName:  modelName,
-		UsePrice:   usePrice,
-		ModelRatio: modelRatio,
-		GroupRatio: groupRatio,
-	}
-
-	quota, clamp := calculateAudioQuota(quotaInfo)
-	noteQuotaClamp(relayInfo, clamp)
-	if tieredOk {
-		quota = tieredQuota
-	}
-
 	totalTokens := usage.TotalTokens
 	var logContent []*common.Message
 	if !usePrice {

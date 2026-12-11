@@ -18,6 +18,8 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
 )
@@ -28,6 +30,34 @@ func CovertMjpActionToModelName(mjAction string) string {
 		modelName = "swap_face"
 	}
 	return modelName
+}
+
+// ReserveMidjourneySubmission uses the legacy wallet-only admission check when
+// the minimum is disabled. A chargeable submission otherwise owns a wallet
+// billing session until its accepted task and refund markers are persisted.
+func ReserveMidjourneySubmission(c *gin.Context, info *relaycommon.RelayInfo, price types.PriceData, chargeable bool) *dto.MidjourneyResponse {
+	if chargeable && !price.FreeModel {
+		minimum, err := operation_setting.WalletMinPreConsumeQuota()
+		if err != nil {
+			return &dto.MidjourneyResponse{Code: 4, Description: err.Error()}
+		}
+		if minimum > 0 {
+			session, err := newWalletBillingSession(c, info, price.Quota, minimum)
+			if err != nil {
+				return &dto.MidjourneyResponse{Code: 4, Description: err.Error()}
+			}
+			info.Billing = session
+			return nil
+		}
+	}
+	balance, err := model.GetUserQuota(info.UserId, false)
+	if err != nil {
+		return &dto.MidjourneyResponse{Code: 4, Description: err.Error()}
+	}
+	if chargeable && balance < price.Quota {
+		return &dto.MidjourneyResponse{Code: 4, Description: "quota_not_enough"}
+	}
+	return nil
 }
 
 // PrepareMidjourneyTaskBilling sets the durable refund marker before the task is inserted.
@@ -51,6 +81,28 @@ func PrepareMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.
 		return false, errors.New("legacy Midjourney billing does not support subscriptions")
 	}
 
+	if session, ok := relayInfo.Billing.(*BillingSession); ok {
+		session.mu.Lock()
+		defer session.mu.Unlock()
+		wallet, ok := session.funding.(*WalletFunding)
+		if !ok || quota != session.tokenConsumed || wallet.consumed < quota {
+			return false, errors.New("Midjourney reservation does not match the task charge")
+		}
+		// Release the surplus before insertion. The remaining hold now equals
+		// the durable task charge, including if a worker immediately refunds it.
+		// Until the insert succeeds the session still owns both refunds.
+		if excess := wallet.consumed - quota; excess > 0 {
+			if err := wallet.Settle(-excess); err != nil {
+				return false, err
+			}
+			wallet.consumed = quota
+			session.preConsumedQuota = quota
+			session.syncRelayInfo()
+		}
+		if !relayInfo.IsPlayground {
+			task.TokenId = relayInfo.TokenId
+		}
+	}
 	task.Quota = quota
 	task.BillingChannelId = task.ChannelId
 	if relayInfo.ChannelMeta != nil && relayInfo.ChannelId > 0 {
@@ -71,6 +123,17 @@ func SettleMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.M
 		return false, errors.New("Midjourney task must be persisted before billing")
 	}
 
+	if relayInfo.Billing != nil {
+		// Both amounts already match the stored task. Settling disarms the
+		// request's deferred refund; subsequent failures belong to the poller.
+		if err := relayInfo.Billing.Settle(task.Quota); err != nil {
+			return false, err
+		}
+		if task.Quota > 0 {
+			checkAndSendQuotaNotify(relayInfo, task.Quota, 0)
+		}
+		return true, nil
+	}
 	result, billingErr := postConsumeQuotaWithResult(relayInfo, task.Quota, 0, true)
 	if !result.FundingApplied {
 		task.Quota = 0

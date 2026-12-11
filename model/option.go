@@ -329,7 +329,7 @@ func validateOptionValue(key string, value string) error {
 
 func UpdateOption(key string, value string) error {
 	switch key {
-	case operation_setting.OrderLimitOptionKey, operation_setting.WheelOptionKey:
+	case operation_setting.OrderLimitOptionKey, operation_setting.WheelOptionKey, operation_setting.WalletMinPreConsumeOptionKey:
 		return UpdateOptionsBulk(map[string]string{key: value})
 	case operation_setting.EpaySignTypeOptionKey, operation_setting.EpayMerchantPrivateKeyOptionKey, operation_setting.EpayPlatformPublicKeyOptionKey:
 		// The live gateway must only switch credentials or signing mode after commit.

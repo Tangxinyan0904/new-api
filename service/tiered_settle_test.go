@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
@@ -520,6 +521,97 @@ func TestBillingSessionReserveWalletTopUpDecrementsBalance(t *testing.T) {
 	userQuota, err := model.GetUserQuota(userID, false)
 	require.NoError(t, err)
 	assert.Equal(t, 450_000, userQuota)
+}
+
+func TestWalletMinimumHoldsFundsPerRequestAndSettlesOnlyUsage(t *testing.T) {
+	truncate(t)
+	settings := operation_setting.GetQuotaSetting()
+	original, unit := *settings, common.QuotaPerUnit
+	t.Cleanup(func() { *settings, common.QuotaPerUnit = original, unit })
+	common.QuotaPerUnit = 1000
+	settings.WalletMinPreConsumeUSD = 0.1
+	settings.TrustQuotaUSD = 0.001
+	const uid, tid, key = 706, 707, "wallet-floor-test"
+	seedUser(t, uid, 300)
+	seedToken(t, tid, uid, key, 80)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	ctx.Set("token_quota", 80)
+	newRequest := func() *relaycommon.RelayInfo {
+		return &relaycommon.RelayInfo{UserId: uid, TokenId: tid, TokenKey: key,
+			UserSetting: dto.UserSetting{BillingPreference: "wallet_only"}}
+	}
+	check := func(wallet, token int) {
+		t.Helper()
+		assert.Equal(t, wallet, getUserQuota(t, uid))
+		assert.Equal(t, token, getTokenRemainQuota(t, tid))
+	}
+
+	first, second, third := newRequest(), newRequest(), newRequest()
+	for _, info := range []*relaycommon.RelayInfo{first, second, third} {
+		require.Nil(t, PreConsumeBilling(ctx, 0, info))
+		assert.Equal(t, 100, info.Billing.GetPreConsumedQuota())
+		assert.True(t, info.Billing.NeedsRefund())
+	}
+	check(0, 80)
+	require.NotNil(t, PreConsumeBilling(ctx, 0, newRequest()))
+	require.NotNil(t, PreConsumeBilling(ctx, 200, first))
+	check(0, 80)
+
+	// A retry can raise the model estimate within an existing wallet hold.
+	require.Nil(t, PreConsumeBilling(ctx, 30, first))
+	require.Nil(t, PreConsumeBilling(ctx, 30, first))
+	require.NotNil(t, PreConsumeBilling(ctx, 90, first), "the token cannot cover the extra 60")
+	check(0, 50)
+	first.TieredBillingSnapshot = makeSnapshot("invalid expression!", 1, 0, 0)
+	ok, fallback, trace := TryTieredSettle(first, billingexpr.TokenParams{})
+	require.True(t, ok)
+	require.Nil(t, trace)
+	require.Equal(t, 30, fallback, "the extra wallet hold is never a price")
+	require.NoError(t, first.Billing.Settle(fallback))
+	require.NoError(t, first.Billing.Settle(fallback))
+	check(70, 50)
+	require.NoError(t, second.Billing.Settle(100))
+	check(70, -50) // The wallet held the full cost; the token still owes 100.
+	third.Billing.Refund(ctx)
+	third.Billing.Refund(ctx)
+	require.NoError(t, third.Billing.Settle(0))
+	check(170, -50)
+}
+
+func TestRealtimeUsageIsCoveredByWalletMinimumUntilSessionEnds(t *testing.T) {
+	truncate(t)
+	settings := operation_setting.GetQuotaSetting()
+	original, unit := *settings, common.QuotaPerUnit
+	t.Cleanup(func() { *settings, common.QuotaPerUnit = original, unit })
+	common.QuotaPerUnit = 1000
+	settings.WalletMinPreConsumeUSD = 0.10
+	const uid, tid, key = 708, 709, "realtime-wallet-floor"
+	seedUser(t, uid, 150)
+	seedToken(t, tid, uid, key, 200)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/v1/realtime", nil)
+	info := &relaycommon.RelayInfo{
+		UserId: uid, TokenId: tid, TokenKey: key, OriginModelName: "realtime",
+		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "realtime"},
+		UserSetting: dto.UserSetting{BillingPreference: "wallet_only"},
+		PriceData:   types.PriceData{ModelRatio: 1, GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1}},
+	}
+	require.Nil(t, PreConsumeBilling(ctx, 0, info))
+	for _, unit := range []struct{ tokens, cumulative, available int }{{80, 80, 50}, {40, 120, 30}} {
+		event, total := &dto.RealtimeUsage{InputTokens: unit.tokens, TotalTokens: unit.tokens}, &dto.RealtimeUsage{InputTokens: unit.cumulative, TotalTokens: unit.cumulative}
+		event.InputTokenDetails.TextTokens, total.InputTokenDetails.TextTokens = unit.tokens, unit.cumulative
+		cost, err := ReserveOrChargeRealtimeUsage(ctx, info, event, total)
+		require.NoError(t, err)
+		assert.Equal(t, unit.tokens, cost)
+		assert.Equal(t, unit.available, getUserQuota(t, uid))
+		assert.Equal(t, 200-unit.cumulative, getTokenRemainQuota(t, tid))
+	}
+	total := &dto.RealtimeUsage{InputTokens: 120, TotalTokens: 120}
+	total.InputTokenDetails.TextTokens = 120
+	PostWssConsumeQuota(ctx, info, "realtime", total, nil)
+	assert.Equal(t, 30, getUserQuota(t, uid))
+	assert.Equal(t, 80, getTokenRemainQuota(t, tid))
 }
 
 func TestTryTieredSettleUsesFinalGroupAfterRetry(t *testing.T) {

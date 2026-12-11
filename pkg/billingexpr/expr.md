@@ -486,6 +486,8 @@ When a request arrives and the model uses `tiered_expr` billing:
 
 Wallet trust bypass uses `quota_setting.trust_quota_usd` (default 10 USD; 0 disables bypass). Both the wallet and any limited API token must exceed the threshold. The wallet must still cover the estimated reservation before bypass is considered. Subscriptions and asynchronous tasks do not use this bypass. Legacy token-ratio pricing also reserves estimated input cost times the multiplier, without the former `PreConsumedQuota` floor or output-token estimate. Task usage pricing is unchanged.
 
+Administrators can set `quota_setting.wallet_min_pre_consume_usd` (default 0) to require a minimum hold on each wallet-funded request that enters pre-consumption. A positive minimum takes precedence over the wallet trust bypass. The wallet reserves the larger of the configured minimum and the request estimate. Retries reuse the existing hold, and settlement reconciles it against the actual charge. Token and subscription reservations continue to use the request estimate.
+
 ### 4. Settlement (Actual Billing)
 
 **Files**: `service/tiered_settle.go`, `pkg/billingexpr/settle.go`
