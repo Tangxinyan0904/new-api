@@ -38,6 +38,7 @@ import {
   updateChannelCostRatio,
   updateChannelUpstreamBilling,
 } from './api'
+import { BillingAccountsDialog } from './components/billing-accounts-dialog'
 import { ChannelCostGroupSection } from './components/channel-cost-group-section'
 import { ChannelCostSummary } from './components/channel-cost-summary'
 import { UpstreamBalanceSection } from './components/upstream-balance-section'
@@ -53,6 +54,7 @@ export function ChannelCosts() {
   const queryClient = useQueryClient()
   const user = useAuthStore((state) => state.auth.user)
   const canEdit = hasPermission(user, 'channel_cost', 'write')
+  const [manageAccount, setManageAccount] = useState<string | null>(null)
   const starts = getChannelCostRangeStarts(new Date())
   const query = useQuery({
     queryKey: channelCostQueryKeys.stats(starts),
@@ -116,18 +118,30 @@ export function ChannelCosts() {
   return (
     <SectionPageLayout>
       <SectionPageLayout.Title>{t('Cost Statistics')}</SectionPageLayout.Title>
-      {hasUpstreamBilling && (
+      {(canEdit || hasUpstreamBilling) && (
         <SectionPageLayout.Actions>
-          <Button
-            type='button'
-            size='sm'
-            variant='outline'
-            disabled={refreshingUpstream || upstreamQuery.isFetching}
-            onClick={() => void refreshUpstream()}
-          >
-            <RefreshCw data-icon='inline-start' aria-hidden='true' />
-            {t('Refresh upstream bills')}
-          </Button>
+          {canEdit && (
+            <Button
+              variant='outline'
+              size='sm'
+              onClick={() => setManageAccount('')}
+            >
+              <WalletCards data-icon='inline-start' aria-hidden='true' />
+              {t('Upstream billing accounts')}
+            </Button>
+          )}
+          {hasUpstreamBilling && (
+            <Button
+              type='button'
+              size='sm'
+              variant='outline'
+              disabled={refreshingUpstream || upstreamQuery.isFetching}
+              onClick={() => void refreshUpstream()}
+            >
+              <RefreshCw data-icon='inline-start' aria-hidden='true' />
+              {t('Refresh upstream bills')}
+            </Button>
+          )}
         </SectionPageLayout.Actions>
       )}
       <SectionPageLayout.Content>
@@ -148,6 +162,18 @@ export function ChannelCosts() {
                 </AlertDescription>
               </Alert>
             )}
+            {hasUpstreamBilling &&
+              (upstreamQuery.isError ||
+                upstreamQuery.data?.channels.some((ch) => ch.error)) && (
+                <Alert variant='destructive'>
+                  <TriangleAlert aria-hidden='true' />
+                  <AlertDescription>
+                    {t(
+                      'Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.'
+                    )}
+                  </AlertDescription>
+                </Alert>
+              )}
             {lowAccounts > 0 && (
               <Alert variant='destructive'>
                 <WalletCards aria-hidden='true' />
@@ -175,6 +201,7 @@ export function ChannelCosts() {
                 key={group.name}
                 group={group}
                 canEdit={canEdit}
+                onManageAccount={setManageAccount}
                 onSaveRatio={(channelId, ratio) =>
                   save(updateChannelCostRatio(channelId, ratio))
                 }
@@ -200,6 +227,15 @@ export function ChannelCosts() {
               )}
             </p>
           </div>
+        )}
+        {canEdit && manageAccount !== null && (
+          <BillingAccountsDialog
+            initialId={manageAccount}
+            onClose={() => setManageAccount(null)}
+            groups={groups}
+            availableChannels={stats?.available_channels}
+            save={save}
+          />
         )}
       </SectionPageLayout.Content>
     </SectionPageLayout>

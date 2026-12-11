@@ -392,6 +392,8 @@ func migrateDB() error {
 		&TicketBan{},
 		&ChannelCostHourly{},
 		&ChannelUpstreamBilling{},
+		&UpstreamBillingAccount{},
+		&UpstreamBillingAccountChannel{},
 	)
 	if err != nil {
 		return err
@@ -409,6 +411,10 @@ func migrateDB() error {
 		return err
 	}
 	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		// SQLite connections may have foreign key enforcement disabled.
+		if err := DB.Exec("CREATE TRIGGER IF NOT EXISTS cleanup_channel_billing_binding AFTER DELETE ON channels BEGIN DELETE FROM upstream_billing_account_channels WHERE channel_id = OLD.id; END").Error; err != nil {
+			return err
+		}
 		if err := ensureSubscriptionPlanTableSQLite(); err != nil {
 			return err
 		}

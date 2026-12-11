@@ -21,8 +21,8 @@ func init() {
 			},
 			{
 				Action:         ActionWrite,
-				LabelKey:       "Edit cost ratios",
-				DescriptionKey: "Change the cost ratio of each channel.",
+				LabelKey:       "Manage cost settings",
+				DescriptionKey: "Manage channel cost ratios and upstream billing accounts.",
 			},
 		},
 	})

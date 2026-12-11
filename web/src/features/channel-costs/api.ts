@@ -23,6 +23,8 @@ import type { ChannelCostRangeStarts } from './lib/channel-cost-math'
 import type {
   ApiResponse,
   ChannelCostStats,
+  BillingAccountInput,
+  SharedBillingAccount,
   ChannelUpstreamBillingInput,
   ChannelUpstreamReport,
 } from './types'
@@ -31,6 +33,7 @@ const mutationConfig = { skipBusinessError: true, skipErrorHandler: true }
 
 export const channelCostQueryKeys = {
   all: ['channel-costs'] as const,
+  accounts: ['channel-costs', 'accounts'] as const,
   stats: (starts: ChannelCostRangeStarts) =>
     ['channel-costs', 'stats', starts] as const,
   upstream: (starts: ChannelCostRangeStarts, timezone: string) =>
@@ -89,6 +92,37 @@ export async function updateChannelUpstreamBilling(
     `/api/channel-cost/channels/${channelId}/upstream`,
     input,
     mutationConfig
+  )
+  return res.data
+}
+
+const accountsPath = '/api/channel-cost/accounts'
+
+export async function getBillingAccounts(): Promise<SharedBillingAccount[]> {
+  const res = await api.get<ApiResponse<SharedBillingAccount[]>>(accountsPath)
+  return requireServerSuccess(res.data).data ?? []
+}
+
+export async function saveBillingAccount(
+  id: string | undefined,
+  input: BillingAccountInput
+): Promise<ApiResponse> {
+  const res = id
+    ? await api.put(
+        `${accountsPath}/${encodeURIComponent(id)}`,
+        input,
+        mutationConfig
+      )
+    : await api.post(accountsPath, input, mutationConfig)
+  return res.data
+}
+
+export async function deleteBillingAccount(
+  account: SharedBillingAccount
+): Promise<ApiResponse> {
+  const res = await api.delete(
+    `${accountsPath}/${encodeURIComponent(account.id)}`,
+    { ...mutationConfig, data: { version: account.version } }
   )
   return res.data
 }

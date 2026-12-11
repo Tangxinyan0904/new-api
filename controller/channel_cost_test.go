@@ -34,7 +34,8 @@ type channelCostResponse struct {
 }
 
 type channelCostStats struct {
-	Groups []channelCostGroup `json:"groups"`
+	Groups    []channelCostGroup      `json:"groups"`
+	Available []channelCostChannelRef `json:"available_channels"`
 }
 
 // setupChannelCostTestDB also configures the group ratios "default" at 1 and
@@ -42,7 +43,7 @@ type channelCostStats struct {
 func setupChannelCostTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := setupModelListControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.ChannelCostHourly{}, &model.ChannelUpstreamBilling{}, &model.Option{}, &model.AuditLog{}))
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.ChannelCostHourly{}, &model.ChannelUpstreamBilling{}, &model.UpstreamBillingAccount{}, &model.UpstreamBillingAccountChannel{}, &model.Option{}, &model.AuditLog{}))
 	common.OptionMapRWMutex.Lock()
 	if common.OptionMap == nil {
 		common.OptionMap = map[string]string{}
@@ -118,7 +119,9 @@ func TestGetChannelCostStatsListsChannelsUnderEachGroup(t *testing.T) {
 		{Id: 1, Name: "openai-main", Type: 1, Status: 1, Group: "default,vip"},
 		{Id: 2, Name: "claude-backup", Type: 14, Status: 2, Group: "vip"},
 		{Id: 3, Name: "idle", Type: 1, Status: 1, Group: "default"},
+		{Id: 4, Name: "not routed yet", Type: 1, Status: 2},
 	}).Error)
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 4).Update("group", "").Error)
 	require.NoError(t, db.Create(&[]model.ChannelCostHourly{
 		{BucketStart: today, Group: "vip", ChannelId: 1, Quota: 100, BaseQuota: 200},
 		{BucketStart: yesterday, Group: "vip", ChannelId: 1, Quota: 300, BaseQuota: 600},
@@ -140,6 +143,7 @@ func TestGetChannelCostStatsListsChannelsUnderEachGroup(t *testing.T) {
 	require.True(t, response.Success, string(response.Data))
 	var stats channelCostStats
 	require.NoError(t, common.Unmarshal(response.Data, &stats))
+	assert.Equal(t, []channelCostChannelRef{{1, "openai-main"}, {2, "claude-backup"}, {3, "idle"}, {4, "not routed yet"}}, stats.Available)
 
 	ratio := func(value float64) *float64 { return &value }
 	assert.Equal(t, []channelCostGroup{
@@ -531,7 +535,7 @@ func TestChannelUpstreamBillingSharesNewAPILoginByAddress(t *testing.T) {
 
 func TestUpstreamBillingPasswordLogin(t *testing.T) {
 	db := setupManageUserTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelUpstreamBilling{}, &model.ChannelCostHourly{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelUpstreamBilling{}, &model.UpstreamBillingAccount{}, &model.UpstreamBillingAccountChannel{}, &model.ChannelCostHourly{}))
 	t.Setenv("CRYPTO_SECRET", "unit-test-upstream-bill-cipher-key")
 	const password = "test-private-password"
 	const loginID = "tester@example.test"
@@ -747,4 +751,136 @@ func TestUpstreamBillingPasswordLogin(t *testing.T) {
 	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 7).Update("base_url", "http://upstream.example.test").Error)
 	assert.False(t, save("sub2api", "", "").Success)
 	assert.Equal(t, "Upstream password login requires HTTPS and certificate verification.", save("sub2api", loginID, password).MessageKey)
+}
+func TestSharedBillingAccountManagement(t *testing.T) {
+	db := setupChannelCostTestDB(t)
+	t.Setenv("CRYPTO_SECRET", "unit-test-shared-billing-encryption")
+	upstreamCostTestChannel(t, db, "https://regional.example.test", "fixture-channel-key")
+	require.NoError(t, db.Create(&model.ChannelUpstreamBilling{ChannelId: 7, Kind: model.UpstreamBillingSub2API, UsdRate: 2}).Error)
+	panel := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var reply string
+		switch r.URL.Path {
+		case "/api/v1/auth/login":
+			var user struct {
+				Email string `json:"email"`
+			}
+			if err := common.DecodeJson(r.Body, &user); err != nil {
+				http.Error(w, "invalid", 400)
+				return
+			}
+			if user.Email == "second-user" {
+				reply = `{"code":0,"data":{"user":{"id":43},"access_token":"secondary-fixture"}}`
+			} else {
+				reply = `{"code":0,"data":{"user":{"id":42},"access_token":"fixture-access"}}`
+			}
+		case "/api/v1/auth/me":
+			if r.Header.Get("Authorization") == "Bearer secondary-fixture" {
+				reply = `{"code":0,"data":{"id":43,"balance":8}}`
+			} else {
+				reply = `{"code":0,"data":{"id":42,"balance":17}}`
+			}
+		case "/api/v1/keys":
+			reply = `{"code":0,"data":{"items":[{"id":17,"key":"fixture-channel-key"}],"pages":1}}`
+		case "/api/v1/usage/stats":
+			reply = `{"code":0,"data":{"total_actual_cost":4}}`
+		default:
+			t.Errorf("unexpected request path %q", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path != "/api/v1/auth/login" {
+			assert.Contains(t, []string{"Bearer fixture-access", "Bearer secondary-fixture"}, r.Header.Get("Authorization"))
+		}
+		_, _ = w.Write([]byte(reply))
+	}))
+	defer panel.Close()
+	client, err := service.GetHttpClientWithProxy("")
+	require.NoError(t, err)
+	original := client.Transport
+	client.Transport = panel.Client().Transport
+	t.Cleanup(func() { client.Transport = original })
+	request := sharedBillingAccountRequest{Name: "Shared", Kind: "sub2api", PanelURL: panel.URL + "/", UsdRate: 1, Username: "billing-user", Password: "fixture-password", ChannelIds: []int{}}
+	submit := func(handler gin.HandlerFunc, method, id string) channelCostResponse {
+		t.Helper()
+		body, e := common.Marshal(request)
+		require.NoError(t, e)
+		return callChannelCost(t, handler, method, "/", gin.Params{{Key: "id", Value: id}}, string(body))
+	}
+	created := submit(CreateUpstreamBillingAccount, http.MethodPost, "")
+	require.True(t, created.Success, created.MessageKey)
+	var a model.UpstreamBillingAccount
+	require.NoError(t, common.Unmarshal(created.Data, &a))
+	require.NotEmpty(t, a.Id)
+	assert.NotNil(t, a.ChannelIds)
+	assert.Empty(t, a.ChannelIds)
+	assert.Equal(t, panel.URL, a.PanelURL)
+	request.ChannelIds = []int{7}
+	request.Username = ""
+	request.Password = ""
+	request.Version = a.Version
+	request.PanelURL = "https://different.example.test"
+	refused := submit(UpdateUpstreamBillingAccount, http.MethodPut, a.Id)
+	require.False(t, refused.Success)
+	assert.Equal(t, service.ErrUpstreamPasswordCredentials.Key, refused.MessageKey)
+	request.PanelURL = panel.URL
+	attached := submit(UpdateUpstreamBillingAccount, http.MethodPut, a.Id)
+	require.True(t, attached.Success, attached.MessageKey)
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 7).Update("group", "").Error)
+	start := strconv.FormatInt(common.GetTimestamp()-60, 10)
+	statsResponse := callChannelCost(t, GetChannelCostStats, http.MethodGet, "/?today_start="+start+"&yesterday_start="+start+"&week_start="+start, nil, "")
+	require.True(t, statsResponse.Success)
+	var stats channelCostStats
+	require.NoError(t, common.Unmarshal(statsResponse.Data, &stats))
+	require.Len(t, stats.Groups, 1)
+	assert.Empty(t, stats.Groups[0].Name)
+	require.Len(t, stats.Groups[0].Channels, 1)
+	assert.Equal(t, a.Id, stats.Groups[0].Channels[0].UpstreamBilling.AccountId)
+	stale := submit(UpdateUpstreamBillingAccount, http.MethodPut, a.Id)
+	assert.Equal(t, model.ErrBillingAccountChanged.Key, stale.MessageKey)
+	blocked := callChannelCost(t, UpdateChannelUpstreamBilling, http.MethodPut, "/", gin.Params{{Key: "id", Value: "7"}}, `{"kind":""}`)
+	assert.False(t, blocked.Success)
+	assert.Equal(t, model.ErrBillingAccountManagesChannel.Key, blocked.MessageKey)
+	request.Username = "billing-user"
+	request.Password = "fixture-password"
+	request.ChannelIds = []int{}
+	request.Version = 0
+	request.Name = "Second label, same account"
+	dupe := submit(CreateUpstreamBillingAccount, http.MethodPost, "")
+	assert.Equal(t, model.ErrBillingIdentityInUse.Key, dupe.MessageKey)
+	listed := callChannelCost(t, ListUpstreamBillingAccounts, http.MethodGet, "/", nil, "")
+	require.True(t, listed.Success)
+	var accounts []model.UpstreamBillingAccount
+	require.NoError(t, common.Unmarshal(listed.Data, &accounts))
+	require.Len(t, accounts, 1)
+	assert.Equal(t, []int{7}, accounts[0].ChannelIds)
+	var keys []map[string]any
+	require.NoError(t, common.Unmarshal(listed.Data, &keys))
+	require.Len(t, keys, 1)
+	assert.Len(t, keys[0], 7)
+	for _, key := range []string{"id", "name", "version", "panel_url", "usd_rate", "kind", "channel_ids"} {
+		assert.Contains(t, keys[0], key)
+	}
+	request.Username = "second-user"
+	request.Name = "Another login"
+	request.ChannelIds = []int{7}
+	second := submit(CreateUpstreamBillingAccount, http.MethodPost, "")
+	require.True(t, second.Success, second.MessageKey)
+	var other model.UpstreamBillingAccount
+	require.NoError(t, common.Unmarshal(second.Data, &other))
+	assert.NotEqual(t, a.Id, other.Id)
+	wrongVersion := callChannelCost(t, DeleteUpstreamBillingAccount, http.MethodDelete, "/", gin.Params{{Key: "id", Value: a.Id}}, `{"version":1}`)
+	require.False(t, wrongVersion.Success)
+	deleted := callChannelCost(t, DeleteUpstreamBillingAccount, http.MethodDelete, "/", gin.Params{{Key: "id", Value: a.Id}}, `{"version":2}`)
+	require.True(t, deleted.Success, deleted.MessageKey)
+	bound, err := model.ChannelHasSharedBillingAccount(7)
+	require.NoError(t, err)
+	assert.True(t, bound, "deleting one account must preserve the other assignment")
+	cleared := callChannelCost(t, DeleteUpstreamBillingAccount, http.MethodDelete, "/", gin.Params{{Key: "id", Value: other.Id}}, "")
+	require.True(t, cleared.Success, cleared.MessageKey)
+	bound, err = model.ChannelHasSharedBillingAccount(7)
+	require.NoError(t, err)
+	assert.False(t, bound)
+	preserved, err := model.GetChannelUpstreamBillings()
+	require.NoError(t, err)
+	assert.Equal(t, 2., preserved[7].UsdRate)
 }

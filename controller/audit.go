@@ -56,7 +56,9 @@ var auditContentTemplates = map[string]string{
 
 	"rate_limit.distillation_clear": "Cleared distillation penalty for user ${target_user_id}",
 
-	"channel_cost.upstream_billing": "Set the cost source of channel ${id} to ${kind}",
+	"channel_cost.upstream_billing":       "Set the cost source of channel ${id} to ${kind}",
+	"channel_cost.billing_account.save":   "Saved upstream billing account ${id}",
+	"channel_cost.billing_account.delete": "Deleted upstream billing account ${id}",
 
 	"canvas.update": "Started updating the infinite canvas",
 
