@@ -44,6 +44,7 @@ type Channel struct {
 	Models             string  `json:"models"`
 	Group              string  `json:"group" gorm:"type:varchar(64);default:'default'"`
 	UsedQuota          int64   `json:"used_quota" gorm:"bigint;default:0"`
+	UsageSinceReset    int64   `json:"usage_since_reset" gorm:"type:bigint;not null;default:0"`
 	ModelMapping       *string `json:"model_mapping" gorm:"type:text"`
 	//MaxInputTokens     *int    `json:"max_input_tokens" gorm:"default:0"`
 	StatusCodeMapping *string `json:"status_code_mapping" gorm:"type:varchar(1024);default:''"`
@@ -519,7 +520,7 @@ func BatchInsertChannels(channels []Channel) error {
 
 	// Keep each chunk backed by channels so generated IDs reach the caller.
 	for chunk := range slices.Chunk(channels, 50) {
-		if err := tx.Create(&chunk).Error; err != nil {
+		if err := tx.Omit("usage_since_reset").Create(&chunk).Error; err != nil {
 			tx.Rollback()
 			return err
 		}
@@ -607,6 +608,7 @@ func (channel *Channel) GetStatusCodeMapping() string {
 
 func (channel *Channel) Insert() error {
 	var err error
+	channel.UsageSinceReset = 0
 	err = DB.Create(channel).Error
 	if err != nil {
 		return err
@@ -616,9 +618,8 @@ func (channel *Channel) Insert() error {
 	return err
 }
 
-// Update writes an edited channel, all but its key: a key changes only through
-// UpdateChannelLocked, so an edit never writes back a key a refresh replaced
-// after the edit read it.
+// Update leaves the key and usage counters to their dedicated writers so
+// editing a stale channel cannot overwrite concurrent refreshes or usage.
 func (channel *Channel) Update() error {
 	// If this is a multi-key channel, recalculate MultiKeySize based on the stored key list to avoid inconsistency after editing keys
 	if channel.ChannelInfo.IsMultiKey {
@@ -654,7 +655,7 @@ func (channel *Channel) Update() error {
 		}
 	}
 	var err error
-	err = DB.Model(channel).Omit("key").Updates(channel).Error
+	err = DB.Model(channel).Omit("key", "used_quota", "usage_since_reset").Updates(channel).Error
 	if err != nil {
 		return err
 	}
@@ -1070,18 +1071,36 @@ func EditChannelByTag(tag string, newTag *string, modelMapping *string, models *
 }
 
 func UpdateChannelUsedQuota(id int, quota int) {
-	if common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeChannelUsedQuota, id, quota)
+	if quota == 0 {
 		return
 	}
-	updateChannelUsedQuota(id, quota)
+	updates := map[string]any{"usage_since_reset": gorm.Expr("usage_since_reset + ?", quota)}
+	if common.BatchUpdateEnabled {
+		// Other nodes may still have lifetime deltas queued when an admin
+		// resets this channel. Serialize the resettable counter in the DB.
+		addNewRecord(BatchUpdateTypeChannelUsedQuota, id, quota)
+	} else {
+		updates["used_quota"] = gorm.Expr("used_quota + ?", quota)
+	}
+	if err := DB.Model(&Channel{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+		common.SysLog(common.LogText("failed to update channel used quota: channel_id=%d, delta_quota=%d, error=%v", id, quota, err))
+	}
 }
 
-func updateChannelUsedQuota(id int, quota int) {
+func flushChannelUsedQuota(id int, quota int) {
 	err := DB.Model(&Channel{}).Where("id = ?", id).Update("used_quota", gorm.Expr("used_quota + ?", quota)).Error
 	if err != nil {
 		common.SysLog(common.LogText("failed to update channel used quota: channel_id=%d, delta_quota=%d, error=%v", id, quota, err))
 	}
+}
+
+func ResetChannelUsageCounter(id int) error {
+	result := DB.Model(&Channel{}).Where("id = ?", id).Update("usage_since_reset", 0)
+	if result.Error != nil || result.RowsAffected > 0 {
+		return result.Error
+	}
+	// MySQL can report zero changed rows for an existing, already-zero counter.
+	return DB.Select("id").Take(&Channel{}, "id = ?", id).Error
 }
 
 func DeleteChannelByStatus(status int64) (int64, error) {

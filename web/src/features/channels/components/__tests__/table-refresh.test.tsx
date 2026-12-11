@@ -24,13 +24,22 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import type { Channel } from '../../types'
 import { ChannelsProvider } from '../channels-provider'
@@ -43,6 +52,7 @@ await i18n.init({
   initAsync: false,
 })
 const clients: QueryClient[] = []
+const originalAuth = useAuthStore.getState().auth
 
 function channel(name: string): Channel {
   return {
@@ -59,7 +69,8 @@ function channel(name: string): Channel {
     balance_updated_time: 0,
     models: 'gpt-4o',
     group: 'vip',
-    used_quota: 0,
+    used_quota: 6_000_000,
+    usage_since_reset: 1_500_000,
     other_info: '',
     remark: '',
     max_input_tokens: 0,
@@ -74,6 +85,12 @@ function channel(name: string): Channel {
 }
 
 beforeEach(() => {
+  useAuthStore.setState({
+    auth: {
+      ...originalAuth,
+      user: { id: 1, username: 'root', role: ROLE.SUPER_ADMIN },
+    },
+  })
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   localStorage.clear()
 })
@@ -82,17 +99,30 @@ afterEach(() => {
   cleanup()
   localStorage.clear()
   clients.splice(0).forEach((client) => client.clear())
+  useAuthStore.setState({ auth: originalAuth })
   vi.restoreAllMocks()
 })
 
-async function renderChannelsPage(searchGate: () => Promise<void>) {
+async function renderChannelsPage(
+  searchGate: () => Promise<void>,
+  rows = () => [channel('prod')],
+  readyText = 'prod'
+) {
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/group/ratios') {
+      return {
+        data: {
+          success: true,
+          data: { group_ratio: { vip: 1 }, group_group_ratio: {} },
+        },
+      }
+    }
     if (url === '/api/channel/search') {
       await searchGate()
       return {
         data: {
           success: true,
-          data: { items: [channel('prod')], total: 1, type_counts: {} },
+          data: { items: rows(), total: 1, type_counts: {} },
         },
       }
     }
@@ -127,7 +157,7 @@ async function renderChannelsPage(searchGate: () => Promise<void>) {
       </QueryClientProvider>
     </I18nextProvider>
   )
-  expect((await screen.findAllByText('prod')).length).toBeGreaterThan(0)
+  expect((await screen.findAllByText(readyText)).length).toBeGreaterThan(0)
   return get
 }
 
@@ -152,4 +182,107 @@ it('refetches the channel list with the current filters and marks Refresh busy w
   expect(refresh).toHaveAttribute('aria-busy', 'true')
   release()
   await waitFor(() => expect(refresh).toHaveAttribute('aria-busy', 'false'))
+})
+
+it('shows the channel counter between type and status and refreshes it after a confirmed reset', async () => {
+  localStorage.setItem('channels:view-mode', 'table')
+  const user = userEvent.setup()
+  const row = channel('prod')
+  const post = vi.spyOn(api, 'post').mockImplementation(async () => {
+    row.usage_since_reset = 0
+    return { data: { success: true } }
+  })
+  await renderChannelsPage(
+    async () => {},
+    () => [{ ...row }]
+  )
+  const header = screen.getByRole('columnheader', {
+    name: /^Usage since reset/,
+  })
+  expect(header.previousElementSibling).toHaveTextContent('Type')
+  expect(header.nextElementSibling).toHaveTextContent('Status')
+  const counter = within(screen.getByRole('cell', { name: '$3' }))
+  const reset = counter.getByRole('button', { name: 'Reset usage counter' })
+  await user.click(reset)
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(post).not.toHaveBeenCalled()
+  await user.click(reset)
+  const dialog = screen.getByRole('alertdialog')
+  expect(dialog).toHaveTextContent('prod')
+  await user.click(within(dialog).getByRole('button', { name: 'Reset' }))
+  expect(post).toHaveBeenCalledWith('/api/channel/3/reset_usage_counter')
+  await waitFor(() => expect(counter.getByText('$0')).toBeVisible())
+  expect(screen.getByText('$12')).toBeVisible()
+})
+
+it('keeps a failed card reset retryable and masks the amount and channel name when hidden', async () => {
+  const error = vi.spyOn(toast, 'error')
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: false, message: 'Channel is unavailable' },
+  })
+  const user = userEvent.setup()
+  await renderChannelsPage(async () => {})
+  expect(screen.getByText('Usage since reset')).toBeVisible()
+  expect(screen.getByText('3')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Hide' }))
+  expect(screen.queryByText('3')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Reset usage counter' }))
+  const dialog = screen.getByRole('alertdialog')
+  expect(dialog).not.toHaveTextContent('prod')
+  const confirm = within(dialog).getByRole('button', { name: 'Reset' })
+  await user.click(confirm)
+  await waitFor(() =>
+    expect(error).toHaveBeenCalledWith('Channel is unavailable')
+  )
+  expect(confirm).toBeEnabled()
+})
+
+it('also hides the counter on channel cards when its column is hidden', async () => {
+  const user = userEvent.setup()
+  await renderChannelsPage(async () => {})
+  await user.click(screen.getByRole('button', { name: 'View' }))
+  await user.click(
+    screen.getByRole('menuitemcheckbox', { name: 'Usage since reset' })
+  )
+  await user.keyboard('{Escape}')
+  expect(
+    screen.queryByRole('button', { name: 'Reset usage counter' })
+  ).not.toBeInTheDocument()
+})
+
+it('displays the sum for a tag without offering a tag-wide reset', async () => {
+  localStorage.setItem('channels:view-mode', 'table')
+  localStorage.setItem('enable-tag-mode', 'true')
+  await renderChannelsPage(
+    async () => {},
+    () => [
+      { ...channel('prod'), tag: 'production', usage_since_reset: 1_000_000 },
+      { ...channel('spare'), id: 4, tag: 'production' },
+    ],
+    'production'
+  )
+  expect(screen.getByText('$5')).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Reset usage counter' })
+  ).not.toBeInTheDocument()
+})
+
+it('shows the amount without a reset action to a channel viewer', async () => {
+  useAuthStore.setState({
+    auth: {
+      ...originalAuth,
+      user: {
+        id: 8,
+        username: 'viewer',
+        role: ROLE.ADMIN,
+        permissions: { admin_permissions: { channel: { read: true } } },
+      },
+    },
+  })
+  localStorage.setItem('channels:view-mode', 'table')
+  await renderChannelsPage(async () => {})
+  expect(screen.getByText('$3')).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Reset usage counter' })
+  ).not.toBeInTheDocument()
 })

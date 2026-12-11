@@ -146,6 +146,46 @@ func TestUsageAccountingSupportsSignedDirectAndBatchDeltas(t *testing.T) {
 	assert.Equal(t, int64(1150), gotChannel.UsedQuota)
 }
 
+func TestChannelUsageCounterReset(t *testing.T) {
+	setupUserUpdateTestState(t)
+	resetBatchUpdateTestState(t)
+
+	channel := Channel{Name: "metered", UsedQuota: 1000, UsageSinceReset: 99}
+	require.NoError(t, channel.Insert())
+	others := []Channel{{Name: "independent", UsageSinceReset: 50}}
+	require.NoError(t, BatchInsertChannels(others))
+	checkUsage := func(id int, total, sinceReset int64) {
+		t.Helper()
+		stored, err := GetChannelById(id, false)
+		require.NoError(t, err)
+		assert.Equal(t, total, stored.UsedQuota)
+		assert.Equal(t, sinceReset, stored.UsageSinceReset)
+	}
+	checkUsage(channel.Id, 1000, 0)
+	checkUsage(others[0].Id, 0, 0)
+	UpdateChannelUsedQuota(channel.Id, 100)
+	UpdateChannelUsedQuota(others[0].Id, 10)
+	stale, err := GetChannelById(channel.Id, false)
+	require.NoError(t, err)
+	checkUsage(channel.Id, 1100, 100)
+
+	common.BatchUpdateEnabled = true
+	UpdateChannelUsedQuota(channel.Id, 200)
+	checkUsage(channel.Id, 1100, 300)
+	require.NoError(t, ResetChannelUsageCounter(channel.Id))
+	require.NoError(t, ResetChannelUsageCounter(channel.Id))
+	checkUsage(channel.Id, 1100, 0)
+	checkUsage(others[0].Id, 10, 10)
+	UpdateChannelUsedQuota(channel.Id, -30)
+	checkUsage(channel.Id, 1100, -30)
+	UpdateChannelUsedQuota(channel.Id, 80)
+	batchUpdate()
+	stale.Name = "renamed"
+	require.NoError(t, stale.Update())
+	checkUsage(channel.Id, 1350, 50)
+	require.ErrorIs(t, ResetChannelUsageCounter(others[0].Id+1), gorm.ErrRecordNotFound)
+}
+
 func TestRevokeUserAccessTokenOnlyClearsLegacyToken(t *testing.T) {
 	setupUserUpdateTestState(t)
 

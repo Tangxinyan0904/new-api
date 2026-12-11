@@ -541,6 +541,7 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'channel.create': 'Created channel {{name}} (type {{type}}, count {{count}})',
   'channel.update': 'Updated channel {{name}} (ID: {{id}})',
   'channel.status_update': 'Updated channel status (ID: {{id}})',
+  'channel.usage_counter_reset': 'Reset channel usage counter (ID: {{id}})',
   'channel.status_update_batch':
     'Batch updated channel status ({{count}}/{{total}} changed)',
   'channel.delete': 'Deleted channel {{name}} (ID: {{id}})',

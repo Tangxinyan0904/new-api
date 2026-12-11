@@ -1484,6 +1484,24 @@ func UpdateChannel(c *gin.Context) {
 	return
 }
 
+func ResetChannelUsageCounter(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id < 1 {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if err := model.ResetChannelUsageCounter(id); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			common.ApiErrorT(c, "Channel not found")
+		} else {
+			common.ApiError(c, err)
+		}
+		return
+	}
+	recordManageAudit(c, "channel.usage_counter_reset", map[string]any{"id": id})
+	common.ApiSuccess(c, nil)
+}
+
 func UpdateChannelStatus(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
