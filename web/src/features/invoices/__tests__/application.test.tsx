@@ -23,6 +23,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -44,6 +45,7 @@ function application(available = 3505, minimum = 0, shortfall = 0) {
           minimum_recharge_cents: minimum,
           recharge_shortfall_cents: shortfall,
           paid_cents: 3505,
+          consumed_cents: available,
           manual_cents: 0,
           adjustment_cents: 0,
           reserved_cents: 0,
@@ -116,8 +118,14 @@ it('allows an application when lifetime top-ups meet the minimum and remaining a
   ).toBeEnabled()
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
 })
-it('disables submission when no amount is available', () => {
-  application(0)
+it('shows no invoiceable spending when a fully funded user has not consumed any quota', () => {
+  application(0, 3505)
+  const allowance = screen.getByRole('region', { name: 'Available to invoice' })
+  expect(within(allowance).getByText('Total consumption (CNY)')).toBeVisible()
+  expect(within(allowance).queryByText('¥35.05')).toBeNull()
+  const eligibility = screen.getByRole('region', { name: 'Top-up eligibility' })
+  expect(within(eligibility).getByText('¥35.05')).toBeVisible()
+  expect(screen.queryByRole('status')).toBeNull()
   expect(
     screen.getByRole('button', { name: 'Submit application' })
   ).toBeDisabled()

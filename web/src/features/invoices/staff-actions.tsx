@@ -237,7 +237,7 @@ export function AdjustmentDialog(props: { canWrite: boolean }) {
               />
               <FieldDescription>
                 {t(
-                  'Use a negative amount for past invoices or refunds. This only changes the invoice balance.'
+                  'Only deduct past invoices or refunds that are not already accounted for. This adjustment does not change the wallet balance.'
                 )}
               </FieldDescription>
               <FieldError errors={[form.formState.errors.amount]} />

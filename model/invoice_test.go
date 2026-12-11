@@ -45,7 +45,7 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	pool, err := db.DB()
 	require.NoError(t, err)
 	prev, prevLog, prevType, prevLogType := DB, LOG_DB, common.MainDatabaseType(), common.LogDatabaseType()
-	prevUnit, prevRedis := common.QuotaPerUnit, common.RedisEnabled
+	prevUnit, prevRedis, prevDisplayRate := common.QuotaPerUnit, common.RedisEnabled, operation_setting.USDExchangeRate
 	rateKey := operation_setting.InvoiceRateOptionKey
 	prevRate := operation_setting.GetInvoiceSettings().AdminCreditCNYPerUSD
 	minimumKey := operation_setting.InvoiceMinimumRechargeOptionKey
@@ -57,6 +57,7 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	initCol()
 	t.Cleanup(func() {
 		assert.NoError(t, updateOptionMap(minimumKey, prevMinimum))
+		assert.NoError(t, updateOptionMap("USDExchangeRate", strconv.FormatFloat(prevDisplayRate, 'f', -1, 64)))
 		assert.NoError(t, updateOptionMap(rateKey, strconv.FormatFloat(prevRate, 'f', -1, 64)))
 		common.OptionMap, common.QuotaPerUnit, common.RedisEnabled = prevOptions, prevUnit, prevRedis
 		DB, LOG_DB = prev, prevLog
@@ -72,7 +73,7 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
 	t.Logf("%s %s", dialect, version)
 
-	member := User{Password: "fixture-disabled-login", Username: uuid.NewString()[:16], AffCode: uuid.NewString()[:8], Role: common.RoleCommonUser, Quota: 850}
+	member := User{Password: "fixture-disabled-login", Username: uuid.NewString()[:16], AffCode: uuid.NewString()[:8], Role: common.RoleCommonUser, Quota: 850, UsedQuota: 1605}
 	topup := TopUp{Amount: 20, Money: 10.125, PaymentProvider: PaymentProviderEpay, PaymentMethod: "alipay", Status: common.TopUpStatusSuccess, TradeNo: uuid.NewString()}
 	upgrade := os.Getenv("INVOICE_MATRIX_UPGRADE") == "1"
 	if upgrade {
@@ -80,7 +81,7 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 		require.False(t, db.Migrator().HasTable(&InvoiceApplication{}), "release schema already upgraded")
 		// Only write columns known to the release so newer unrelated user fields
 		// in this fork are not required for the legacy fixture.
-		require.NoError(t, db.Select("Username", "Password", "AffCode", "Role", "Quota").Create(&member).Error)
+		require.NoError(t, db.Select("Username", "Password", "AffCode", "Role", "Quota", "UsedQuota").Create(&member).Error)
 		topup.UserId = member.Id
 		require.NoError(t, db.Create(&topup).Error)
 	}
@@ -146,11 +147,14 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	assert.Equal(t, 950, unchanged.Quota, "an unrepresentable invoice conversion rolls back the wallet change")
 	require.NoError(t, updateOptionMap(rateKey, "7"))
 
+	// Set a distinct display rate. Historical consumption of 1605 units at 1000
+	// units/USD and 7 CNY/USD is 11.235 CNY, or 1124 cents; recharges total 1712.
+	require.NoError(t, updateOptionMap("USDExchangeRate", "11"))
 	require.NoError(t, AddInvoiceAdjustment(member.Id, admin.Id, -200, "Previously issued"))
 	sum, err := GetInvoiceSummary(member.Id)
 	require.NoError(t, err)
-	require.Equal(t, InvoiceSummary{PaidCents: 1012, ManualCents: 700, AdjustmentCents: -200, AvailableCents: 1512}, sum)
-	appInput := InvoiceApplicationInput{AmountCents: 1512, ExpectedDate: "2027-01-02", Contact: "test", Details: "Title", Files: []InvoiceFileInput{{Name: "title.png", MIME: "image/png", Data: []byte("billing details")}}}
+	require.Equal(t, InvoiceSummary{ConsumedCents: 1124, PaidCents: 1012, ManualCents: 700, AdjustmentCents: -200, AvailableCents: 924}, sum)
+	appInput := InvoiceApplicationInput{AmountCents: 924, ExpectedDate: "2027-01-02", Contact: "test", Details: "Title", Files: []InvoiceFileInput{{Name: "title.png", MIME: "image/png", Data: []byte("billing details")}}}
 
 	// Invoice corrections may change the available amount, but cannot unlock applications.
 	require.NoError(t, UpdateOption(minimumKey, "17.13"))
@@ -183,6 +187,10 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 		}
 	}
 	require.NotNil(t, app)
+	sum, err = GetInvoiceSummary(member.Id)
+	require.NoError(t, err)
+	assert.EqualValues(t, 924, sum.ReservedCents)
+	assert.Zero(t, sum.AvailableCents)
 	require.Len(t, app.Attachments, 1)
 	metadata := app.Attachments[0]
 	assert.Empty(t, metadata.Data)
@@ -204,9 +212,9 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	require.NoError(t, err)
 	sum, err = GetInvoiceSummary(member.Id)
 	require.NoError(t, err)
-	require.EqualValues(t, 1502, sum.AvailableCents)
+	require.EqualValues(t, 914, sum.AvailableCents)
 	assert.Zero(t, sum.ReservedCents)
-	appInput.AmountCents = 1502
+	appInput.AmountCents = 914
 	second, err := CreateInvoiceApplication(member.Id, appInput)
 	require.NoError(t, err)
 	// Raising the minimum only blocks new applications. Existing requests can still be issued and downloaded.
@@ -223,7 +231,7 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	assert.Equal(t, receipt.Data, f.Data)
 	sum, err = GetInvoiceSummary(member.Id)
 	require.NoError(t, err)
-	assert.Equal(t, InvoiceSummary{PaidCents: 1012, ManualCents: 700, AdjustmentCents: -210, IssuedCents: 1502, MinimumRechargeCents: 1722, RechargeShortfallCents: 10}, sum)
+	assert.Equal(t, InvoiceSummary{ConsumedCents: 1124, PaidCents: 1012, ManualCents: 700, AdjustmentCents: -210, IssuedCents: 914, MinimumRechargeCents: 1722, RechargeShortfallCents: 10}, sum)
 	results, n, err := ListInvoiceApplications(member.Id, InvoiceIssued, 0, 10)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
@@ -231,6 +239,29 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	assert.Equal(t, second.ID, results[0].ID)
 	require.Len(t, results[0].Attachments, 2)
 	assert.Empty(t, results[0].Attachments[1].Data)
+	// A new rate revalues lifetime usage but never changes an issued invoice.
+	t.Run("revalue consumption without revaluing invoice records", func(t *testing.T) {
+		require.NoError(t, updateOptionMap(minimumKey, "0"))
+		owner := User{Username: uuid.NewString()[:16], AffCode: uuid.NewString()[:8], UsedQuota: 10000}
+		require.NoError(t, db.Create(&owner).Error)
+		request, err := CreateInvoiceApplication(owner.Id, InvoiceApplicationInput{AmountCents: 7000, ExpectedDate: "2027-01-02", Contact: "test", Details: "Company"})
+		require.NoError(t, err)
+		review := InvoiceReviewInput{Status: InvoiceIssued, Receipt: &receipt}
+		require.NoError(t, updateOptionMap(rateKey, "6"))
+		_, err = ReviewInvoiceApplication(request.ID, admin.Id, review)
+		require.ErrorIs(t, err, ErrInvoiceLimit, "the pending ¥70 invoice now exceeds ¥60 of consumption")
+		require.NoError(t, updateOptionMap(rateKey, "7"))
+		_, err = ReviewInvoiceApplication(request.ID, admin.Id, review)
+		require.NoError(t, err)
+		require.NoError(t, updateOptionMap(rateKey, "8"))
+		summary, err := GetInvoiceSummary(owner.Id)
+		require.NoError(t, err)
+		assert.Equal(t, InvoiceSummary{ConsumedCents: 8000, IssuedCents: 7000, AvailableCents: 1000}, summary)
+	})
+
+	require.NoError(t, db.Select("quota", "used_quota").First(&unchanged, member.Id).Error)
+	assert.Equal(t, 950, unchanged.Quota, "applying for or issuing an invoice must not debit the wallet")
+	assert.Equal(t, 1605, unchanged.UsedQuota, "issuing an invoice must not consume quota again")
 	assert.True(t, db.Migrator().HasIndex(&InvoiceApplication{}, "idx_invoice_user_status"))
 	assert.True(t, db.Migrator().HasIndex(&InvoiceAdjustment{}, "idx_invoice_adjust_user_kind"))
 	topup.Id = 0

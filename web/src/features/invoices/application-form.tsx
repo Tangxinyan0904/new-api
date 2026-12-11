@@ -46,6 +46,7 @@ import {
   invoiceCents,
   invoiceFormSchema,
 } from './form'
+import { InvoiceAllowance } from './invoice-allowance'
 
 export function ApplicationForm(props: { summary: InvoiceSummary }) {
   const { t, i18n } = useTranslation()
@@ -120,44 +121,39 @@ export function ApplicationForm(props: { summary: InvoiceSummary }) {
       disableHoverEffect
     >
       <div className='border-border mb-5 space-y-3 border-b pb-4'>
-        <div>
-          <div className='text-muted-foreground text-sm'>
-            {t('Available to invoice')}
-          </div>
-          <strong className='text-3xl tracking-tight tabular-nums'>
-            {formatInvoiceAmount(s.available_cents, locale)}
-          </strong>
-        </div>
-        <dl className='flex flex-wrap gap-x-5 gap-y-1 text-xs'>
-          {[
-            [t('Paid top-ups'), s.paid_cents],
-            [t('Admin credits'), s.manual_cents],
-            [t('Invoice adjustments'), s.adjustment_cents],
-            [t('Under review'), s.reserved_cents],
-            [t('Issued'), s.issued_cents],
-          ].map(([label, value]) => (
-            <div key={label} className='flex gap-1'>
-              <dt className='text-muted-foreground'>{label}</dt>
-              <dd className='font-medium tabular-nums'>
-                {formatInvoiceAmount(Number(value), locale)}
-              </dd>
-            </div>
-          ))}
-        </dl>
-        <p className='text-muted-foreground text-xs'>
-          {t(
-            'Includes paid CNY Epay top-ups and eligible admin credits. Gifts and subscriptions are excluded.'
-          )}
-        </p>
+        <InvoiceAllowance summary={s} />
         {s.minimum_recharge_cents > 0 && (
-          <p className='text-muted-foreground text-xs'>
-            {t(
-              'Invoice applications require {{minimum}} in total eligible top-ups.',
-              {
-                minimum: formatInvoiceAmount(s.minimum_recharge_cents, locale),
-              }
-            )}
-          </p>
+          <section
+            aria-label={t('Top-up eligibility')}
+            className='border-border space-y-1 border-t pt-3 text-xs'
+          >
+            <h3 className='font-medium'>{t('Top-up eligibility')}</h3>
+            <p className='text-muted-foreground'>
+              {t(
+                'Invoice applications require {{minimum}} in total eligible top-ups.',
+                {
+                  minimum: formatInvoiceAmount(
+                    s.minimum_recharge_cents,
+                    locale
+                  ),
+                }
+              )}
+            </p>
+            <dl className='flex flex-wrap gap-x-5 gap-y-1'>
+              <div className='flex gap-1'>
+                <dt className='text-muted-foreground'>{t('Paid top-ups')}</dt>
+                <dd className='tabular-nums'>
+                  {formatInvoiceAmount(s.paid_cents, locale)}
+                </dd>
+              </div>
+              <div className='flex gap-1'>
+                <dt className='text-muted-foreground'>{t('Admin credits')}</dt>
+                <dd className='tabular-nums'>
+                  {formatInvoiceAmount(s.manual_cents, locale)}
+                </dd>
+              </div>
+            </dl>
+          </section>
         )}
         {belowMinimum && (
           <Alert role='status'>

@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"fmt"
 	"image"
-
 	"image/png"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -50,11 +50,14 @@ func invoiceHTTPForm(t *testing.T, fields map[string]string, uploads ...invoiceT
 func TestInvoiceHTTPApplicationsAndPrivateFiles(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	const minimumKey = operation_setting.InvoiceMinimumRechargeOptionKey
-	previousMinimum := operation_setting.GetInvoiceSettings().MinimumRechargeCNY
+	previousSettings := operation_setting.GetInvoiceSettings()
+	previousUnit := common.QuotaPerUnit
+	common.QuotaPerUnit = 100
 	t.Cleanup(func() {
-		assert.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{minimumKey: previousMinimum}))
+		common.QuotaPerUnit = previousUnit
+		assert.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{minimumKey: previousSettings.MinimumRechargeCNY, operation_setting.InvoiceRateOptionKey: strconv.FormatFloat(previousSettings.AdminCreditCNYPerUSD, 'f', -1, 64)}))
 	})
-	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{minimumKey: "0"}))
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{minimumKey: "0", operation_setting.InvoiceRateOptionKey: "3"}))
 	require.NoError(t, model.DB.AutoMigrate(&model.UserSession{}, &model.UserAccessToken{}, &model.CasbinRule{}, &model.AuditLog{}, &model.TopUp{}, &model.SubscriptionOrder{}, &model.InvoiceApplication{}, &model.InvoiceFile{}, &model.InvoiceAdjustment{}))
 	engine := gin.New()
 	SetApiRouter(engine)
@@ -85,12 +88,38 @@ func TestInvoiceHTTPApplicationsAndPrivateFiles(t *testing.T) {
 	adjust := func(cents int) *httptest.ResponseRecorder {
 		return send("POST", "/admin/adjustments", finance, "application/json", strings.NewReader(fmt.Sprintf(`{"user_id":%d,"amount_cents":%d,"note":"Test opening balance"}`, ownerID, cents)))
 	}
-	require.Equal(t, 200, adjust(150).Code)
+	// Having both a successful recharge and a manual wallet credit is enough
+	// to meet the minimum, even though no billable consumption has occurred.
+	require.NoError(t, model.DB.Create(&model.TopUp{UserId: ownerID, TradeNo: "invoice-recharge", Amount: 1, Money: 0.8, Status: common.TopUpStatusSuccess, PaymentProvider: model.PaymentProviderEpay}).Error)
+	_, err := model.AdjustUserQuota(ownerID, rootID, common.RoleRootUser, "add", 10)
+	require.NoError(t, err)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{minimumKey: "1.10"}))
+	var summary struct{ Data model.InvoiceSummary }
+	res := send("GET", "/summary", owner, "", nil)
+	require.Equal(t, http.StatusOK, res.Code)
+	require.NoError(t, common.Unmarshal(res.Body.Bytes(), &summary))
+	assert.EqualValues(t, 80, summary.Data.PaidCents)
+	assert.EqualValues(t, 30, summary.Data.ManualCents)
+	assert.Zero(t, summary.Data.RechargeShortfallCents)
+	assert.Zero(t, summary.Data.ConsumedCents)
+	assert.Zero(t, summary.Data.AvailableCents)
 	var picture bytes.Buffer
 	require.NoError(t, png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 1, 1))))
 	support := invoiceTestUpload{field: "files", name: "sample.png", data: picture.Bytes()}
-	fields := map[string]string{"amount_cents": "150", "expected_date": "2026-12-15", "contact": "buyer@example.test", "details": "Private business details", "user_id": fmt.Sprint(rootID)}
-	body, typ := invoiceHTTPForm(t, fields, support)
+	fields := map[string]string{"amount_cents": "1", "expected_date": "2026-12-15", "contact": "buyer@example.test", "details": "Private business details", "user_id": fmt.Sprint(rootID)}
+	body, typ := invoiceHTTPForm(t, fields)
+	unspent := send("POST", "/self", owner, typ, body)
+	require.Equal(t, http.StatusConflict, unspent.Code, unspent.Body.String())
+	assert.Contains(t, unspent.Body.String(), "Invoice amount exceeds the available allowance")
+	// 50 used quota / 100 units per USD × 3 CNY = exactly 150 cents.
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", ownerID).Update("used_quota", 50).Error)
+	res = send("GET", "/summary", owner, "", nil)
+	require.Equal(t, http.StatusOK, res.Code)
+	require.NoError(t, common.Unmarshal(res.Body.Bytes(), &summary))
+	assert.EqualValues(t, 150, summary.Data.ConsumedCents)
+	assert.EqualValues(t, 150, summary.Data.AvailableCents)
+	fields["amount_cents"] = "150"
+	body, typ = invoiceHTTPForm(t, fields, support)
 	response := send("POST", "/self", owner, typ, body)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	var created struct{ Data model.InvoiceApplication }
@@ -99,7 +128,7 @@ func TestInvoiceHTTPApplicationsAndPrivateFiles(t *testing.T) {
 	require.Len(t, created.Data.Attachments, 1)
 	// A policy change is enforced on the next POST even when the client has
 	// a previous summary. The existing application and private receipt remain accessible.
-	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{minimumKey: "1.00"}))
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{minimumKey: "1.11"}))
 	require.Equal(t, 200, adjust(150).Code)
 	body, typ = invoiceHTTPForm(t, fields)
 	blocked := send("POST", "/self", owner, typ, body)

@@ -240,7 +240,7 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>
-                    {t('Invoice rate for manual balance changes (CNY per USD)')}
+                    {t('Invoice exchange rate (CNY per USD)')}
                   </FormLabel>
                   <FormControl>
                     <Input
@@ -252,7 +252,7 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
                   </FormControl>
                   <FormDescription>
                     {t(
-                      'This rate applies when an administrator changes a wallet balance. Earlier invoice amounts keep their original rate.'
+                      'Converts lifetime usage to CNY for invoicing. Manual balance changes keep the rate recorded at the time. Existing invoice amounts stay fixed.'
                     )}
                   </FormDescription>
                   <FormMessage />

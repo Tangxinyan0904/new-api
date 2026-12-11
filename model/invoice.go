@@ -103,6 +103,7 @@ func (credit *InvoiceAdjustment) recordWalletCredit(tx *gorm.DB) error {
 }
 
 type InvoiceSummary struct {
+	ConsumedCents          int64 `json:"consumed_cents"`
 	MinimumRechargeCents   int64 `json:"minimum_recharge_cents"`
 	RechargeShortfallCents int64 `json:"recharge_shortfall_cents"`
 	AvailableCents         int64 `json:"available_cents"`
@@ -111,6 +112,12 @@ type InvoiceSummary struct {
 	AdjustmentCents        int64 `json:"adjustment_cents"`
 	ReservedCents          int64 `json:"reserved_cents"`
 	IssuedCents            int64 `json:"issued_cents"`
+}
+
+// unallocatedCents may be negative after a usage refund or finance correction.
+// Keep the deficit for issue-time checks and floor only the display amount.
+func (s InvoiceSummary) unallocatedCents() int64 {
+	return s.ConsumedCents + s.AdjustmentCents - s.ReservedCents - s.IssuedCents
 }
 
 type InvoiceFileInput struct {
@@ -167,6 +174,23 @@ func GetInvoiceSummary(userID int) (summary InvoiceSummary, err error) {
 
 func invoiceSummary(tx *gorm.DB, userID int) (InvoiceSummary, error) {
 	var result InvoiceSummary
+	// Use the same lifetime counter shown as account usage. Reading the primary
+	// database keeps invoicing independent of log retention and the log database.
+	var user User
+	if err := tx.Select("used_quota").First(&user, userID).Error; err != nil {
+		return result, invoiceRecordError(err)
+	}
+	unit, rate := operation_setting.InvoiceConversionSnapshot()
+	if !(unit > 0) || math.IsInf(unit, 0) || !(rate > 0) || math.IsInf(rate, 0) {
+		return result, ErrInvoiceInvalid
+	}
+	consumed := decimal.NewFromInt(int64(max(user.UsedQuota, 0))).
+		Mul(decimal.NewFromFloat(rate)).Shift(2).DivRound(decimal.NewFromFloat(unit), 0)
+	if consumed.GreaterThan(decimal.NewFromInt(invoiceMaxCents)) {
+		return result, ErrInvoiceInvalid
+	}
+	result.ConsumedCents = consumed.IntPart()
+
 	// Epay quotes RMB. Stripe/Creem/Waffo do not persist the order currency.
 	// Some subscription payments have a shadow TopUp with the same trade number.
 	rows, err := tx.Model(&TopUp{}).Select("money").Where("user_id = ? AND status = ? AND payment_provider = ? AND amount > 0 AND money > 0", userID, common.TopUpStatusSuccess, PaymentProviderEpay).
@@ -236,7 +260,7 @@ func invoiceSummary(tx *gorm.DB, userID int) (InvoiceSummary, error) {
 			result.ReservedCents += s.Total
 		}
 	}
-	result.AvailableCents = result.PaidCents + result.ManualCents + result.AdjustmentCents - result.ReservedCents - result.IssuedCents
+	result.AvailableCents = result.unallocatedCents()
 	if result.ReservedCents > invoiceMaxCents || result.AvailableCents > invoiceMaxCents {
 		return result, ErrInvoiceInvalid
 	}
@@ -420,7 +444,7 @@ func ReviewInvoiceApplication(id, adminID int, input InvoiceReviewInput) (*Invoi
 			if err != nil {
 				return err
 			}
-			if sum.PaidCents+sum.ManualCents+sum.AdjustmentCents < sum.ReservedCents+sum.IssuedCents {
+			if sum.unallocatedCents() < 0 {
 				return ErrInvoiceLimit
 			}
 			if err := storeInvoiceFiles(tx, result, "receipt", []InvoiceFileInput{*input.Receipt}); err != nil {

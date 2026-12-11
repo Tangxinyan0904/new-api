@@ -52,8 +52,8 @@ func ValidateInvoiceRate(value string) error {
 	return nil
 }
 
-// InvoiceConversionSnapshot reads both dimensions of one admin credit together.
-// Each ledger entry retains these values when subsequent settings change.
+// InvoiceConversionSnapshot returns the quota unit and CNY rate together.
+// Manual credits retain their recorded rate. Lifetime usage is valued at the current rate.
 func InvoiceConversionSnapshot() (quotaPerUSD, cnyPerUSD float64) {
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()

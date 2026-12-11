@@ -31,6 +31,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import type { InvoiceSummary } from './api'
 import { formatInvoiceAmount } from './form'
+import { InvoiceAllowance } from './invoice-allowance'
 
 interface Adjustment {
   id: number
@@ -82,9 +83,16 @@ export function AdjustmentHistory(props: { userId: number }) {
         accessorKey: 'kind',
         header: t('Type'),
         cell: ({ row }) =>
-          row.original.kind === 'manual_credit'
-            ? t('Admin credits')
-            : t('Manual adjustment'),
+          row.original.kind === 'manual_credit' ? (
+            <span>
+              {t('Admin credits')}{' '}
+              <small className='text-muted-foreground'>
+                ({t('Top-up eligibility')})
+              </small>
+            </span>
+          ) : (
+            t('Manual adjustment')
+          ),
       },
       {
         accessorKey: 'created_at',
@@ -120,14 +128,7 @@ export function AdjustmentHistory(props: { userId: number }) {
     <ErrorState onRetry={() => void query.refetch()} />
   ) : (
     <div className='space-y-3'>
-      {summary.data && (
-        <p className='text-sm'>
-          {t('Available to invoice')}{' '}
-          <strong>
-            {formatInvoiceAmount(summary.data.available_cents, locale)}
-          </strong>
-        </p>
-      )}
+      {summary.data && <InvoiceAllowance summary={summary.data} compact />}
       <DataTablePage
         fixedHeight={false}
         toolbarProps={null}

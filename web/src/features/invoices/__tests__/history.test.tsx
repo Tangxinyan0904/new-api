@@ -84,9 +84,24 @@ it('applies a negative historical correction to the selected user in cents and r
   const post = vi
     .spyOn(api, 'post')
     .mockResolvedValue({ data: { success: true } })
-  const get = vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: { items: [], total: 0 } },
-  })
+  const get = vi.spyOn(api, 'get').mockImplementation(async (path: string) => ({
+    data: {
+      success: true,
+      data: path.startsWith('/api/invoice/admin/summary')
+        ? {
+            available_cents: 4744,
+            consumed_cents: 6000,
+            paid_cents: 7000,
+            manual_cents: 0,
+            adjustment_cents: -5,
+            reserved_cents: 50,
+            issued_cents: 1201,
+            minimum_recharge_cents: 0,
+            recharge_shortfall_cents: 0,
+          }
+        : { items: [], total: 0 },
+    },
+  }))
   render(
     <QueryClientProvider client={new QueryClient()}>
       <AdjustmentDialog canWrite />
@@ -115,6 +130,12 @@ it('applies a negative historical correction to the selected user in cents and r
       '/api/invoice/admin/adjustments?user_id=42&p=1&page_size=10'
     )
   )
+  const allowance = await within(dialog).findByRole('region', {
+    name: 'Available to invoice',
+  })
+  expect(within(allowance).getByText('Total consumption (CNY)')).toBeVisible()
+  expect(within(allowance).getByText('¥60.00')).toBeVisible()
+  expect(within(allowance).getByText('¥47.44')).toBeVisible()
 })
 
 it('refreshes both the history and available amount after staff release a reservation', async () => {
@@ -125,7 +146,10 @@ it('refreshes both the history and available amount after staff release a reserv
       data: path.endsWith('/summary')
         ? {
             available_cents: available,
-            paid_cents: 10000,
+            paid_cents: 12000,
+            consumed_cents: 10000,
+            minimum_recharge_cents: 0,
+            recharge_shortfall_cents: 0,
             manual_cents: 0,
             adjustment_cents: 0,
             reserved_cents: 10000 - available,

@@ -38,6 +38,7 @@ export interface Invoice {
 export interface InvoiceSummary {
   minimum_recharge_cents: number
   recharge_shortfall_cents: number
+  consumed_cents: number
   available_cents: number
   paid_cents: number
   manual_cents: number
