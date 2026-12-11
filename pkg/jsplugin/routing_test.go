@@ -821,6 +821,11 @@ func TestDeclarativeRouteValidationProtectsNamespacesAndCanonicalSyntax(t *testi
 			expectedError: "reserved namespace /console",
 		},
 		{
+			name:          "client setup documentation",
+			route:         Route{Method: "GET", Path: "/docs", Type: RouteTypeQuery, Render: "native"},
+			expectedError: "reserved namespace /docs",
+		},
+		{
 			name:          "request processing page",
 			route:         Route{Method: "GET", Path: "/request-processing", Type: RouteTypeQuery, Render: "native"},
 			expectedError: "reserved namespace /request-processing",
