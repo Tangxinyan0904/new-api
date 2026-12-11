@@ -8528,6 +8528,7 @@
     "Saved upstream billing account {{id}}": "Compte de facturation amont {{id}} enregistré",
     "Search by channel name or ID. If a channel uses keys from several accounts, link it to each account. Balances stay separate.": "Recherchez les canaux par nom ou ID. Si un canal utilise les clés de plusieurs comptes, associez-le à chacun. Les soldes restent séparés.",
     "Some channel keys are not covered by the linked billing accounts.": "Certaines clés du canal ne sont couvertes par aucun compte associé. Associez leur compte de facturation.",
-    "Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.": "Certaines factures amont sont indisponibles. Les totaux de coût et de profit incluent des estimations pour ces canaux."
+    "Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.": "Certaines factures amont sont indisponibles. Les totaux de coût et de profit incluent des estimations pour ces canaux.",
+    "The upstream limited key verification requests. Wait a few minutes and try again.": "Le service amont limite les demandes de vérification des clés. Réessayez dans quelques minutes."
   }
 }

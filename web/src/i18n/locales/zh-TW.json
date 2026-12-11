@@ -8528,6 +8528,7 @@
     "Saved upstream billing account {{id}}": "已儲存上游帳單帳號 {{id}}",
     "Search by channel name or ID. If a channel uses keys from several accounts, link it to each account. Balances stay separate.": "可依渠道名稱或 ID 搜尋。同一渠道使用多個帳號的金鑰時，請分別連結這些帳號。各帳號餘額會分開顯示。",
     "Some channel keys are not covered by the linked billing accounts.": "部分渠道金鑰不屬於已連結的帳單帳號，請連結對應帳號。",
-    "Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.": "部分上游帳單暫時無法取得。成本與利潤總計包含這些渠道的本機估算值。"
+    "Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.": "部分上游帳單暫時無法取得。成本與利潤總計包含這些渠道的本機估算值。",
+    "The upstream limited key verification requests. Wait a few minutes and try again.": "上游已限制金鑰驗證請求，請等幾分鐘後再試。"
   }
 }

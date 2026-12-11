@@ -23,7 +23,8 @@ func TestSharedUpstreamAccountAllocatesOnlyVerifiedKeys(t *testing.T) {
 	const unowned = "same-fixture-C-tail"
 	for _, provider := range []string{model.UpstreamBillingNewAPI, model.UpstreamBillingSub2API} {
 		t.Run(provider, func(t *testing.T) {
-			var logins, stats atomic.Int32
+			var logins, stats, reveals, lists atomic.Int32
+			var rateLimited atomic.Bool
 			var collision atomic.Bool
 			p := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				data, err := io.ReadAll(r.Body)
@@ -49,6 +50,7 @@ func TestSharedUpstreamAccountAllocatesOnlyVerifiedKeys(t *testing.T) {
 					assert.Equal(t, "Bearer test-bearer", r.Header.Get("Authorization"))
 					answer = map[string]any{"success": true, "code": 0, "data": map[string]int{"id": 5, "quota": 1000, "balance": 10}}
 				case "/api/token/", "/api/v1/keys":
+					lists.Add(1)
 					name := "B"
 					if collision.Load() {
 						name = "A"
@@ -61,7 +63,20 @@ func TestSharedUpstreamAccountAllocatesOnlyVerifiedKeys(t *testing.T) {
 					}
 					answer = map[string]any{"success": true, "code": 0, "data": map[string]any{"page": 1, "pages": 1, "total": 2, "items": items}}
 				case "/api/token/batch/keys":
-					assert.JSONEq(t, `{"ids":[81,82]}`, string(data))
+					reveals.Add(1)
+					if rateLimited.Load() {
+						w.WriteHeader(429)
+						return
+					}
+					var request struct {
+						Ids []int `json:"ids"`
+					}
+					if !assert.NoError(t, common.Unmarshal(data, &request)) {
+						return
+					}
+					assert.NotEmpty(t, request.Ids)
+					assert.Subset(t, []int{81, 82}, request.Ids)
+
 					answer = map[string]any{"success": true, "data": map[string]any{"keys": map[string]string{"81": first, "82": second}}}
 				case "/api/log/self/stat":
 					stats.Add(1)
@@ -120,6 +135,19 @@ func TestSharedUpstreamAccountAllocatesOnlyVerifiedKeys(t *testing.T) {
 			assert.EqualValues(t, 1, logins.Load())
 			read(false)
 			assert.EqualValues(t, 6, stats.Load())
+			if provider == model.UpstreamBillingNewAPI {
+				before := lists.Load()
+				read(true)
+				require.NoError(t, CheckSharedBillingAccount(ctx, &a, channels))
+				assert.EqualValues(t, before+2, lists.Load(), "refresh and editing both re-check the listing")
+				assert.EqualValues(t, 1, reveals.Load(), "save, refresh and edit reuse a positive proof in the same session")
+				copy := a
+				copy.Id = "different-principal"
+				require.NoError(t, SetSharedBillingPassword(&copy, "fixture-user", "fixture-password"))
+				rateLimited.Store(true)
+				assert.ErrorIs(t, CheckSharedBillingAccount(ctx, &copy, channels), errBillingKeyRateLimit, "proof never crosses an account session")
+				rateLimited.Store(false)
+			}
 			channels[1].Key = unowned
 			bad, badForecasts := read(false)
 			assert.Error(t, bad[9].Err)

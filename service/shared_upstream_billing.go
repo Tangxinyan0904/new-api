@@ -26,6 +26,7 @@ import (
 )
 
 var (
+	errBillingKeyRateLimit = common.NewMessage("The upstream limited key verification requests. Wait a few minutes and try again.")
 	errUncoveredBillingKey = common.NewMessage("Some channel keys are not covered by the linked billing accounts.")
 	errAmbiguousBillingKey = common.NewMessage("Multiple linked billing accounts matched the same channel key.")
 	errBillingPanelURL     = common.NewMessage("Enter a valid HTTPS billing panel URL without credentials, query parameters or a fragment.")
@@ -149,6 +150,13 @@ func (s *upstreamBillingSession) sharedBillingTokens(ctx context.Context, wanted
 		}
 		return nil, errUpstreamAccountRead
 	}
+	// Serialize verification on the same session so a save racing an automatic
+	// refresh does not consume the upstream's reveal allowance twice.
+	s.proofMu.Lock()
+	defer s.proofMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, errUpstreamAccountRead
+	}
 	listed, err := s.newAPIAccountKeys(ctx)
 	if err != nil {
 		return nil, err
@@ -165,8 +173,27 @@ func (s *upstreamBillingSession) sharedBillingTokens(ctx context.Context, wanted
 	// Full keys may be returned by older panels. Modern panels return masks;
 	// reveal only candidate IDs and compare actual secrets solely in memory.
 	wantedMasks := make(map[string]bool, len(wanted))
+	localKeys := make(map[string]string, len(wanted))
+	now := time.Now()
+	if s.proofs == nil {
+		s.proofs = map[int]billingKeyProof{}
+	}
+	// A removed token must be re-verified if its ID ever reappears. A changed
+	// mask or an expired proof can never establish ownership of the new key.
+	masks := make(map[int]string, len(listed))
+	for _, item := range listed {
+		masks[item.ID] = strings.TrimPrefix(item.Key, "sk-")
+	}
+	for id, proof := range s.proofs {
+		mask, exists := masks[id]
+		if !exists || !now.Before(proof.expires) || common.GenerateHMAC(mask) != proof.mask {
+			delete(s.proofs, id)
+		}
+	}
+
 	for key := range wanted {
 		wantedMasks[model.MaskTokenKey(key)] = true
+		localKeys[common.GenerateHMAC(key)] = key
 	}
 	var reveal []int
 	candidates := map[int]newAPIAccountKey{}
@@ -176,7 +203,11 @@ func (s *upstreamBillingSession) sharedBillingTokens(ctx context.Context, wanted
 			if !wantedMasks[k] {
 				continue
 			}
-			reveal = append(reveal, item.ID)
+			if proof, ok := s.proofs[item.ID]; ok && localKeys[proof.digest] != "" {
+				item.Key = localKeys[proof.digest]
+			} else {
+				reveal = append(reveal, item.ID)
+			}
 		} else if _, ok := wanted[k]; !ok {
 			continue
 		}
@@ -192,7 +223,10 @@ func (s *upstreamBillingSession) sharedBillingTokens(ctx context.Context, wanted
 				Keys map[string]string `json:"keys"`
 			} `json:"data"`
 		}
-		if err := s.jsonRequest(ctx, "/api/token/batch/keys", map[string][]int{"ids": batch}, &res); err != nil || !res.Success {
+		if err := s.jsonRequest(ctx, "/api/token/batch/keys", map[string][]int{"ids": batch}, &res); err != nil {
+			return nil, err
+		}
+		if !res.Success {
 			return nil, errUpstreamAccountRead
 		}
 		for _, id := range batch {
@@ -200,6 +234,9 @@ func (s *upstreamBillingSession) sharedBillingTokens(ctx context.Context, wanted
 			raw := strings.TrimPrefix(res.Data.Keys[strconv.Itoa(id)], "sk-")
 			if raw == "" || strings.Contains(raw, "*") || model.MaskTokenKey(raw) != strings.TrimPrefix(item.Key, "sk-") {
 				return nil, errUpstreamAccountRead
+			}
+			if _, ok := wanted[raw]; ok {
+				s.proofs[id] = billingKeyProof{mask: common.GenerateHMAC(masks[id]), digest: common.GenerateHMAC(raw), expires: time.Now().Add(5 * time.Minute)}
 			}
 			item.Key = raw
 			candidates[id] = item
@@ -220,6 +257,11 @@ func (s *upstreamBillingSession) sharedBillingTokens(ctx context.Context, wanted
 		byID[id] = billingTokenShare{raw: raw, name: item.Name, channels: members}
 	}
 	return byID, nil
+}
+
+type billingKeyProof struct {
+	mask, digest string
+	expires      time.Time
 }
 
 type billingTokenShare struct {

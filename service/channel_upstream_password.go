@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -87,6 +88,9 @@ func SetUpstreamBillingPassword(b *model.ChannelUpstreamBilling, username, passw
 }
 
 type upstreamBillingSession struct {
+	// Never share proof of a masked token beyond the authenticated panel session.
+	proofMu  sync.Mutex
+	proofs   map[int]billingKeyProof
 	baseURL  string
 	client   http.Client
 	token    string
@@ -188,6 +192,9 @@ func (s *upstreamBillingSession) jsonRequest(ctx context.Context, path string, p
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusTooManyRequests && path == "/api/token/batch/keys" {
+			return errBillingKeyRateLimit
+		}
 		if resp.StatusCode == http.StatusUnauthorized {
 			billingSessions.Delete(s.cacheKey)
 		}

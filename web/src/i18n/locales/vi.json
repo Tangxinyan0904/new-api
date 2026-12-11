@@ -8528,6 +8528,7 @@
     "Saved upstream billing account {{id}}": "Đã lưu tài khoản thanh toán thượng nguồn {{id}}",
     "Search by channel name or ID. If a channel uses keys from several accounts, link it to each account. Balances stay separate.": "Tìm kênh theo tên hoặc ID. Nếu kênh dùng khóa từ nhiều tài khoản, hãy liên kết kênh với từng tài khoản. Số dư được hiển thị riêng.",
     "Some channel keys are not covered by the linked billing accounts.": "Một số khóa của kênh không thuộc tài khoản thanh toán nào đã liên kết. Hãy liên kết tài khoản tương ứng.",
-    "Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.": "Không thể đọc một số hóa đơn thượng nguồn. Tổng chi phí và lợi nhuận bao gồm số liệu ước tính cho các kênh đó."
+    "Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.": "Không thể đọc một số hóa đơn thượng nguồn. Tổng chi phí và lợi nhuận bao gồm số liệu ước tính cho các kênh đó.",
+    "The upstream limited key verification requests. Wait a few minutes and try again.": "Dịch vụ thượng nguồn đã giới hạn yêu cầu xác minh khóa. Vui lòng đợi vài phút rồi thử lại."
   }
 }

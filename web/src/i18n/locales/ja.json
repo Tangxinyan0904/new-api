@@ -8528,6 +8528,7 @@
     "Saved upstream billing account {{id}}": "上流の請求アカウント {{id}} を保存しました",
     "Search by channel name or ID. If a channel uses keys from several accounts, link it to each account. Balances stay separate.": "名前または ID でチャネルを検索できます。複数のアカウントのキーを使う場合は、それぞれにチャネルを紐づけてください。残高は個別に表示されます。",
     "Some channel keys are not covered by the linked billing accounts.": "関連付けた請求アカウントにないチャネルキーがあります。該当アカウントを追加してください。",
-    "Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.": "一部の上流の請求情報を取得できません。該当チャネルのコストと利益は推定値として合計に含まれます。"
+    "Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.": "一部の上流の請求情報を取得できません。該当チャネルのコストと利益は推定値として合計に含まれます。",
+    "The upstream limited key verification requests. Wait a few minutes and try again.": "上流サービスがキーの確認リクエストを制限しました。数分待ってから再試行してください。"
   }
 }

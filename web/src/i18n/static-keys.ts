@@ -976,6 +976,7 @@ export const STATIC_I18N_KEYS = [
   'Another billing account already uses this upstream login.',
   'Some channel keys are not covered by the linked billing accounts.',
   'Multiple linked billing accounts matched the same channel key.',
+  'The upstream limited key verification requests. Wait a few minutes and try again.',
   'The billing account or its channels changed. Reload and try again.',
   'Upstream billing account not found.',
   'Could not save the upstream billing account.',

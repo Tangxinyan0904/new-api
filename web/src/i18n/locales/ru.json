@@ -8528,6 +8528,7 @@
     "Saved upstream billing account {{id}}": "Платёжный аккаунт провайдера {{id}} сохранён",
     "Search by channel name or ID. If a channel uses keys from several accounts, link it to each account. Balances stay separate.": "Ищите каналы по названию или ID. Если канал использует ключи нескольких аккаунтов, привяжите его к каждому. Балансы отображаются отдельно.",
     "Some channel keys are not covered by the linked billing accounts.": "Некоторые ключи канала не принадлежат связанным платёжным аккаунтам. Привяжите нужный аккаунт.",
-    "Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.": "Некоторые счета провайдеров недоступны. Итоговые затраты и прибыль содержат оценки по этим каналам."
+    "Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.": "Некоторые счета провайдеров недоступны. Итоговые затраты и прибыль содержат оценки по этим каналам.",
+    "The upstream limited key verification requests. Wait a few minutes and try again.": "Провайдер ограничил частоту запросов на проверку ключей. Подождите несколько минут и попробуйте снова."
   }
 }

@@ -8528,6 +8528,7 @@
     "Saved upstream billing account {{id}}": "保存了上游账单账号 {{id}}",
     "Search by channel name or ID. If a channel uses keys from several accounts, link it to each account. Balances stay separate.": "可按渠道名称或 ID 搜索。同一渠道使用多个账号的密钥时，请分别关联这些账号。各账号余额独立显示。",
     "Some channel keys are not covered by the linked billing accounts.": "部分渠道密钥不属于已关联的账单账号，请关联对应账号。",
-    "Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.": "部分上游账单暂不可用。成本和利润汇总中包含这些渠道的本地估算值。"
+    "Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.": "部分上游账单暂不可用。成本和利润汇总中包含这些渠道的本地估算值。",
+    "The upstream limited key verification requests. Wait a few minutes and try again.": "上游已限制密钥核验请求，请等待几分钟后再试。"
   }
 }
