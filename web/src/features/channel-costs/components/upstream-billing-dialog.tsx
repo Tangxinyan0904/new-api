@@ -54,16 +54,18 @@ import { UpstreamAccountFields } from './upstream-account-fields'
 function formValues(channel: ChannelCostChannel): UpstreamBillingFormValues {
   const billing = channel.upstream_billing
   return {
-    kind: billing?.kind ?? 'none',
+    kind: billing?.kind === 'mixed' ? 'none' : (billing?.kind ?? 'none'),
     usd_rate: billing?.usd_rate ?? 1,
     upstream_user_id: channel.newapi_login?.upstream_user_id ?? 0,
     access_token: '',
     access_token_set: Boolean(channel.newapi_login),
-    auth_method: billing?.auth_method ?? 'token',
+    auth_method: billing?.auth_method === 'password' ? 'password' : 'token',
     username: '',
     password: '',
     saved_password_kind:
-      billing?.auth_method === 'password' && billing.has_password
+      billing?.auth_method === 'password' &&
+      billing.has_password &&
+      billing.kind !== 'mixed'
         ? billing.kind
         : null,
   }
@@ -180,9 +182,10 @@ export function UpstreamBillingDialog(props: {
                     form.resetField('access_token')
                     form.setValue(
                       'auth_method',
-                      props.channel.upstream_billing?.kind === value
-                        ? (props.channel.upstream_billing.auth_method ??
-                            'token')
+                      props.channel.upstream_billing?.kind === value &&
+                        props.channel.upstream_billing.auth_method ===
+                          'password'
+                        ? 'password'
                         : 'token'
                     )
                   }}

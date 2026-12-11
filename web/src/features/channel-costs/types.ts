@@ -40,9 +40,31 @@ export interface ChannelCostChannel {
 
 export type UpstreamBillingKind = 'sub2api' | 'newapi'
 
-export interface ChannelUpstreamBilling {
+export interface SharedBillingAccount {
+  id: string
+  version: number
+  name: string
   kind: UpstreamBillingKind
-  auth_method?: 'token' | 'password'
+  panel_url: string
+  usd_rate: number
+  channel_ids: number[]
+}
+
+export type BillingAccountInput = Omit<
+  SharedBillingAccount,
+  'id' | 'version'
+> & {
+  username: string
+  password: string
+  version?: number
+}
+
+export interface ChannelUpstreamBilling {
+  accounts?: Pick<SharedBillingAccount, 'id' | 'name' | 'kind' | 'usd_rate'>[]
+  kind: UpstreamBillingKind | 'mixed'
+  auth_method?: 'token' | 'password' | 'account'
+  account_id?: string
+  account_name?: string
   /** True when this channel's saved account credentials can be reused. */
   has_password?: boolean
   /** How many of this site's dollars one upstream dollar is worth. */
@@ -67,7 +89,7 @@ export interface UpstreamCostAmount {
 
 export interface ChannelUpstreamCost {
   channel_id: number
-  kind: UpstreamBillingKind
+  kind: UpstreamBillingKind | 'mixed'
   /** Why the upstream could not be read; the amounts are then zero. */
   error: { key: string; params?: Record<string, unknown> } | null
   fetched_at: number
@@ -78,6 +100,8 @@ export interface ChannelUpstreamCost {
 
 /** How long an upstream account's balance lasts at its recent spending. */
 export interface ChannelUpstreamAccount {
+  account_id?: string
+  account_name?: string
   kind: UpstreamBillingKind
   base_url: string
   channel_ids: number[]
@@ -121,6 +145,7 @@ export interface ChannelCostGroup {
 }
 
 export interface ChannelCostStats {
+  available_channels?: { id: number; name: string }[]
   log_consume_enabled: boolean
   groups: ChannelCostGroup[]
 }

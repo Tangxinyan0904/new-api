@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"strings"
 
 	"gorm.io/gorm"
@@ -84,6 +85,9 @@ func NewAPIUpstreamLogin(billings map[int]ChannelUpstreamBilling, address string
 // address, which share it.
 func SaveChannelUpstreamBilling(billing *ChannelUpstreamBilling) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockLegacyBillingChannel(tx, billing.ChannelId); err != nil {
+			return err
+		}
 		if err := tx.Where("channel_id = ?", billing.ChannelId).Delete(&ChannelUpstreamBilling{}).Error; err != nil {
 			return err
 		}
@@ -115,5 +119,11 @@ func SaveChannelUpstreamBilling(billing *ChannelUpstreamBilling) error {
 }
 
 func DeleteChannelUpstreamBilling(channelId int) error {
-	return DB.Where("channel_id = ?", channelId).Delete(&ChannelUpstreamBilling{}).Error
+	return DB.Transaction(func(tx *gorm.DB) error {
+		// Allow clearing a dangling legacy bill after its channel was deleted.
+		if err := lockLegacyBillingChannel(tx, channelId); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		return tx.Where("channel_id = ?", channelId).Delete(&ChannelUpstreamBilling{}).Error
+	})
 }

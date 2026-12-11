@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -46,37 +47,50 @@ type upstreamLoginCredentials struct {
 
 // Bind the encrypted login to the channel, protocol and destination, even if
 // the ciphertext is accidentally copied to another billing configuration.
-func billingCipher(b model.ChannelUpstreamBilling) (cipher.AEAD, []byte, error) {
+func billingPasswordCipher() (cipher.AEAD, error) {
 	if os.Getenv("CRYPTO_SECRET") == "" && os.Getenv("SESSION_SECRET") == "" {
-		return nil, nil, common.NewMessage("Set a persistent CRYPTO_SECRET or SESSION_SECRET to save upstream passwords.")
+		return nil, common.NewMessage("Set a persistent CRYPTO_SECRET or SESSION_SECRET to save upstream passwords.")
 	}
 	key := sha256.Sum256([]byte(common.GenerateHMAC("channel upstream billing password v1")))
 	block, err := aes.NewCipher(key[:])
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	aead, err := cipher.NewGCMWithRandomNonce(block)
-	return aead, []byte(fmt.Sprintf("%d|%s|%s", b.ChannelId, b.Kind, model.UpstreamAddress(b.BaseURL))), err
+	return cipher.NewGCMWithRandomNonce(block)
 }
 
-func SetUpstreamBillingPassword(b *model.ChannelUpstreamBilling, username, password string) error {
+func channelBillingAAD(b model.ChannelUpstreamBilling) string {
+	return fmt.Sprintf("%d|%s|%s", b.ChannelId, b.Kind, model.UpstreamAddress(b.BaseURL))
+}
+
+func sealBillingLogin(aad, username, password string) (string, error) {
 	username = strings.TrimSpace(username)
 	if username == "" || password == "" || len(username) > 512 || len(password) > 4096 {
-		return ErrUpstreamPasswordCredentials
+		return "", ErrUpstreamPasswordCredentials
 	}
-	aead, aad, err := billingCipher(*b)
+	aead, err := billingPasswordCipher()
 	if err != nil {
-		return err
+		return "", err
 	}
 	data, err := common.Marshal(upstreamLoginCredentials{username, password})
 	if err != nil {
-		return ErrUpstreamPasswordCredentials
+		return "", ErrUpstreamPasswordCredentials
 	}
-	b.AccessToken = base64.RawStdEncoding.EncodeToString(aead.Seal(nil, nil, data, aad))
-	return nil
+	return base64.RawStdEncoding.EncodeToString(aead.Seal(nil, nil, data, []byte(aad))), nil
+}
+
+func SetUpstreamBillingPassword(b *model.ChannelUpstreamBilling, username, password string) error {
+	ciphertext, err := sealBillingLogin(channelBillingAAD(*b), username, password)
+	if err == nil {
+		b.AccessToken = ciphertext
+	}
+	return err
 }
 
 type upstreamBillingSession struct {
+	// Never share proof of a masked token beyond the authenticated panel session.
+	proofMu  sync.Mutex
+	proofs   map[int]billingKeyProof
 	baseURL  string
 	client   http.Client
 	token    string
@@ -99,6 +113,14 @@ func upstreamPasswordSession(ctx context.Context, channel *model.Channel, b mode
 		return nil, errUpstreamPasswordTLS
 	}
 	cacheKey := common.GenerateHMAC(fmt.Sprintf("%d|%s|%s|%s|%s", channel.Id, address, b.Kind, b.AccessToken, setting.Proxy))
+	baseClient, err := GetHttpClientWithProxySettings(setting.Proxy, setting)
+	if err != nil {
+		return nil, errUpstreamSignIn
+	}
+	return billingLoginSession(ctx, address, b.Provider(), channelBillingAAD(b), b.AccessToken, cacheKey, baseClient)
+}
+
+func billingLoginSession(ctx context.Context, address, provider, aad, credential, cacheKey string, baseClient *http.Client) (*upstreamBillingSession, error) {
 	if s, ok, _ := billingSessions.Get(cacheKey); ok {
 		return s, nil
 	}
@@ -106,24 +128,20 @@ func upstreamPasswordSession(ctx context.Context, channel *model.Channel, b mode
 		if s, ok, _ := billingSessions.Get(cacheKey); ok {
 			return s, nil
 		}
-		aead, aad, err := billingCipher(b)
+		aead, err := billingPasswordCipher()
 		if err != nil {
 			return nil, err
 		}
-		ciphertext, err := base64.RawStdEncoding.DecodeString(b.AccessToken)
+		ciphertext, err := base64.RawStdEncoding.DecodeString(credential)
 		if err != nil || len(ciphertext) < aead.Overhead() {
 			return nil, ErrUpstreamPasswordCredentials
 		}
-		plain, err := aead.Open(nil, nil, ciphertext, aad)
+		plain, err := aead.Open(nil, nil, ciphertext, []byte(aad))
 		var login upstreamLoginCredentials
 		if err != nil || common.Unmarshal(plain, &login) != nil {
 			return nil, ErrUpstreamPasswordCredentials
 		}
-		baseClient, err := GetHttpClientWithProxySettings(setting.Proxy, setting)
-		if err != nil {
-			return nil, errUpstreamSignIn
-		}
-		s := &upstreamBillingSession{baseURL: address, client: *baseClient, cacheKey: cacheKey, newAPI: b.Provider() == model.UpstreamBillingNewAPI}
+		s := &upstreamBillingSession{baseURL: address, client: *baseClient, cacheKey: cacheKey, newAPI: provider == model.UpstreamBillingNewAPI}
 		s.client.CheckRedirect = stopBillingRedirect
 		s.client.Jar, _ = cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
 		if err = s.login(ctx, login); err != nil {
@@ -174,6 +192,9 @@ func (s *upstreamBillingSession) jsonRequest(ctx context.Context, path string, p
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusTooManyRequests && path == "/api/token/batch/keys" {
+			return errBillingKeyRateLimit
+		}
 		if resp.StatusCode == http.StatusUnauthorized {
 			billingSessions.Delete(s.cacheKey)
 		}
@@ -353,7 +374,27 @@ func (s *upstreamBillingSession) newAPIAccountKeyNames(ctx context.Context, chan
 		}
 		wanted[name] = key
 	}
+	listed, err := s.newAPIAccountKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var names []string
+	for _, item := range listed {
+		if key, ok := wanted[item.Name]; ok {
+			if (item.UserID != 0 && item.UserID != s.userID) || !matchesNewAPIKey(key, item.Key) || slices.Contains(names, item.Name) {
+				return nil, errUpstreamAccountRead
+			}
+			names = append(names, item.Name)
+		}
+	}
+	if len(names) != len(wanted) {
+		return nil, errUpstreamAccountRead
+	}
+	return names, nil
+}
+
+func (s *upstreamBillingSession) newAPIAccountKeys(ctx context.Context) ([]newAPIAccountKey, error) {
+	var listed []newAPIAccountKey
 	seenIDs := map[int]bool{}
 	// Old array responses start at page zero; modern page info normalizes
 	// zero to one. Scan all pages to catch a duplicate name on a later page.
@@ -391,22 +432,20 @@ func (s *upstreamBillingSession) newAPIAccountKeyNames(ctx context.Context, chan
 		default:
 			return nil, errUpstreamAccountRead
 		}
+		if len(items) > 100 {
+			return nil, errUpstreamAccountRead
+		}
 		for _, item := range items {
-			if item.ID <= 0 || seenIDs[item.ID] {
+			if item.ID <= 0 || seenIDs[item.ID] || len(item.Name) > 1024 || len(item.Key) > 4096 {
 				return nil, errUpstreamAccountRead
 			}
 			seenIDs[item.ID] = true
-			if key, ok := wanted[item.Name]; ok {
-				if (item.UserID != 0 && item.UserID != s.userID) || !matchesNewAPIKey(key, item.Key) || slices.Contains(names, item.Name) {
-					return nil, errUpstreamAccountRead
-				}
-				names = append(names, item.Name)
-			}
 		}
-		if done && len(names) == len(wanted) {
-			return names, nil
+		listed = append(listed, items...)
+		if done {
+			return listed, nil
 		}
-		if done || len(items) == 0 {
+		if len(items) == 0 {
 			break
 		}
 	}

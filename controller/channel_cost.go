@@ -3,6 +3,7 @@ package controller
 import (
 	"cmp"
 	"errors"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -47,10 +48,42 @@ type channelCostChannel struct {
 }
 
 type channelUpstreamBillingView struct {
-	Kind        string  `json:"kind"`
-	UsdRate     float64 `json:"usd_rate"`
-	AuthMethod  string  `json:"auth_method"`
-	HasPassword bool    `json:"has_password"`
+	Kind        string              `json:"kind"`
+	UsdRate     float64             `json:"usd_rate"`
+	AuthMethod  string              `json:"auth_method"`
+	HasPassword bool                `json:"has_password"`
+	AccountId   string              `json:"account_id,omitempty"`
+	AccountName string              `json:"account_name,omitempty"`
+	Accounts    []billingAccountRef `json:"accounts,omitempty"`
+}
+
+type billingAccountRef struct {
+	Id      string  `json:"id"`
+	Name    string  `json:"name"`
+	Kind    string  `json:"kind"`
+	UsdRate float64 `json:"usd_rate"`
+}
+
+// An explicit assignment takes precedence over the channel's saved billing
+// method. Unlinking restores that method without copying or rewriting secrets.
+func sharedBillingByChannel(accounts []model.UpstreamBillingAccount) map[int]*channelUpstreamBillingView {
+	members := make(map[int]*channelUpstreamBillingView)
+	for _, a := range accounts {
+		for _, channelID := range a.ChannelIds {
+			view := members[channelID]
+			if view == nil {
+				view = &channelUpstreamBillingView{Kind: a.Kind, UsdRate: a.UsdRate, AuthMethod: "account", AccountId: a.Id, AccountName: a.Name}
+				members[channelID] = view
+			} else {
+				view.AccountId, view.AccountName, view.UsdRate = "", "", 0
+				if view.Kind != a.Kind {
+					view.Kind = "mixed"
+				}
+			}
+			view.Accounts = append(view.Accounts, billingAccountRef{Id: a.Id, Name: a.Name, Kind: a.Kind, UsdRate: a.UsdRate})
+		}
+	}
+	return members
 }
 
 // channelNewAPILoginView is the new-api login of an upstream address without
@@ -127,11 +160,25 @@ func GetChannelCostStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	accounts, err := model.GetUpstreamBillingAccounts()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	accountByChannel := sharedBillingByChannel(accounts)
 	channelsById := make(map[int]model.Channel, len(channels))
+	available := make([]channelCostChannelRef, 0, len(channels))
 	members := make(map[model.ChannelCostKey]bool)
 	for _, channel := range channels {
 		channelsById[channel.Id] = channel
-		for _, group := range channel.GetGroups() {
+		available = append(available, channelCostChannelRef{Id: channel.Id, Name: channel.Name})
+		groups := channel.GetGroups()
+		if len(groups) == 0 && accountByChannel[channel.Id] != nil {
+			// A newly linked channel can already have upstream usage before it
+			// has served a local group. Keep its allocated share in the totals.
+			members[model.ChannelCostKey{ChannelId: channel.Id}] = true
+		}
+		for _, group := range groups {
 			if group != "" {
 				members[model.ChannelCostKey{Group: group, ChannelId: channel.Id}] = true
 			}
@@ -186,7 +233,9 @@ func GetChannelCostStats(c *gin.Context) {
 		if ratio, ok := channelRatios[key.ChannelId]; ok {
 			item.Ratio = &ratio
 		}
-		if billing, ok := billings[key.ChannelId]; ok {
+		if shared := accountByChannel[key.ChannelId]; shared != nil {
+			item.UpstreamBilling = shared
+		} else if billing, ok := billings[key.ChannelId]; ok {
 			item.UpstreamBilling = &channelUpstreamBillingView{Kind: billing.Provider(), UsdRate: billing.UsdRate, AuthMethod: "token"}
 			if billing.PasswordLogin() {
 				item.UpstreamBilling.AuthMethod = "password"
@@ -224,6 +273,7 @@ func GetChannelCostStats(c *gin.Context) {
 
 	common.ApiSuccess(c, gin.H{
 		"log_consume_enabled": common.LogConsumeEnabled,
+		"available_channels":  available,
 		"groups":              groups,
 	})
 }
@@ -317,8 +367,20 @@ func GetChannelUpstreamCosts(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	ids := make([]int, 0, len(billings))
+	sharedAccounts, err := model.GetUpstreamBillingAccounts()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	accountByChannel := sharedBillingByChannel(sharedAccounts)
+	for id := range accountByChannel {
+		delete(billings, id)
+	}
+	ids := make([]int, 0, len(billings)+len(accountByChannel))
 	for id := range billings {
+		ids = append(ids, id)
+	}
+	for id := range accountByChannel {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
@@ -329,11 +391,21 @@ func GetChannelUpstreamCosts(c *gin.Context) {
 			return
 		}
 	}
-	results := service.QueryChannelUpstreamCosts(c.Request.Context(), channels, billings, ranges, c.Query("refresh") == "true")
+	ctx := c.Request.Context()
+	refresh := c.Query("refresh") == "true"
+	results := service.QueryChannelUpstreamCosts(ctx, channels, billings, ranges, refresh)
+	accounts := service.ForecastUpstreamAccounts(channels, billings, results, ranges)
+	sharedResults, sharedForecasts := service.QuerySharedBillingCosts(ctx, sharedAccounts, channels, ranges, refresh)
+	maps.Copy(results, sharedResults)
+	accounts = append(accounts, sharedForecasts...)
 	items := make([]channelUpstreamCostItem, 0, len(ids))
 	for _, id := range ids {
 		billing := billings[id]
 		item := channelUpstreamCostItem{ChannelId: id, Kind: billing.Provider()}
+		shared := accountByChannel[id]
+		if shared != nil {
+			item.Kind = shared.Kind
+		}
 		result, found := results[id]
 		if !found {
 			// The channel was deleted; the cost statistics leave it out.
@@ -349,15 +421,17 @@ func GetChannelUpstreamCosts(c *gin.Context) {
 			items = append(items, item)
 			continue
 		}
-		toAmount := func(usd float64) channelUpstreamCostAmount {
-			return channelUpstreamCostAmount{Usd: usd, Quota: usd * billing.UsdRate * common.QuotaPerUnit}
+		toAmount := func(usd, siteUSD float64) channelUpstreamCostAmount {
+			if shared == nil {
+				siteUSD = usd * billing.UsdRate
+			}
+			return channelUpstreamCostAmount{Usd: usd, Quota: siteUSD * common.QuotaPerUnit}
 		}
-		item.Today = toAmount(result.Cost.Today)
-		item.Yesterday = toAmount(result.Cost.Yesterday)
-		item.Week = toAmount(result.Cost.Week)
+		item.Today = toAmount(result.Cost.Today, result.SharedSiteCost.Today)
+		item.Yesterday = toAmount(result.Cost.Yesterday, result.SharedSiteCost.Yesterday)
+		item.Week = toAmount(result.Cost.Week, result.SharedSiteCost.Week)
 		items = append(items, item)
 	}
-	accounts := service.ForecastUpstreamAccounts(channels, billings, results, ranges)
 	common.ApiSuccess(c, gin.H{"channels": items, "accounts": accounts})
 }
 
@@ -385,6 +459,15 @@ func UpdateChannelUpstreamBilling(c *gin.Context) {
 	var request channelUpstreamBillingRequest
 	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
 		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	bound, err := model.ChannelHasSharedBillingAccount(channelId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if bound {
+		common.ApiErrorT(c, "Manage this channel through its shared billing account.")
 		return
 	}
 	if request.Kind == "" {

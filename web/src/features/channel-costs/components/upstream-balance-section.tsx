@@ -91,6 +91,7 @@ export function UpstreamBalanceSection(props: {
       <StaticDataTable
         data={props.accounts}
         getRowKey={(account) =>
+          account.account_id ??
           `${account.kind}:${account.base_url}:${account.channel_ids.join(',')}`
         }
         columns={[
@@ -100,9 +101,11 @@ export function UpstreamBalanceSection(props: {
             cell: (account) => (
               <div className='flex min-w-40 flex-col gap-1'>
                 <span className='font-medium break-all'>
-                  {upstreamHost(account.base_url)}
+                  {account.account_name ?? upstreamHost(account.base_url)}
                   <span className='text-muted-foreground ms-1 text-xs'>
                     {account.kind === 'newapi' ? 'new-api' : account.kind}
+                    {account.account_name &&
+                      ` · ${upstreamHost(account.base_url)}`}
                   </span>
                 </span>
                 <span className='text-muted-foreground text-xs break-all'>

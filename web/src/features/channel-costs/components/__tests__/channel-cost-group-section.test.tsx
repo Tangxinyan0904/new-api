@@ -65,6 +65,7 @@ function renderSection(
   } = {}
 ) {
   const onSaveUpstream = vi.fn(async () => true)
+  const onManageAccount = vi.fn()
   render(
     <ChannelCostGroupSection
       group={group}
@@ -75,11 +76,13 @@ function renderSection(
         new Map((upstream.costs ?? []).map((cost) => [cost.channel_id, cost]))
       }
       upstreamLoading={false}
+      onManageAccount={onManageAccount}
       onSaveUpstream={onSaveUpstream}
     />
   )
   return {
     onSaveRatio,
+    onManageAccount,
     onSaveUpstream,
     section: screen.getByRole('region', { name: group.name }),
   }
@@ -370,4 +373,61 @@ describe('ChannelCostGroupSection', () => {
     expect(await screen.findByText('Please enter your password')).toBeVisible()
     expect(onSaveUpstream).toHaveBeenCalledTimes(1)
   })
+})
+
+it('opens shared account management for an assigned channel without offering the legacy credentials form', async () => {
+  const account = {
+    ...sub2apiBilling,
+    auth_method: 'account' as const,
+    account_id: 'demo',
+    account_name: 'Shared supplier',
+  }
+  const { onManageAccount, section } = renderSection({
+    name: 'Models',
+    ratio: null,
+    channels: [channel(1, 'Shared channel', null, [0, 0], account)],
+  })
+  expect(within(section).getByText('Shared supplier')).toBeInTheDocument()
+  expect(
+    within(section).queryByRole('button', { name: 'Upstream bill' })
+  ).not.toBeInTheDocument()
+  await userEvent
+    .setup()
+    .click(
+      within(section).getByRole('button', { name: 'Manage billing account' })
+    )
+  expect(onManageAccount).toHaveBeenCalledWith('demo')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+it('lists both billing accounts and their own rates and opens the manager when a channel has multiple accounts', async () => {
+  const { onManageAccount, section } = renderSection({
+    name: 'Domestic',
+    ratio: null,
+    channels: [
+      channel(7, 'Multi', null, [100, 100], {
+        kind: 'mixed',
+        auth_method: 'account',
+        usd_rate: 0,
+        accounts: [
+          { id: 'a', kind: 'newapi', name: 'First panel', usd_rate: 1 },
+          { id: 'b', kind: 'sub2api', name: 'Second panel', usd_rate: 0.75 },
+        ],
+      }),
+    ],
+  })
+  expect(within(section).getByText('First panel')).toBeInTheDocument()
+  expect(within(section).getByText('Second panel')).toBeInTheDocument()
+  expect(
+    within(section).queryByText('Upstream $1 = site $0')
+  ).not.toBeInTheDocument()
+  expect(
+    within(section).getByText('Upstream $1 = site $0.75')
+  ).toBeInTheDocument()
+  await userEvent
+    .setup()
+    .click(
+      within(section).getByRole('button', { name: 'Manage billing account' })
+    )
+  expect(onManageAccount).toHaveBeenCalledWith('')
 })

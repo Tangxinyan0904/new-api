@@ -98,8 +98,12 @@ func TestImageStudioCapabilityIsPublicAndNotCached(t *testing.T) {
 // accessTokenHelperRoutes are declared through handlePermissionRoute outside
 // channelPermissionRoutes.
 var accessTokenHelperRoutes = map[string]authz.Permission{
-	"GET /api/task_plugin_options": authz.TaskPluginBind,
-	"GET /api/audit":               authz.AuditRead,
+	"GET /api/task_plugin_options":          authz.TaskPluginBind,
+	"GET /api/audit":                        authz.AuditRead,
+	"GET /api/channel-cost/accounts":        authz.ChannelCostRead,
+	"POST /api/channel-cost/accounts":       authz.ChannelCostWrite,
+	"PUT /api/channel-cost/accounts/:id":    authz.ChannelCostWrite,
+	"DELETE /api/channel-cost/accounts/:id": authz.ChannelCostWrite,
 }
 
 func newAccessTokenScopeTestEngine(t *testing.T) *gin.Engine {
@@ -198,6 +202,41 @@ func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 			assert.Equal(t, tc.want, recorder.Code)
 			assert.Contains(t, recorder.Header().Get("Cache-Control"), "no-store")
 		})
+	}
+}
+
+func TestReadOnlyBillingAccessCannotMutateSharedAccounts(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.UpstreamBillingAccount{}, &model.UpstreamBillingAccountChannel{}))
+	account := model.UpstreamBillingAccount{
+		Id: "8b4848dc-6518-46fa-a175-653a1c9155f1", Name: "office bill", Kind: "sub2api", UsdRate: 1,
+		PanelURL: "https://panel.example.test", Credential: "test-ciphertext-must-stay-on-server", Version: 1,
+	}
+	require.NoError(t, model.DB.Create(&account).Error)
+	user := model.User{Username: "billing-reader", Role: common.RoleRootUser, Status: common.UserStatusEnabled, Group: "default"}
+	require.NoError(t, model.DB.Create(&user).Error)
+	suffix, err := common.GenerateRandomCharsKey(43)
+	require.NoError(t, err)
+	raw := model.AccessTokenPrefix + suffix
+	token := model.UserAccessToken{Name: "cost report", TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+	require.NoError(t, token.SetScopes([]string{service.AccessTokenScopeOf(authz.ChannelCostRead)}))
+	require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
+	engine := gin.New()
+	SetApiRouter(engine)
+	for _, tc := range []struct{ method, suffix string }{
+		{http.MethodGet, ""}, {http.MethodPost, ""}, {http.MethodPut, "/" + account.Id}, {http.MethodDelete, "/" + account.Id},
+	} {
+		req := httptest.NewRequest(tc.method, "/api/channel-cost/accounts"+tc.suffix, nil)
+		req.Header.Set("Authorization", "Bearer "+raw)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		if tc.method == http.MethodGet {
+			require.Equal(t, http.StatusOK, rec.Code)
+			assert.Contains(t, rec.Body.String(), account.Name)
+			assert.NotContains(t, rec.Body.String(), account.Credential)
+		} else {
+			assert.Equal(t, http.StatusForbidden, rec.Code, tc.method)
+		}
 	}
 }
 

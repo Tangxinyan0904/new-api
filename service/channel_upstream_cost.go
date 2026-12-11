@@ -64,9 +64,11 @@ type UpstreamCost struct {
 
 // UpstreamCostResult is a channel's upstream cost or why it could not be read.
 type UpstreamCostResult struct {
-	Cost      UpstreamCost
-	Err       error
-	FetchedAt int64
+	// For linked accounts, expenses converted with each account's USD rate.
+	SharedSiteCost UpstreamCost
+	Cost           UpstreamCost
+	Err            error
+	FetchedAt      int64
 }
 
 type upstreamCostCacheEntry struct {
@@ -485,9 +487,11 @@ func QueryChannelUpstreamCosts(ctx context.Context, channels []*model.Channel, b
 // at its recent spending. Channels on the same upstream address share one
 // sub2api account; new-api accounts are also told apart by user id.
 type UpstreamAccountForecast struct {
-	Kind       string `json:"kind"`
-	BaseURL    string `json:"base_url"`
-	ChannelIds []int  `json:"channel_ids"`
+	AccountId   string `json:"account_id,omitempty"`
+	AccountName string `json:"account_name,omitempty"`
+	Kind        string `json:"kind"`
+	BaseURL     string `json:"base_url"`
+	ChannelIds  []int  `json:"channel_ids"`
 	// Balance and DailySpend are in the upstream's dollars.
 	Balance    float64 `json:"balance"`
 	DailySpend float64 `json:"daily_spend"`
@@ -495,6 +499,18 @@ type UpstreamAccountForecast struct {
 	DaysLeft *float64 `json:"days_left"`
 	// Low is set when the balance is used up or lasts less than a day.
 	Low bool `json:"low"`
+}
+
+func (forecast *UpstreamAccountForecast) setSpendForecast(spent float64, ranges UpstreamCostRanges) {
+	elapsedDays := float64(ranges.Now-ranges.YesterdayStart) / 86400
+	if elapsedDays > 0 {
+		forecast.DailySpend = spent / elapsedDays
+	}
+	if forecast.DailySpend > 0 {
+		daysLeft := max(forecast.Balance, 0) / forecast.DailySpend
+		forecast.DaysLeft = &daysLeft
+	}
+	forecast.Low = forecast.Balance <= 0 || (forecast.DaysLeft != nil && *forecast.DaysLeft < 1)
 }
 
 // ForecastUpstreamAccounts groups the channels that were read successfully by
@@ -528,18 +544,10 @@ func ForecastUpstreamAccounts(channels []*model.Channel, billings map[int]model.
 		forecasts[position].ChannelIds = append(forecasts[position].ChannelIds, channel.Id)
 		spent[key] += result.Cost.Today + result.Cost.Yesterday
 	}
-	elapsedDays := float64(ranges.Now-ranges.YesterdayStart) / 86400
 	for key, position := range index {
 		forecast := &forecasts[position]
 		slices.Sort(forecast.ChannelIds)
-		if elapsedDays > 0 {
-			forecast.DailySpend = spent[key] / elapsedDays
-		}
-		if forecast.DailySpend > 0 {
-			daysLeft := max(forecast.Balance, 0) / forecast.DailySpend
-			forecast.DaysLeft = &daysLeft
-		}
-		forecast.Low = forecast.Balance <= 0 || (forecast.DaysLeft != nil && *forecast.DaysLeft < 1)
+		forecast.setSpendForecast(spent[key], ranges)
 	}
 	slices.SortFunc(forecasts, func(a, b UpstreamAccountForecast) int {
 		return cmp.Compare(a.ChannelIds[0], b.ChannelIds[0])
