@@ -164,7 +164,7 @@ test('pins Auto and shows matching families in price order while keyboard search
   expect(onSelect).toHaveBeenCalledWith('GPT-pro')
 })
 
-test('combines checked categories with search and restores all groups when the filter is cleared or reopened', async () => {
+test('selecting a category replaces the previous one and combines with search and restores all groups when the filter is cleared or reopened', async () => {
   const user = userEvent.setup()
   const onSelect = vi.fn()
   render(
@@ -185,9 +185,10 @@ test('combines checked categories with search and restores all groups when the f
   const trigger = getTrigger()
   await user.click(trigger)
   const filters = within(
-    screen.getByRole('group', { name: 'Filter by group category' })
-  ).getAllByRole('checkbox')
-  expect(filters).toHaveLength(4)
+    screen.getByRole('radiogroup', { name: 'Filter by group category' })
+  ).getAllByRole('radio')
+  expect(filters).toHaveLength(5)
+  expect(screen.getByRole('radio', { name: 'All' })).toBeChecked()
   await waitFor(() => {
     for (const [index, name] of [
       'GPT',
@@ -195,7 +196,7 @@ test('combines checked categories with search and restores all groups when the f
       'Gemini',
       'Chinese models and others',
     ].entries()) {
-      const filter = filters[index]
+      const filter = filters[index + 1]
       expect(filter).toHaveAccessibleName(name)
       expect(filter).not.toBeChecked()
       expect(
@@ -204,30 +205,32 @@ test('combines checked categories with search and restores all groups when the f
     }
   })
 
-  const gpt = screen.getByRole('checkbox', { name: 'GPT' })
-  const gemini = screen.getByRole('checkbox', { name: 'Gemini' })
+  const gpt = screen.getByRole('radio', { name: 'GPT' })
+  const gemini = screen.getByRole('radio', { name: 'Gemini' })
   await user.click(gpt)
-  await user.click(gemini)
   expect(gpt).toBeChecked()
-  expect(gemini).toBeChecked()
-  expect(screen.getAllByRole('option')).toHaveLength(2)
   expect(screen.getByRole('option', { name: /Coding route/ })).toBeVisible()
+  await user.click(gemini)
+  expect(gpt).not.toBeChecked()
+  expect(gemini).toBeChecked()
+  expect(screen.getAllByRole('option')).toHaveLength(1)
+  expect(screen.queryByRole('option', { name: /Coding route/ })).toBeNull()
   expect(screen.getByRole('option', { name: /Vision route/ })).toBeVisible()
 
   const search = screen.getByPlaceholderText('Search...')
   await user.type(search, 'writing')
   expect(screen.queryByRole('option')).toBeNull()
   expect(screen.getByText('No group found.')).toBeVisible()
+  await user.click(screen.getByRole('radio', { name: 'All' }))
+  expect(screen.getByRole('option', { name: /Writing route/ })).toBeVisible()
   await user.clear(search)
-  await user.click(gpt)
-  await user.click(gemini)
   expect(screen.getAllByRole('option')).toHaveLength(5)
   await user.click(gpt)
   await user.keyboard('{Escape}')
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
   expect(onSelect).not.toHaveBeenCalled()
   await user.click(trigger)
-  expect(screen.getByRole('checkbox', { name: 'GPT' })).not.toBeChecked()
+  expect(screen.getByRole('radio', { name: 'GPT' })).not.toBeChecked()
   expect(screen.getAllByRole('option')).toHaveLength(5)
 })
 

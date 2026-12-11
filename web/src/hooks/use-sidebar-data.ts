@@ -140,6 +140,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: Wallet,
           },
           {
+            title: t('Invoice requests'),
+            url: '/invoices',
+            icon: ReceiptText,
+          },
+          {
             title: t('Activity Center'),
             url: '/activities',
             icon: Gift,
@@ -207,6 +212,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Rebate Approvals'),
             url: '/rebate-approvals',
             icon: ReceiptText,
+          },
+          {
+            title: t('Invoice management'),
+            url: '/invoice-management',
+            icon: ReceiptText,
+            requiredPermission: { resource: 'invoice', action: 'read' },
           },
           {
             title: t('Ticket Management'),

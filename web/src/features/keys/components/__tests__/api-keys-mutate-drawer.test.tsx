@@ -72,7 +72,12 @@ function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
             data: {
               auto: { desc: 'Automatic routing', ratio: 'auto' },
               default: { desc: 'Standard access', ratio: 1 },
-              vip: { desc: 'Priority access', ratio: 0, original_ratio: 2 },
+              vip: {
+                desc: 'Priority access',
+                ratio: 0,
+                original_ratio: 2,
+                recommended: true,
+              },
             },
           },
         }
@@ -117,7 +122,12 @@ async function renderCreateDrawer(): Promise<void> {
       data: {
         auto: { desc: 'Automatic routing', ratio: 'auto' },
         default: { desc: 'Standard access', ratio: 1 },
-        vip: { desc: 'Priority access', ratio: 0, original_ratio: 2 },
+        vip: {
+          desc: 'Priority access',
+          ratio: 0,
+          original_ratio: 2,
+          recommended: true,
+        },
       },
     },
     { updatedAt: freshAt }
@@ -234,13 +244,23 @@ describe('API keys mutate drawer Auto group integration', () => {
     expect(within(trigger).queryByText('partners group rate')).toBeNull()
     fireEvent.click(trigger)
     fireEvent.click(
-      screen.getByRole('checkbox', { name: 'Chinese models and others' })
+      screen.getByRole('radio', { name: 'Chinese models and others' })
     )
     expect(
       screen.queryByRole('option', { name: /Automatic routing/ })
     ).toBeNull()
     expect(createdPayloads).toHaveLength(0)
-    fireEvent.click(screen.getByRole('option', { name: /Priority access/ }))
+    const recommended = screen.getByRole('option', { name: /Priority access/ })
+    await waitFor(() =>
+      expect(within(recommended).getByText('Recommended')).toBeVisible()
+    )
+    expect(
+      within(
+        screen.getByRole('option', { name: /Standard access/ })
+      ).queryByText('Recommended')
+    ).toBeNull()
+    fireEvent.click(recommended)
+    expect(within(trigger).getByText('Recommended')).toBeVisible()
     expect(within(trigger).getByText('2x', { selector: 'del' })).toBeVisible()
     expect(within(trigger).getByText('0x')).toBeVisible()
     expect(within(trigger).getByText('partners group rate')).toBeVisible()

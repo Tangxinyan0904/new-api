@@ -59,6 +59,11 @@ const createPricingSchema = (t: (key: string) => string) =>
   z
     .object({
       QuotaPerUnit: z.coerce.number().min(0, t('Value must be at least 0')),
+      invoice_setting: z.object({
+        admin_credit_cny_per_usd: z.coerce
+          .number()
+          .positive(t('Exchange rate must be greater than 0')),
+      }),
       USDExchangeRate: z.coerce
         .number()
         .min(0.0001, t('Exchange rate must be greater than 0')),
@@ -229,6 +234,32 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
               )}
             />
 
+            <FormField
+              control={form.control}
+              name='invoice_setting.admin_credit_cny_per_usd'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>
+                    {t('Invoice exchange rate (CNY per USD)')}
+                  </FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      step='any'
+                      min='0'
+                      {...safeNumberFieldProps(field)}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t(
+                      'Converts lifetime usage to CNY for invoicing. Manual balance changes keep the rate recorded at the time. Existing invoice amounts stay fixed.'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
             {displayType !== 'TOKENS' && (
               <FormField
                 control={form.control}
@@ -238,9 +269,7 @@ export function PricingSection({ defaultValues }: PricingSectionProps) {
                     <FormLabel>
                       {displayType === 'CNY'
                         ? t('CNY per USD')
-                        : displayType === 'USD'
-                          ? t('USD Exchange Rate')
-                          : t('USD Exchange Rate')}
+                        : t('USD Exchange Rate')}
                     </FormLabel>
                     <FormControl>
                       <Input

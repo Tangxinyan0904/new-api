@@ -138,6 +138,7 @@ describe('security sidebar visibility', () => {
         ?.items.map((item) => item.title)
     ).toEqual([
       'Wallet',
+      'Invoice requests',
       'Activity Center',
       'Profile',
       'Security & Access',
@@ -238,6 +239,21 @@ describe('audit log sidebar entry', () => {
       .map((item) => item.title)
     expect(titles).not.toContain('Usage Logs')
     expect(titles).toContain('Audit Logs')
+  })
+})
+
+describe('invoice sidebar entries', () => {
+  it('keeps the user invoice entry independent of wallet visibility', () => {
+    const config = parseSidebarModulesAdmin(
+      '{"personal":{"enabled":true,"topup":false}}'
+    )
+    expect(config.admin.invoices).toBe(true)
+    const { result } = sidebarFor(config)
+    const titles = result.current
+      .flatMap((group) => group.items)
+      .map((item) => item.title)
+    expect(titles).toContain('Invoice requests')
+    expect(titles).not.toContain('Wallet')
   })
 })
 

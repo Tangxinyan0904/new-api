@@ -360,6 +360,19 @@ func SetApiRouter(router *gin.Engine) {
 			redemptionRoute.DELETE("/:id", controller.DeleteRedemption)
 		}
 		handlePermissionRoute(apiRouter.Group("", middleware.DisableCache(), middleware.AdminAuth()), http.MethodGet, "/audit", authz.AuditRead, controller.GetAuditLogs)
+		invoiceUser := apiRouter.Group("/invoice", middleware.DisableCache(), middleware.UserAuth())
+		invoiceUser.GET("/summary", controller.GetSelfInvoiceSummary)
+		invoiceUser.GET("/self", controller.ListSelfInvoices)
+		invoiceUser.POST("/self", middleware.UserCriticalRateLimit("invoice-create"), controller.CreateSelfInvoice)
+		invoiceUser.GET("/self/:id/files/:fileId", controller.DownloadSelfInvoiceFile)
+		invoiceAdmin := apiRouter.Group("/invoice/admin", middleware.DisableCache(), middleware.AdminAuth())
+		handlePermissionRoute(invoiceAdmin, http.MethodGet, "", authz.InvoiceRead, controller.ListStaffInvoices)
+		handlePermissionRoute(invoiceAdmin, http.MethodGet, "/summary", authz.InvoiceRead, controller.GetStaffInvoiceSummary)
+		handlePermissionRoute(invoiceAdmin, http.MethodGet, "/:id/files/:fileId", authz.InvoiceRead, controller.DownloadStaffInvoiceFile)
+		handlePermissionRoute(invoiceAdmin, http.MethodPost, "/:id/status", authz.InvoiceWrite, controller.ReviewInvoice)
+		handlePermissionRoute(invoiceAdmin, http.MethodGet, "/adjustments", authz.InvoiceRead, controller.ListInvoiceAdjustments)
+		handlePermissionRoute(invoiceAdmin, http.MethodPost, "/adjustments", authz.InvoiceWrite, controller.AdjustInvoiceAllowance)
+
 		ticketRoute := apiRouter.Group("/ticket")
 		ticketRoute.Use(middleware.DisableCache(), middleware.UserAuth())
 		{

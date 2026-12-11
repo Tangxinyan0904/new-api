@@ -60,6 +60,7 @@ const DEFAULT_SIDEBAR_MODULES: SidebarModulesAdminConfig = {
     personal: true,
     violations: true,
     security: true,
+    invoices: true,
     tickets: true,
   },
   admin: {
@@ -70,6 +71,7 @@ const DEFAULT_SIDEBAR_MODULES: SidebarModulesAdminConfig = {
     user: true,
     setting: true,
     subscription: true,
+    invoices: true,
     tickets: true,
   },
 }
@@ -128,6 +130,8 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/users': { section: 'admin', module: 'user' },
   '/redemption-codes': { section: 'admin', module: 'redemption' },
   '/subscriptions': { section: 'admin', module: 'subscription' },
+  '/invoices': { section: 'personal', module: 'invoices' },
+  '/invoice-management': { section: 'admin', module: 'invoices' },
   '/ticket-management': { section: 'admin', module: 'tickets' },
   '/system-settings': { section: 'admin', module: 'setting' },
   '/system-settings/site': { section: 'admin', module: 'setting' },

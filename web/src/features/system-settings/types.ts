@@ -278,6 +278,7 @@ export type BillingSettings = {
   QuotaForInvitee: number
   TopUpLink: string
   'quota_setting.enable_free_model_pre_consume': boolean
+  'invoice_setting.admin_credit_cny_per_usd': number
   'quota_setting.trust_quota_usd': number
   'quota_setting.wallet_min_pre_consume_usd': number
   'quota_setting.pre_consume_multiplier': number
@@ -305,6 +306,7 @@ export type BillingSettings = {
   GroupRatio: string
   UserUsableGroups: string
   GroupGroupRatio: string
+  'group_ratio_setting.recommended_groups': string
   'group_ratio_setting.group_group_ratio_wallet_display': string
   'affiliate_setting.rebate_enabled': boolean
   'affiliate_setting.rebate_rate_percent': number
@@ -436,6 +438,7 @@ export type SecuritySettings = {
   'fetch_setting.allowed_ports': number[]
   'fetch_setting.apply_ip_filter_for_domain': boolean
   'token_setting.max_user_tokens': number
+  'invoice_setting.minimum_recharge_cny': string
   'ticket_setting.daily_limit': number
   'geoip.mode': GeoIPMode
   'geoip.database_path': string

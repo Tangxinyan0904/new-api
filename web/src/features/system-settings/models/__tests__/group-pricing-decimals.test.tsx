@@ -35,6 +35,7 @@ function PricingFixture() {
         section='pricing'
         onSectionChange={() => {}}
         defaultUseAutoGroupField={null}
+        recommendedGroups={settings.RecommendedGroups ?? '[]'}
         groupRatio={settings.GroupRatio}
         topupGroupRatio={settings.TopupGroupRatio}
         userUsableGroups={settings.UserUsableGroups}

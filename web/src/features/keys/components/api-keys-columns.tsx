@@ -71,6 +71,7 @@ function useGroupOptions(): GroupOptionsData {
           desc: info.desc || group,
           ratio: info.ratio,
           originalRatio: info.original_ratio,
+          recommended: info.recommended,
         })
       }
       return { options }

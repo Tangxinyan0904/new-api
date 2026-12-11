@@ -11,6 +11,8 @@ import (
 	"github.com/QuantumNous/new-api/types"
 )
 
+const RecommendedGroupsOption = "group_ratio_setting.recommended_groups"
+
 const GroupGroupRatioWalletDisplayOption = "group_ratio_setting.group_group_ratio_wallet_display"
 
 var defaultGroupRatio = map[string]float64{
@@ -36,6 +38,7 @@ var groupPricingSnapshotMutex sync.RWMutex
 var defaultGroupSpecialUsableGroup = map[string]map[string]string{}
 
 type GroupRatioSetting struct {
+	RecommendedGroups            []string                                 `json:"recommended_groups"`
 	GroupRatio                   *types.RWMap[string, float64]            `json:"group_ratio"`
 	GroupGroupRatio              *types.RWMap[string, map[string]float64] `json:"group_group_ratio"`
 	GroupGroupRatioWalletDisplay *types.RWMap[string, map[string]bool]    `json:"group_group_ratio_wallet_display"`
@@ -53,6 +56,7 @@ func init() {
 	groupGroupRatioWalletDisplayMap.AddAll(map[string]map[string]bool{})
 
 	groupRatioSetting = GroupRatioSetting{
+		RecommendedGroups:            []string{},
 		GroupSpecialUsableGroup:      groupSpecialUsableGroup,
 		GroupRatio:                   groupRatioMap,
 		GroupGroupRatio:              groupGroupRatioMap,
@@ -74,6 +78,17 @@ func GetGroupRatioSetting() *GroupRatioSetting {
 		groupRatioSetting.GroupGroupRatioWalletDisplay = groupGroupRatioWalletDisplayMap
 	}
 	return &groupRatioSetting
+}
+
+// Recommended groups are display metadata. Visibility is still determined for each viewer.
+func GetRecommendedGroupSet() map[string]bool {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	groups := make(map[string]bool, len(groupRatioSetting.RecommendedGroups))
+	for _, name := range groupRatioSetting.RecommendedGroups {
+		groups[name] = true
+	}
+	return groups
 }
 
 func GetGroupRatioCopy() map[string]float64 {

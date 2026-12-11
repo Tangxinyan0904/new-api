@@ -27,7 +27,7 @@ import {
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { describe, expect, it, vi } from 'vitest'
+import { assert, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
@@ -40,6 +40,7 @@ const defaults = {
   UserUsableGroups: '{"default":"Standard access","vip":"Premium access"}',
   GroupGroupRatio: '{}',
   GroupGroupRatioWalletDisplay: '{}',
+  RecommendedGroups: '[]',
   AutoGroups: '["default","vip"]',
   MaxTokenAutoGroups: 5,
   DefaultUseAutoGroup: false,
@@ -52,6 +53,7 @@ const schema = z.object({
   UserUsableGroups: z.string(),
   GroupGroupRatio: z.string(),
   GroupGroupRatioWalletDisplay: z.string(),
+  RecommendedGroups: z.string(),
   AutoGroups: z.string(),
   MaxTokenAutoGroups: positiveIntegerSchema('Enter a positive integer'),
   DefaultUseAutoGroup: z.boolean(),
@@ -81,6 +83,35 @@ function Fixture(props: {
 }
 
 describe('group settings workspace', () => {
+  it('persists a recommendation across renames and removes it with the group', async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    render(<Fixture onSave={onSave} />)
+    const row = screen.getByDisplayValue('vip').closest('tr')
+    assert(row)
+    await user.click(within(row).getByRole('checkbox', { name: /Recommend/ }))
+    fireEvent.change(within(row).getByRole('textbox', { name: 'Group name' }), {
+      target: { value: 'premium' },
+    })
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
+    await waitFor(() => expect(onSave).toHaveBeenCalled())
+    expect(
+      JSON.parse(onSave.mock.lastCall?.[0].RecommendedGroups ?? 'null')
+    ).toEqual(['premium'])
+    const renamed = screen.getByDisplayValue('premium').closest('tr')
+    assert(renamed)
+    await user.click(within(renamed).getByRole('button', { name: 'Delete' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2))
+    expect(
+      JSON.parse(onSave.mock.lastCall?.[0].RecommendedGroups ?? 'null')
+    ).toEqual([])
+  })
+
   it('filters by description and clears search without discarding edits', async () => {
     const user = userEvent.setup()
     render(<Fixture />)
@@ -130,7 +161,9 @@ describe('group settings workspace', () => {
         .map((input) => input.value)
     ).toEqual(['group_2', 'group_1', 'default', 'vip'])
 
-    await user.click(screen.getByRole('button', { name: 'Save group settings' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
     await waitFor(() => expect(onSave).toHaveBeenCalled())
     const saved = onSave.mock.calls[0][0]
     expect(JSON.parse(saved.GroupRatio)).toEqual({
