@@ -16,12 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, ChevronsUpDown, Layers } from 'lucide-react'
+import { Check, ChevronsUpDown, Layers, LayoutGrid } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
   Command,
   CommandEmpty,
@@ -36,11 +36,11 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { useMediaQuery } from '@/hooks'
 import {
   apiKeyGroupCategories,
   categorizeApiKeyGroups,
-  type ApiKeyGroupCategory,
 } from '@/lib/group-pricing'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
@@ -51,7 +51,9 @@ import {
   GroupRatioBadge,
 } from './auto-group-visuals'
 
+const categoryFilters = ['All', ...apiKeyGroupCategories] as const
 const categoryIcons = {
+  All: <LayoutGrid className='size-4' />,
   GPT: getLobeIcon('OpenAI', 16),
   Claude: getLobeIcon('Claude.Color', 16),
   Gemini: getLobeIcon('Gemini.Color', 16),
@@ -63,6 +65,7 @@ export type ApiKeyGroupOption = {
   label: string
   desc?: string
   ratio?: number | string
+  recommended?: boolean
   originalRatio?: number
 }
 
@@ -86,9 +89,8 @@ export function ApiKeyGroupCombobox({
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [searchValue, setSearchValue] = useState('')
-  const [selectedCategories, setSelectedCategories] = useState<
-    ApiKeyGroupCategory[]
-  >([])
+  const [categoryFilter, setCategoryFilter] =
+    useState<(typeof categoryFilters)[number]>('All')
   const searchInput = useRef<HTMLInputElement>(null)
   const shouldReduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const selectedOption = options.find((option) => option.value === value)
@@ -115,12 +117,10 @@ export function ApiKeyGroupCombobox({
     )
     return auto ? [{ label: null, items: [auto] }, ...categories] : categories
   }, [options, searchValue])
-  const visibleGroups = selectedCategories.length
-    ? matchingGroups.filter(
-        (group) =>
-          group.label !== null && selectedCategories.includes(group.label)
-      )
-    : matchingGroups
+  const visibleGroups =
+    categoryFilter === 'All'
+      ? matchingGroups
+      : matchingGroups.filter((group) => group.label === categoryFilter)
 
   const handleSelect = (selectedValue: string) => {
     onValueChange(selectedValue)
@@ -133,7 +133,7 @@ export function ApiKeyGroupCombobox({
       onOpenChange={(nextOpen) => {
         if (nextOpen) {
           setSearchValue('')
-          setSelectedCategories([])
+          setCategoryFilter('All')
         }
         setOpen(nextOpen)
       }}
@@ -173,6 +173,14 @@ export function ApiKeyGroupCombobox({
           <span className='min-w-0 flex-1 basis-16'>
             <span className='block font-medium break-words whitespace-normal'>
               {selectedOption?.label || placeholder || t('Select a group')}
+              {selectedOption?.recommended && (
+                <Badge
+                  variant='secondary'
+                  className='ms-1 align-middle text-[10px]'
+                >
+                  {t('Recommended')}
+                </Badge>
+              )}
             </span>
             {!compact && selectedOption?.desc && (
               <span className='text-muted-foreground block text-[11px] break-words whitespace-normal sm:text-xs'>
@@ -207,12 +215,22 @@ export function ApiKeyGroupCombobox({
         onTouchMove={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <fieldset className='grid min-w-0 shrink-0 grid-cols-2 gap-1.5 border-b p-2 @min-[30rem]:grid-cols-4'>
-          <legend className='sr-only'>{t('Filter by group category')}</legend>
-          {apiKeyGroupCategories.map((category) => (
+        <RadioGroup
+          value={categoryFilter}
+          onValueChange={(value) => {
+            const next = categoryFilters.find((category) => category === value)
+            if (next) setCategoryFilter(next)
+          }}
+          aria-label={t('Filter by group category')}
+          className='grid min-w-0 shrink-0 grid-cols-2 gap-1.5 border-b p-2 @min-[32rem]:grid-cols-5'
+        >
+          {categoryFilters.map((category) => (
             <Label
               key={category}
-              className='border-border hover:bg-accent has-data-checked:border-primary/50 has-data-checked:bg-primary/5 min-h-8 cursor-pointer gap-1.5 rounded-full border px-2 py-1 text-xs leading-tight'
+              className={cn(
+                'border-border hover:bg-accent has-data-checked:border-primary/50 has-data-checked:bg-primary/5 min-h-8 cursor-pointer gap-1.5 rounded-full border px-2 py-1 text-xs leading-tight',
+                category === 'All' && 'col-span-2 @min-[32rem]:col-span-1'
+              )}
             >
               <span
                 aria-hidden='true'
@@ -221,19 +239,10 @@ export function ApiKeyGroupCombobox({
                 {categoryIcons[category]}
               </span>
               <span className='min-w-0 flex-1'>{t(category)}</span>
-              <Checkbox
-                checked={selectedCategories.includes(category)}
-                onCheckedChange={(checked) =>
-                  setSelectedCategories((current) =>
-                    checked
-                      ? [...current, category]
-                      : current.filter((item) => item !== category)
-                  )
-                }
-              />
+              <RadioGroupItem value={category} />
             </Label>
           ))}
-        </fieldset>
+        </RadioGroup>
         <Command shouldFilter={false} className='min-h-0'>
           <CommandInput
             ref={searchInput}
@@ -283,6 +292,14 @@ export function ApiKeyGroupCombobox({
                       <span className='min-w-0 flex-1 basis-20'>
                         <span className='block font-medium break-words whitespace-normal'>
                           {option.label}
+                          {option.recommended && (
+                            <Badge
+                              variant='secondary'
+                              className='ms-1 align-middle text-[10px]'
+                            >
+                              {t('Recommended')}
+                            </Badge>
+                          )}
                         </span>
                         {option.desc && (
                           <span className='text-muted-foreground block text-xs break-words whitespace-normal'>

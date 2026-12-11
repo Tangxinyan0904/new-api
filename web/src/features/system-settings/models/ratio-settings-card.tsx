@@ -143,6 +143,14 @@ const createGroupSchema = (t: Translate) =>
       UserUsableGroups: createJsonStringField(t),
       GroupGroupRatio: createJsonStringField(t),
       GroupGroupRatioWalletDisplay: createJsonStringField(t),
+      RecommendedGroups: createJsonStringField(t, {
+        predicate: (parsed) =>
+          Array.isArray(parsed) &&
+          parsed.every(
+            (item) => typeof item === 'string' && item.trim() !== ''
+          ),
+        predicateMessage: 'Expected a JSON array of group identifiers',
+      }),
       AutoGroups: createJsonStringField(t, {
         predicate: (parsed) =>
           Array.isArray(parsed) &&
@@ -269,6 +277,7 @@ export function RatioSettingsCard({
     GroupRatio: normalizeJsonString(groupDefaults.GroupRatio),
     TopupGroupRatio: normalizeJsonString(groupDefaults.TopupGroupRatio),
     UserUsableGroups: normalizeJsonString(groupDefaults.UserUsableGroups),
+    RecommendedGroups: normalizeJsonString(groupDefaults.RecommendedGroups),
     GroupGroupRatio: normalizeJsonString(groupDefaults.GroupGroupRatio),
     GroupGroupRatioWalletDisplay: normalizeJsonString(
       groupDefaults.GroupGroupRatioWalletDisplay
@@ -312,6 +321,7 @@ export function RatioSettingsCard({
       GroupRatio: formatJsonForTextarea(groupDefaults.GroupRatio),
       TopupGroupRatio: formatJsonForTextarea(groupDefaults.TopupGroupRatio),
       UserUsableGroups: formatJsonForTextarea(groupDefaults.UserUsableGroups),
+      RecommendedGroups: formatJsonForTextarea(groupDefaults.RecommendedGroups),
       GroupGroupRatio: formatJsonForTextarea(groupDefaults.GroupGroupRatio),
       GroupGroupRatioWalletDisplay: formatJsonForTextarea(
         groupDefaults.GroupGroupRatioWalletDisplay
@@ -365,6 +375,7 @@ export function RatioSettingsCard({
       GroupRatio: normalizeJsonString(groupDefaults.GroupRatio),
       TopupGroupRatio: normalizeJsonString(groupDefaults.TopupGroupRatio),
       UserUsableGroups: normalizeJsonString(groupDefaults.UserUsableGroups),
+      RecommendedGroups: normalizeJsonString(groupDefaults.RecommendedGroups),
       GroupGroupRatio: normalizeJsonString(groupDefaults.GroupGroupRatio),
       GroupGroupRatioWalletDisplay: normalizeJsonString(
         groupDefaults.GroupGroupRatioWalletDisplay
@@ -382,6 +393,7 @@ export function RatioSettingsCard({
       GroupRatio: formatJsonForTextarea(groupDefaults.GroupRatio),
       TopupGroupRatio: formatJsonForTextarea(groupDefaults.TopupGroupRatio),
       UserUsableGroups: formatJsonForTextarea(groupDefaults.UserUsableGroups),
+      RecommendedGroups: formatJsonForTextarea(groupDefaults.RecommendedGroups),
       GroupGroupRatio: formatJsonForTextarea(groupDefaults.GroupGroupRatio),
       GroupGroupRatioWalletDisplay: formatJsonForTextarea(
         groupDefaults.GroupGroupRatioWalletDisplay
@@ -449,6 +461,7 @@ export function RatioSettingsCard({
         GroupRatio: normalizeJsonString(values.GroupRatio),
         TopupGroupRatio: normalizeJsonString(values.TopupGroupRatio),
         UserUsableGroups: normalizeJsonString(values.UserUsableGroups),
+        RecommendedGroups: normalizeJsonString(values.RecommendedGroups),
         GroupGroupRatio: normalizeJsonString(values.GroupGroupRatio),
         GroupGroupRatioWalletDisplay: normalizeJsonString(
           values.GroupGroupRatioWalletDisplay
@@ -478,6 +491,7 @@ export function RatioSettingsCard({
 
       // Map form field names to API keys (most are 1:1, except GroupSpecialUsableGroup)
       const apiKeyMap: Record<string, string> = {
+        RecommendedGroups: 'group_ratio_setting.recommended_groups',
         GroupSpecialUsableGroup:
           'group_ratio_setting.group_special_usable_group',
       }

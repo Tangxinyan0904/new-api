@@ -105,6 +105,7 @@ type GroupRatioVisualEditorProps = {
   groupRatio: string
   topupGroupRatio: string
   userUsableGroups: string
+  recommendedGroups: string
   groupGroupRatio: string
   groupGroupRatioWalletDisplay: string
   autoGroups: string
@@ -119,6 +120,7 @@ type GroupPricingRow = {
   ratio: string
   topupRatio: string
   selectable: boolean
+  recommended: boolean
   description: string
 }
 
@@ -155,6 +157,13 @@ function parseUsableMap(value: string): Record<string, string> {
   })
 }
 
+function parseRecommendedGroups(value: string): string[] {
+  const parsed = safeJsonParse<unknown>(value, { fallback: [], silent: true })
+  return Array.isArray(parsed)
+    ? parsed.filter((name): name is string => typeof name === 'string')
+    : []
+}
+
 function parseNestedRatioMap(
   value: string
 ): Record<string, Record<string, number>> {
@@ -167,8 +176,10 @@ function parseNestedRatioMap(
 function buildGroupPricingRows(
   groupRatio: string,
   userUsableGroups: string,
-  topupGroupRatio: string
+  topupGroupRatio: string,
+  recommendedGroups: string
 ): GroupPricingRow[] {
+  const recommended = new Set(parseRecommendedGroups(recommendedGroups))
   const ratioMap = parseRatioMap(groupRatio)
   const usableMap = parseUsableMap(userUsableGroups)
   const topupMap = parseRatioMap(topupGroupRatio)
@@ -184,11 +195,13 @@ function buildGroupPricingRows(
     ratio: String(normalizeRatio(ratioMap[name])),
     topupRatio: Object.hasOwn(topupMap, name) ? String(topupMap[name]) : '',
     selectable: Object.hasOwn(usableMap, name),
+    recommended: recommended.has(name),
     description: String(usableMap[name] ?? ''),
   }))
 }
 
 function serializeGroupPricingRows(rows: GroupPricingRow[]) {
+  const recommendedGroups = new Set<string>()
   const groupRatio: Record<string, number> = {}
   const userUsableGroups: Record<string, string> = {}
   const topupGroupRatio: Record<string, number> = {}
@@ -196,6 +209,7 @@ function serializeGroupPricingRows(rows: GroupPricingRow[]) {
   for (const row of rows) {
     const name = row.name.trim()
     if (!name) continue
+    if (row.recommended) recommendedGroups.add(name)
     groupRatio[name] = normalizeRatio(row.ratio)
     if (row.selectable) {
       userUsableGroups[name] = row.description
@@ -207,6 +221,7 @@ function serializeGroupPricingRows(rows: GroupPricingRow[]) {
   }
 
   return {
+    RecommendedGroups: JSON.stringify([...recommendedGroups], null, 2),
     GroupRatio: JSON.stringify(groupRatio, null, 2),
     UserUsableGroups: JSON.stringify(userUsableGroups, null, 2),
     TopupGroupRatio: JSON.stringify(topupGroupRatio, null, 2),
@@ -216,6 +231,9 @@ function serializeGroupPricingRows(rows: GroupPricingRow[]) {
 function groupPricingSignature(rows: GroupPricingRow[]): string {
   const serialized = serializeGroupPricingRows(rows)
   return JSON.stringify({
+    recommendedGroups: parseRecommendedGroups(
+      serialized.RecommendedGroups
+    ).sort(),
     groupRatio: parseRatioMap(serialized.GroupRatio),
     userUsableGroups: parseUsableMap(serialized.UserUsableGroups),
     topupGroupRatio: parseRatioMap(serialized.TopupGroupRatio),
@@ -225,9 +243,11 @@ function groupPricingSignature(rows: GroupPricingRow[]): string {
 function sourceGroupPricingSignature(
   groupRatio: string,
   userUsableGroups: string,
-  topupGroupRatio: string
+  topupGroupRatio: string,
+  recommendedGroups: string
 ): string {
   return JSON.stringify({
+    recommendedGroups: parseRecommendedGroups(recommendedGroups).sort(),
     groupRatio: parseRatioMap(groupRatio),
     userUsableGroups: parseUsableMap(userUsableGroups),
     topupGroupRatio: parseRatioMap(topupGroupRatio),
@@ -278,6 +298,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
   section,
   onSectionChange,
   defaultUseAutoGroupField,
+  recommendedGroups,
   groupRatio,
   topupGroupRatio,
   userUsableGroups,
@@ -376,6 +397,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
       </div>
       <TabsContent value='pricing' keepMounted>
         <GroupPricingTable
+          recommendedGroups={recommendedGroups}
           groupRatio={groupRatio}
           userUsableGroups={userUsableGroups}
           topupGroupRatio={topupGroupRatio}
@@ -482,6 +504,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
 })
 
 type GroupPricingTableProps = {
+  recommendedGroups: string
   groupRatio: string
   userUsableGroups: string
   topupGroupRatio: string
@@ -490,6 +513,7 @@ type GroupPricingTableProps = {
 }
 
 function GroupPricingTable({
+  recommendedGroups,
   groupRatio,
   userUsableGroups,
   topupGroupRatio,
@@ -499,14 +523,20 @@ function GroupPricingTable({
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
   const [rows, setRows] = useState<GroupPricingRow[]>(() =>
-    buildGroupPricingRows(groupRatio, userUsableGroups, topupGroupRatio)
+    buildGroupPricingRows(
+      groupRatio,
+      userUsableGroups,
+      topupGroupRatio,
+      recommendedGroups
+    )
   )
 
   useEffect(() => {
     const incomingSignature = sourceGroupPricingSignature(
       groupRatio,
       userUsableGroups,
-      topupGroupRatio
+      topupGroupRatio,
+      recommendedGroups
     )
     setRows((currentRows) => {
       if (groupPricingSignature(currentRows) === incomingSignature) {
@@ -515,10 +545,11 @@ function GroupPricingTable({
       return buildGroupPricingRows(
         groupRatio,
         userUsableGroups,
-        topupGroupRatio
+        topupGroupRatio,
+        recommendedGroups
       )
     })
-  }, [groupRatio, userUsableGroups, topupGroupRatio])
+  }, [groupRatio, userUsableGroups, topupGroupRatio, recommendedGroups])
 
   const emitRows = useCallback(
     (nextRows: GroupPricingRow[]) => {
@@ -527,6 +558,7 @@ function GroupPricingTable({
       onChange('GroupRatio', serialized.GroupRatio)
       onChange('UserUsableGroups', serialized.UserUsableGroups)
       onChange('TopupGroupRatio', serialized.TopupGroupRatio)
+      onChange('RecommendedGroups', serialized.RecommendedGroups)
     },
     [onChange]
   )
@@ -537,11 +569,20 @@ function GroupPricingTable({
       field: Exclude<keyof GroupPricingRow, '_id'>,
       value: string | number | boolean
     ) => {
-      emitRows(
-        rows.map((row) => (row._id === id ? { ...row, [field]: value } : row))
+      const next = rows.map((row) =>
+        row._id === id ? { ...row, [field]: value } : row
       )
+      if (field === 'recommended') {
+        setRows(next)
+        onChange(
+          'RecommendedGroups',
+          serializeGroupPricingRows(next).RecommendedGroups
+        )
+        return
+      }
+      emitRows(next)
     },
-    [emitRows, rows]
+    [emitRows, rows, onChange]
   )
 
   const addRow = useCallback(() => {
@@ -560,6 +601,7 @@ function GroupPricingTable({
         ratio: '1',
         topupRatio: '',
         selectable: true,
+        recommended: false,
         description: '',
       },
       ...rows,
@@ -748,6 +790,22 @@ function GroupPricingTable({
                       -
                     </span>
                   ),
+              },
+              {
+                id: 'recommended',
+                header: t('Recommended'),
+                className: 'w-24 text-center',
+                cell: (row) => (
+                  <div className='flex justify-center'>
+                    <Checkbox
+                      checked={row.recommended}
+                      onCheckedChange={(checked) =>
+                        updateRow(row._id, 'recommended', checked === true)
+                      }
+                      aria-label={t('Recommend {{group}}', { group: row.name })}
+                    />
+                  </div>
+                ),
               },
               {
                 id: 'actions',

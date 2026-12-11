@@ -18,10 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { GeoIPSection } from '../request-limits/geoip-section'
 import { OrderLimitSection } from '../request-limits/order-limit-section'
+import { OtherLimitsSection } from '../request-limits/other-limits-section'
 import { RateLimitSection } from '../request-limits/rate-limit-section'
 import { SSRFSection } from '../request-limits/ssrf-section'
-import { TicketLimitSection } from '../request-limits/ticket-limit-section'
-import { TokenLimitSection } from '../request-limits/token-limit-section'
 import type { SecuritySettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 
@@ -105,24 +104,21 @@ const SECURITY_SECTIONS = [
     ),
   },
   {
-    id: 'token-limits',
-    titleKey: 'Token Limits',
+    id: 'other-limits',
+    titleKey: 'Other limits',
     build: (settings: SecuritySettings) => (
-      <TokenLimitSection
+      <OtherLimitsSection
         defaultValues={{
-          'token_setting.max_user_tokens':
-            settings['token_setting.max_user_tokens'],
-        }}
-      />
-    ),
-  },
-  {
-    id: 'ticket-limits',
-    titleKey: 'Ticket Limits',
-    build: (settings: SecuritySettings) => (
-      <TicketLimitSection
-        defaultValues={{
-          'ticket_setting.daily_limit': settings['ticket_setting.daily_limit'],
+          ticket_setting: {
+            daily_limit: settings['ticket_setting.daily_limit'],
+          },
+          token_setting: {
+            max_user_tokens: settings['token_setting.max_user_tokens'],
+          },
+          invoice_setting: {
+            minimum_recharge_cny:
+              settings['invoice_setting.minimum_recharge_cny'],
+          },
         }}
       />
     ),

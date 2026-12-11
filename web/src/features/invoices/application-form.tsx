@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type { z } from 'zod'
 
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Field,
@@ -50,6 +51,7 @@ export function ApplicationForm(props: { summary: InvoiceSummary }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const s = props.summary
+  const belowMinimum = s.recharge_shortfall_cents > 0
   const qc = useQueryClient()
   const schema = invoiceFormSchema(s.available_cents, t)
   const form = useForm<z.infer<typeof schema>>({
@@ -147,10 +149,31 @@ export function ApplicationForm(props: { summary: InvoiceSummary }) {
             'Includes paid CNY Epay top-ups and eligible admin credits. Gifts and subscriptions are excluded.'
           )}
         </p>
+        {s.minimum_recharge_cents > 0 && (
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Invoice applications require {{minimum}} in total eligible top-ups.',
+              {
+                minimum: formatInvoiceAmount(s.minimum_recharge_cents, locale),
+              }
+            )}
+          </p>
+        )}
+        {belowMinimum && (
+          <Alert role='status'>
+            <AlertDescription>
+              {t('Top up at least {{amount}} more to apply.', {
+                amount: formatInvoiceAmount(s.recharge_shortfall_cents, locale),
+              })}
+            </AlertDescription>
+          </Alert>
+        )}
       </div>
       <form
         noValidate
-        onSubmit={form.handleSubmit((v) => mutation.mutate(v))}
+        onSubmit={form.handleSubmit((v) => {
+          if (!belowMinimum) mutation.mutate(v)
+        })}
         className='space-y-4'
         onPaste={(event) => {
           const images = [...event.clipboardData.files]
@@ -287,7 +310,9 @@ export function ApplicationForm(props: { summary: InvoiceSummary }) {
           </span>
           <Button
             type='submit'
-            disabled={s.available_cents <= 0 || mutation.isPending}
+            disabled={
+              belowMinimum || s.available_cents <= 0 || mutation.isPending
+            }
           >
             <Send aria-hidden />
             {t('Submit application')}

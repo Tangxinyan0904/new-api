@@ -305,6 +305,7 @@ export type BillingSettings = {
   GroupRatio: string
   UserUsableGroups: string
   GroupGroupRatio: string
+  'group_ratio_setting.recommended_groups': string
   'group_ratio_setting.group_group_ratio_wallet_display': string
   'affiliate_setting.rebate_enabled': boolean
   'affiliate_setting.rebate_rate_percent': number
@@ -436,6 +437,7 @@ export type SecuritySettings = {
   'fetch_setting.allowed_ports': number[]
   'fetch_setting.apply_ip_filter_for_domain': boolean
   'token_setting.max_user_tokens': number
+  'invoice_setting.minimum_recharge_cny': string
   'ticket_setting.daily_limit': number
   'geoip.mode': GeoIPMode
   'geoip.database_path': string

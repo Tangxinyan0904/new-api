@@ -46,6 +46,7 @@ const getGroupDefaults = (settings: BillingSettings) => ({
   TopupGroupRatio: settings.TopupGroupRatio,
   GroupRatio: settings.GroupRatio,
   UserUsableGroups: settings.UserUsableGroups,
+  RecommendedGroups: settings['group_ratio_setting.recommended_groups'],
   GroupGroupRatio: settings.GroupGroupRatio,
   GroupGroupRatioWalletDisplay:
     settings['group_ratio_setting.group_group_ratio_wallet_display'],

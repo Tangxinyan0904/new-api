@@ -36,6 +36,8 @@ export interface Invoice {
   attachments: { id: number; name: string; kind: 'support' | 'receipt' }[]
 }
 export interface InvoiceSummary {
+  minimum_recharge_cents: number
+  recharge_shortfall_cents: number
   available_cents: number
   paid_cents: number
   manual_cents: number

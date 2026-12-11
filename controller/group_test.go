@@ -121,6 +121,18 @@ func TestGroupAndPricingAPIsShowOnlyTheViewersApplicableOriginalRatios(t *testin
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"free":3,"premium":0,"same":1,"hidden":2}`))
 	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"member":{"default":0.5,"free":0,"premium":2,"same":1,"hidden":0.1,"auto":0.5},"other":{"same":0.2},"":{"default":0.25}}`))
 	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}))
+	originalOptions := common.OptionMap
+	common.OptionMap = map[string]string{}
+	t.Cleanup(func() { common.OptionMap = originalOptions })
+	prev, err := common.Marshal(ratio_setting.GetGroupRatioSetting().RecommendedGroups)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, model.UpdateOption(ratio_setting.RecommendedGroupsOption, string(prev))) })
+	require.NoError(t, model.UpdateOption(ratio_setting.RecommendedGroupsOption, `["premium","hidden","auto"]`))
+	require.Error(t, model.UpdateOption(ratio_setting.RecommendedGroupsOption, `[true]`))
+	var saved model.Option
+	require.NoError(t, db.Where(&model.Option{Key: ratio_setting.RecommendedGroupsOption}).First(&saved).Error)
+	assert.JSONEq(t, `["premium","hidden","auto"]`, saved.Value)
 	member := model.User{Username: "ratio-member", Group: "member"}
 	require.NoError(t, db.Create(&member).Error)
 	model.InvalidatePricingCache()
@@ -162,10 +174,13 @@ func TestGroupAndPricingAPIsShowOnlyTheViewersApplicableOriginalRatios(t *testin
 			require.NoError(t, common.Unmarshal(groups.Body.Bytes(), &result))
 			require.Len(t, result.Data, len(tc.ratios)+1)
 			assert.Equal(t, "auto", result.Data["auto"]["ratio"])
+			assert.Equal(t, true, result.Data["auto"]["recommended"])
+			assert.NotContains(t, result.Data, "hidden")
 			assert.NotContains(t, result.Data["auto"], "original_ratio")
 			for group, effective := range tc.ratios {
 				require.Contains(t, result.Data, group)
 				assert.Equal(t, effective, result.Data[group]["ratio"])
+				assert.Equal(t, group == "premium", result.Data[group]["recommended"])
 				if original, ok := tc.originals[group]; ok {
 					assert.Equal(t, original, result.Data[group]["original_ratio"])
 				} else {

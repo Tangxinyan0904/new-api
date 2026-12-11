@@ -43,8 +43,9 @@ func GetUserGroups(c *gin.Context) {
 	}
 	userUsableGroups := service.GetUserUsableGroups(userGroup)
 	ratios, originals := ratio_setting.GetVisibleGroupRatios(userGroup, userUsableGroups)
+	recommended := ratio_setting.GetRecommendedGroupSet()
 	for groupName, ratio := range ratios {
-		details := map[string]any{"ratio": ratio, "desc": userUsableGroups[groupName]}
+		details := map[string]any{"ratio": ratio, "desc": userUsableGroups[groupName], "recommended": recommended[groupName]}
 		if original, ok := originals[groupName]; ok {
 			details["original_ratio"] = original
 		}
@@ -52,8 +53,9 @@ func GetUserGroups(c *gin.Context) {
 	}
 	if _, ok := userUsableGroups["auto"]; ok {
 		usableGroups["auto"] = map[string]any{
-			"ratio": "auto",
-			"desc":  setting.GetUsableGroupDescription("auto"),
+			"ratio":       "auto",
+			"desc":        setting.GetUsableGroupDescription("auto"),
+			"recommended": recommended["auto"],
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{

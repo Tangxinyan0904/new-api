@@ -57,6 +57,7 @@ const defaultBillingSettings: BillingSettings = {
   GroupRatio: '',
   UserUsableGroups: '',
   GroupGroupRatio: '',
+  'group_ratio_setting.recommended_groups': '[]',
   'group_ratio_setting.group_group_ratio_wallet_display': '{}',
   'affiliate_setting.rebate_enabled': true,
   'affiliate_setting.rebate_rate_percent': 5,

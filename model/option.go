@@ -257,6 +257,18 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == ratio_setting.RecommendedGroupsOption {
+		var groups []string
+		if err := common.UnmarshalJsonStr(value, &groups); err != nil || groups == nil {
+			return common.NewMessage("Expected a JSON array of group identifiers")
+		}
+		for _, group := range groups {
+			if strings.TrimSpace(group) == "" {
+				return common.NewMessage("Expected a JSON array of group identifiers")
+			}
+		}
+		return nil
+	}
 	if key == operation_setting.OrderLimitOptionKey {
 		_, err := operation_setting.ParseOrderLimit(value)
 		return err
@@ -275,6 +287,10 @@ func validateOptionValue(key string, value string) error {
 	}
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
+	}
+	if key == operation_setting.InvoiceMinimumRechargeOptionKey {
+		_, err := operation_setting.ParseInvoiceMinimumRecharge(value)
+		return err
 	}
 	if key == operation_setting.InvoiceRateOptionKey {
 		return operation_setting.ValidateInvoiceRate(value)
@@ -332,7 +348,7 @@ func validateOptionValue(key string, value string) error {
 
 func UpdateOption(key string, value string) error {
 	switch key {
-	case operation_setting.OrderLimitOptionKey, operation_setting.WheelOptionKey:
+	case operation_setting.OrderLimitOptionKey, operation_setting.WheelOptionKey, operation_setting.InvoiceMinimumRechargeOptionKey, ratio_setting.RecommendedGroupsOption:
 		return UpdateOptionsBulk(map[string]string{key: value})
 	case operation_setting.EpaySignTypeOptionKey, operation_setting.EpayMerchantPrivateKeyOptionKey, operation_setting.EpayPlatformPublicKeyOptionKey:
 		// The live gateway must only switch credentials or signing mode after commit.

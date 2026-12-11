@@ -138,7 +138,12 @@ test('inline group switching sends only group-selection fields', async () => {
               apiKey={apiKey}
               groupOptions={[
                 { value: 'default', label: 'default', desc: 'Default group' },
-                { value: 'gemini-vip', label: 'vip', desc: 'Priority group' },
+                {
+                  value: 'gemini-vip',
+                  label: 'vip',
+                  desc: 'Priority group',
+                  recommended: true,
+                },
               ]}
             />
           </ApiKeysProvider>
@@ -152,8 +157,13 @@ test('inline group switching sends only group-selection fields', async () => {
   )
   assert.ok(trigger)
   await act(async () => trigger.click())
-  const category = screen.getByRole('checkbox', { name: 'Gemini' })
+  const category = screen.getByRole('radio', { name: 'Gemini' })
   await act(async () => category.click())
+  assert.ok(
+    screen
+      .getByRole('option', { name: /Recommended/ })
+      .textContent?.includes('vip')
+  )
   assert.equal(screen.queryByRole('option', { name: /Default group/ }), null)
   assert.deepEqual(calls, [])
   const vipOption = screen.getByRole('option', { name: /Priority group/ })

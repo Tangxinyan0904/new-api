@@ -48,12 +48,15 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	prevUnit, prevRedis := common.QuotaPerUnit, common.RedisEnabled
 	rateKey := operation_setting.InvoiceRateOptionKey
 	prevRate := operation_setting.GetInvoiceSettings().AdminCreditCNYPerUSD
+	minimumKey := operation_setting.InvoiceMinimumRechargeOptionKey
+	prevMinimum := operation_setting.GetInvoiceSettings().MinimumRechargeCNY
 	prevOptions := common.OptionMap
 	DB, LOG_DB = db, db
 	common.QuotaPerUnit, common.RedisEnabled, common.OptionMap = 100, false, map[string]string{}
 	common.SetDatabaseTypes(common.DatabaseType(dialect), common.DatabaseType(dialect))
 	initCol()
 	t.Cleanup(func() {
+		assert.NoError(t, updateOptionMap(minimumKey, prevMinimum))
 		assert.NoError(t, updateOptionMap(rateKey, strconv.FormatFloat(prevRate, 'f', -1, 64)))
 		common.OptionMap, common.QuotaPerUnit, common.RedisEnabled = prevOptions, prevUnit, prevRedis
 		DB, LOG_DB = prev, prevLog
@@ -148,6 +151,19 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, InvoiceSummary{PaidCents: 1012, ManualCents: 700, AdjustmentCents: -200, AvailableCents: 1512}, sum)
 	appInput := InvoiceApplicationInput{AmountCents: 1512, ExpectedDate: "2027-01-02", Contact: "test", Details: "Title", Files: []InvoiceFileInput{{Name: "title.png", MIME: "image/png", Data: []byte("billing details")}}}
+
+	// Invoice corrections may change the available amount, but cannot unlock applications.
+	require.NoError(t, UpdateOption(minimumKey, "17.13"))
+	require.Error(t, UpdateOption(minimumKey, "0.001"))
+	require.NoError(t, AddInvoiceAdjustment(member.Id, admin.Id, 5000, "Verified correction"))
+	sum, err = GetInvoiceSummary(member.Id)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, sum.RechargeShortfallCents)
+	assert.EqualValues(t, 1713, sum.MinimumRechargeCents)
+	_, err = CreateInvoiceApplication(member.Id, appInput)
+	require.ErrorIs(t, err, ErrInvoiceMinimumRecharge)
+	require.NoError(t, AddInvoiceAdjustment(member.Id, admin.Id, -5000, "Reverse test correction"))
+	require.NoError(t, updateOptionMap(minimumKey, "17.12"))
 	start := make(chan struct{})
 	var errors [2]error
 	var apps [2]*InvoiceApplication
@@ -193,6 +209,8 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	appInput.AmountCents = 1502
 	second, err := CreateInvoiceApplication(member.Id, appInput)
 	require.NoError(t, err)
+	// Raising the minimum only blocks new applications. Existing requests can still be issued and downloaded.
+	require.NoError(t, updateOptionMap(minimumKey, "17.22"))
 	second, err = ReviewInvoiceApplication(second.ID, admin.Id, InvoiceReviewInput{Status: InvoiceIssued, Receipt: &receipt})
 	require.NoError(t, err)
 	require.Len(t, second.Attachments, 2)
@@ -205,7 +223,7 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	assert.Equal(t, receipt.Data, f.Data)
 	sum, err = GetInvoiceSummary(member.Id)
 	require.NoError(t, err)
-	assert.Equal(t, InvoiceSummary{PaidCents: 1012, ManualCents: 700, AdjustmentCents: -210, IssuedCents: 1502}, sum)
+	assert.Equal(t, InvoiceSummary{PaidCents: 1012, ManualCents: 700, AdjustmentCents: -210, IssuedCents: 1502, MinimumRechargeCents: 1722, RechargeShortfallCents: 10}, sum)
 	results, n, err := ListInvoiceApplications(member.Id, InvoiceIssued, 0, 10)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)

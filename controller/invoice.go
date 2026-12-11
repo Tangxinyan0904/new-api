@@ -29,7 +29,7 @@ func invoiceError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, model.ErrInvoiceNotFound):
 		common.ApiErrorStatus(c, http.StatusNotFound, err)
-	case errors.Is(err, model.ErrInvoiceState), errors.Is(err, model.ErrInvoiceLimit):
+	case errors.Is(err, model.ErrInvoiceState), errors.Is(err, model.ErrInvoiceLimit), errors.Is(err, model.ErrInvoiceMinimumRecharge):
 		common.ApiErrorStatus(c, http.StatusConflict, err)
 	case errors.Is(err, model.ErrInvoiceInvalid), errors.Is(err, errInvoiceFiles), errors.Is(err, errInvoiceReceipt):
 		common.ApiErrorStatus(c, http.StatusBadRequest, err)

@@ -18,6 +18,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -47,6 +49,12 @@ func invoiceHTTPForm(t *testing.T, fields map[string]string, uploads ...invoiceT
 
 func TestInvoiceHTTPApplicationsAndPrivateFiles(t *testing.T) {
 	setupRelayRouterTestDB(t)
+	const minimumKey = operation_setting.InvoiceMinimumRechargeOptionKey
+	previousMinimum := operation_setting.GetInvoiceSettings().MinimumRechargeCNY
+	t.Cleanup(func() {
+		assert.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{minimumKey: previousMinimum}))
+	})
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{minimumKey: "0"}))
 	require.NoError(t, model.DB.AutoMigrate(&model.UserSession{}, &model.UserAccessToken{}, &model.CasbinRule{}, &model.AuditLog{}, &model.TopUp{}, &model.SubscriptionOrder{}, &model.InvoiceApplication{}, &model.InvoiceFile{}, &model.InvoiceAdjustment{}))
 	engine := gin.New()
 	SetApiRouter(engine)
@@ -89,6 +97,14 @@ func TestInvoiceHTTPApplicationsAndPrivateFiles(t *testing.T) {
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &created))
 	require.Equal(t, ownerID, created.Data.UserID)
 	require.Len(t, created.Data.Attachments, 1)
+	// A policy change is enforced on the next POST even when the client has
+	// a previous summary. The existing application and private receipt remain accessible.
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{minimumKey: "1.00"}))
+	require.Equal(t, 200, adjust(150).Code)
+	body, typ = invoiceHTTPForm(t, fields)
+	blocked := send("POST", "/self", owner, typ, body)
+	require.Equal(t, http.StatusConflict, blocked.Code, blocked.Body.String())
+	assert.Contains(t, blocked.Body.String(), "The total eligible top-up amount is below the invoice minimum")
 	id := created.Data.ID
 	fileID := created.Data.Attachments[0].ID
 	personal := fmt.Sprintf("/self/%d/files/%d", id, fileID)

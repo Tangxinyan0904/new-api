@@ -8,16 +8,18 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
 var (
-	ErrInvoiceInvalid  = common.NewMessage("Invalid invoice parameters")
-	ErrInvoiceLimit    = common.NewMessage("Invoice amount exceeds the available allowance")
-	ErrInvoiceNotFound = common.NewMessage("Invoice record not found")
-	ErrInvoiceState    = common.NewMessage("The invoice status cannot be changed")
+	ErrInvoiceInvalid         = common.NewMessage("Invalid invoice parameters")
+	ErrInvoiceLimit           = common.NewMessage("Invoice amount exceeds the available allowance")
+	ErrInvoiceMinimumRecharge = common.NewMessage("The total eligible top-up amount is below the invoice minimum")
+	ErrInvoiceNotFound        = common.NewMessage("Invoice record not found")
+	ErrInvoiceState           = common.NewMessage("The invoice status cannot be changed")
 )
 
 const (
@@ -101,12 +103,14 @@ func (credit *InvoiceAdjustment) recordWalletCredit(tx *gorm.DB) error {
 }
 
 type InvoiceSummary struct {
-	AvailableCents  int64 `json:"available_cents"`
-	PaidCents       int64 `json:"paid_cents"`
-	ManualCents     int64 `json:"manual_cents"`
-	AdjustmentCents int64 `json:"adjustment_cents"`
-	ReservedCents   int64 `json:"reserved_cents"`
-	IssuedCents     int64 `json:"issued_cents"`
+	MinimumRechargeCents   int64 `json:"minimum_recharge_cents"`
+	RechargeShortfallCents int64 `json:"recharge_shortfall_cents"`
+	AvailableCents         int64 `json:"available_cents"`
+	PaidCents              int64 `json:"paid_cents"`
+	ManualCents            int64 `json:"manual_cents"`
+	AdjustmentCents        int64 `json:"adjustment_cents"`
+	ReservedCents          int64 `json:"reserved_cents"`
+	IssuedCents            int64 `json:"issued_cents"`
 }
 
 type InvoiceFileInput struct {
@@ -237,6 +241,16 @@ func invoiceSummary(tx *gorm.DB, userID int) (InvoiceSummary, error) {
 		return result, ErrInvoiceInvalid
 	}
 	result.AvailableCents = max(result.AvailableCents, 0)
+	result.MinimumRechargeCents, err = operation_setting.ParseInvoiceMinimumRecharge(operation_setting.GetInvoiceSettings().MinimumRechargeCNY)
+	if err != nil {
+		return result, err
+	}
+	if result.MinimumRechargeCents > 0 {
+		// Only paid top-ups and wallet credit adjustments count toward lifetime
+		// recharge. Reserving or issuing an invoice never consumes this total.
+		missing := result.MinimumRechargeCents - result.PaidCents - result.ManualCents
+		result.RechargeShortfallCents = min(max(0, missing), invoiceMaxCents)
+	}
 	return result, nil
 }
 
@@ -256,6 +270,9 @@ func CreateInvoiceApplication(userID int, input InvoiceApplicationInput) (*Invoi
 		summary, err := invoiceSummary(tx, userID)
 		if err != nil {
 			return err
+		}
+		if summary.RechargeShortfallCents > 0 {
+			return ErrInvoiceMinimumRecharge
 		}
 		if app.AmountCents > summary.AvailableCents {
 			return ErrInvoiceLimit

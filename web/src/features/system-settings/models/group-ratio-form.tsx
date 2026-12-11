@@ -66,6 +66,7 @@ import {
 } from './group-ratio-visual-editor'
 
 type GroupFormValues = {
+  RecommendedGroups: string
   GroupRatio: string
   TopupGroupRatio: string
   UserUsableGroups: string
@@ -168,6 +169,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
           <GroupRatioVisualEditor
             section={section}
             onSectionChange={setSection}
+            recommendedGroups={values.RecommendedGroups ?? '[]'}
             groupRatio={values.GroupRatio ?? ''}
             topupGroupRatio={values.TopupGroupRatio ?? ''}
             userUsableGroups={values.UserUsableGroups ?? ''}
@@ -358,6 +360,27 @@ export const GroupRatioForm = memo(function GroupRatioForm({
                   <FormDescription>
                     {t('Selected special ratio rules shown in the wallet.')}
                   </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name='RecommendedGroups'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Recommended groups')}</FormLabel>
+                  <FormControl>
+                    <JsonCodeEditor
+                      value={field.value}
+                      onChange={field.onChange}
+                      name={field.name}
+                      onBlur={field.onBlur}
+                      textareaRef={field.ref}
+                      heightClassName='h-40 min-h-40 max-h-40'
+                    />
+                  </FormControl>
                   <FormMessage />
                 </FormItem>
               )}

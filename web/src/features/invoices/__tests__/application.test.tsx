@@ -32,7 +32,7 @@ import { api } from '@/lib/api'
 import { ApplicationForm } from '../application-form'
 import { invoiceCents } from '../form'
 
-function application(available = 3505) {
+function application(available = 3505, minimum = 0, shortfall = 0) {
   const client = new QueryClient({
     defaultOptions: { mutations: { retry: false } },
   })
@@ -41,6 +41,8 @@ function application(available = 3505) {
       <ApplicationForm
         summary={{
           available_cents: available,
+          minimum_recharge_cents: minimum,
+          recharge_shortfall_cents: shortfall,
           paid_cents: 3505,
           manual_cents: 0,
           adjustment_cents: 0,
@@ -96,6 +98,23 @@ it('keeps an above-balance application on the form without submitting', async ()
     )
   ).toBeInTheDocument()
   expect(post).not.toHaveBeenCalled()
+})
+it('shows the threshold and missing amount and blocks an otherwise funded application', () => {
+  application(3505, 4000, 495)
+  expect(
+    screen.getByText(/40.00.*in total eligible top-ups/)
+  ).toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('4.95')
+  expect(
+    screen.getByRole('button', { name: 'Submit application' })
+  ).toBeDisabled()
+})
+it('allows an application when lifetime top-ups meet the minimum and remaining allowance is smaller', () => {
+  application(100, 3505, 0)
+  expect(
+    screen.getByRole('button', { name: 'Submit application' })
+  ).toBeEnabled()
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
 })
 it('disables submission when no amount is available', () => {
   application(0)

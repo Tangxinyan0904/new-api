@@ -32,6 +32,16 @@ export const Route = createFileRoute(
     if (params.section === 'sensitive-words') {
       throw redirect({ to: '/request-processing', replace: true })
     }
+    if (
+      params.section === 'ticket-limits' ||
+      params.section === 'token-limits'
+    ) {
+      throw redirect({
+        to: '/system-settings/security/$section',
+        params: { section: 'other-limits' },
+        replace: true,
+      })
+    }
     const validSections = SECURITY_SECTION_IDS as unknown as string[]
     if (!validSections.includes(params.section)) {
       throw redirect({
