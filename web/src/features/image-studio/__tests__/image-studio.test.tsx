@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
@@ -30,6 +30,8 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 import { ImageStudio } from '..'
 import * as imageApi from '../api'
 import { readGeneratedImages } from '../api'
+import * as files from '../image-file'
+import * as history from '../image-history'
 import {
   imageParameters,
   makeImageRequest,
@@ -624,4 +626,150 @@ describe('image studio', () => {
       readGeneratedImages({ data: { url: embedded } }, 'compatible')
     ).toEqual([expect.objectContaining({ src: embedded, extension: 'jpeg' })])
   })
+})
+
+function setupGalleryGeneration() {
+  vi.mocked(getUserGroups).mockResolvedValue([
+    { value: '生图', label: '生图', ratio: 1 },
+  ])
+  vi.mocked(getUserModels).mockResolvedValue([
+    { value: 'gpt-image-2', label: 'gpt-image-2' },
+  ])
+  localStorage.setItem(
+    'image-studio-draft:v1:1',
+    JSON.stringify({
+      group: '生图',
+      model: 'gpt-image-2',
+      prompt: 'An apple',
+    })
+  )
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  client.setQueryData(STATUS_QUERY_KEY, { api_info: [] })
+  const page = () => (
+    <QueryClientProvider client={client}>
+      <ImageStudio />
+    </QueryClientProvider>
+  )
+  return { client, page }
+}
+
+it('saves an in-flight generation for the account that started it after an account switch', async () => {
+  signedInUserID = 1
+  const { client, page } = setupGalleryGeneration()
+  const stored: history.StoredStudioImage[] = []
+  const list = vi
+    .spyOn(history, 'listStudioImages')
+    .mockImplementation(async (userID) =>
+      stored.filter((item) => item.userID === userID)
+    )
+  const save = vi
+    .spyOn(history, 'saveStudioImages')
+    .mockImplementation(async (userID, rows) => {
+      stored.push(...rows.map((row) => ({ ...row, userID })))
+    })
+  const image = {
+    id: 'first-account',
+    src: 'https://cdn.example.test/first',
+    extension: '',
+  }
+  const blob = new Blob(['png'], { type: 'image/png' })
+  const read = vi.spyOn(files, 'readStudioImageBlob').mockResolvedValue(blob)
+  const generated = Promise.withResolvers<imageApi.StudioImage[]>()
+  const post = vi
+    .spyOn(imageApi, 'generateImages')
+    .mockReturnValue(generated.promise)
+  vi.stubGlobal(
+    'URL',
+    Object.assign(class extends URL {}, {
+      createObjectURL: vi.fn(() => 'blob:account-one'),
+      revokeObjectURL: vi.fn(),
+    })
+  )
+  try {
+    const user = userEvent.setup()
+    const view = render(page())
+    const generate = await screen.findByRole('button', {
+      name: 'Generate image',
+    })
+    await waitFor(() => expect(generate).toBeEnabled())
+    await user.click(generate)
+    signedInUserID = 2
+    view.rerender(page())
+    await waitFor(() => expect(list).toHaveBeenCalledWith(2))
+    await act(async () => generated.resolve([image]))
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(1, [
+        expect.objectContaining({ id: image.id, blob }),
+      ])
+    )
+    expect(screen.queryByRole('img', { name: 'Generated image' })).toBeNull()
+    signedInUserID = 1
+    view.rerender(page())
+    await waitFor(() =>
+      expect(
+        screen.getByRole('img', { name: 'Generated image' })
+      ).toHaveAttribute('src', 'blob:account-one')
+    )
+    expect(post).toHaveBeenCalledTimes(1)
+  } finally {
+    list.mockRestore()
+    save.mockRestore()
+    read.mockRestore()
+    post.mockRestore()
+    vi.unstubAllGlobals()
+    client.clear()
+    signedInUserID = 1
+  }
+})
+
+it('keeps the current image downloadable even if the browser cannot save it', async () => {
+  signedInUserID = 1
+  const { client, page } = setupGalleryGeneration()
+  const list = vi.spyOn(history, 'listStudioImages').mockResolvedValue([])
+  const save = vi
+    .spyOn(history, 'saveStudioImages')
+    .mockRejectedValue(new DOMException('Full', 'QuotaExceededError'))
+  const image = {
+    id: 'on-page',
+    src: 'https://cdn.example.test/open',
+    extension: '',
+  }
+  const blob = new Blob(['sample'], { type: 'image/png' })
+  const reading = Promise.withResolvers<Blob>()
+  const read = vi
+    .spyOn(files, 'readStudioImageBlob')
+    .mockReturnValue(reading.promise)
+  const download = vi
+    .spyOn(files, 'downloadStudioImage')
+    .mockImplementation(() => {})
+  const post = vi.spyOn(imageApi, 'generateImages').mockResolvedValue([image])
+  try {
+    const user = userEvent.setup()
+    render(page())
+    const generate = await screen.findByRole('button', {
+      name: 'Generate image',
+    })
+    await waitFor(() => expect(generate).toBeEnabled())
+    await user.click(generate)
+    expect(
+      await screen.findByRole('img', { name: 'Generated image' })
+    ).toHaveAttribute('src', image.src)
+    await user.click(screen.getByRole('button', { name: 'Download' }))
+    await act(async () => reading.resolve(blob))
+    expect(
+      await screen.findByText('This image could not be saved in this browser.')
+    ).toBeVisible()
+    await waitFor(() => expect(download).toHaveBeenCalledWith(blob, image.id))
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledTimes(1)
+  } finally {
+    list.mockRestore()
+    save.mockRestore()
+    read.mockRestore()
+    download.mockRestore()
+    post.mockRestore()
+    client.clear()
+  }
 })

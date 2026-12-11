@@ -53,6 +53,7 @@ import {
 } from './parameters'
 import { StudioPricePreview } from './price-preview'
 import { useStudioRequestURLs } from './request-url'
+import { useStudioGallery } from './use-studio-gallery'
 
 export function ImageStudio() {
   const { t } = useTranslation()
@@ -97,7 +98,11 @@ function StudioForm({ userID }: { userID: number }) {
   const activeModel =
     allowedGroup && models.data?.some((m) => m.value === model) ? model : ''
   const submitting = useRef(false)
+  const gallery = useStudioGallery(userID)
   const generation = useMutation({
+    onSuccess: (images) => {
+      void gallery.remember(images)
+    },
     onSettled: () => {
       submitting.current = false
     },
@@ -158,17 +163,18 @@ function StudioForm({ userID }: { userID: number }) {
       generation.mutate()
     }
   }
-  if (groups.isPending) return <LoadingState />
-  if (groups.isError) {
-    return (
+  let controls
+  if (groups.isPending) {
+    controls = <LoadingState />
+  } else if (groups.isError) {
+    controls = (
       <ErrorState
         description={getServerErrorMessage(groups.error)}
         onRetry={() => void groups.refetch()}
       />
     )
-  }
-  if (!groups.data.length) {
-    return (
+  } else if (!groups.data.length) {
+    controls = (
       <EmptyState
         icon={ImageIcon}
         title={t('No image generation groups available')}
@@ -178,9 +184,8 @@ function StudioForm({ userID }: { userID: number }) {
         bordered
       />
     )
-  }
-  return (
-    <div className='mx-auto grid w-full max-w-6xl items-start gap-5 pb-6 lg:grid-cols-[minmax(20rem,0.9fr)_minmax(0,1.1fr)]'>
+  } else {
+    controls = (
       <TitledCard
         title={t('Generation settings')}
         icon={<WandSparkles />}
@@ -342,6 +347,11 @@ function StudioForm({ userID }: { userID: number }) {
           </Button>
         </form>
       </TitledCard>
+    )
+  }
+  return (
+    <div className='mx-auto grid w-full max-w-6xl items-start gap-5 pb-6 lg:grid-cols-[minmax(20rem,0.9fr)_minmax(0,1.1fr)]'>
+      {controls}
       <TitledCard
         title={t('Generated images')}
         icon={<Aperture />}
@@ -349,6 +359,12 @@ function StudioForm({ userID }: { userID: number }) {
       >
         <div aria-live='polite' aria-busy={busy}>
           <ImageResults
+            key={generation.data?.[0]?.id ?? 'history'}
+            history={gallery.history.data}
+            historyError={gallery.history.isError}
+            onRetryHistory={() => void gallery.history.refetch()}
+            failedIDs={gallery.failedIDs}
+            onRemove={gallery.remove}
             pending={busy}
             error={generation.error}
             images={generation.data}

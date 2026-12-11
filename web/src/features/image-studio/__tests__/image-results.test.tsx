@@ -16,12 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 
 import { StudioRouteCompatibilityError } from '../api'
+import { downloadStudioImage } from '../image-file'
 import { ImageResults } from '../image-results'
+
+vi.mock('../image-file', () => ({
+  downloadStudioImage: vi.fn(),
+  readStudioImageBlob: vi.fn(),
+}))
+
+afterEach(() => vi.unstubAllGlobals())
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -54,4 +62,45 @@ it('offers a manual switch only for a pre-submit route error', async () => {
   )
   expect(screen.queryByRole('button')).toBeNull()
   expect(screen.getByRole('alert')).toHaveTextContent('Delivery status unknown')
+})
+
+it('downloads a saved original and deletes only the confirmed image', async () => {
+  const user = userEvent.setup()
+  const blob = new Blob(['png'], { type: 'image/png' })
+  vi.stubGlobal(
+    'URL',
+    Object.assign(class extends URL {}, {
+      createObjectURL: vi.fn(() => 'blob:preview'),
+      revokeObjectURL: vi.fn(),
+    })
+  )
+  const onRemove = vi.fn().mockResolvedValue(undefined)
+  const history = [
+    { id: 'a', userID: 1, blob, createdAt: 2 },
+    { id: 'b', userID: 1, blob, createdAt: 1 },
+  ]
+  render(
+    <ImageResults
+      pending={false}
+      error={null}
+      history={history}
+      images={[{ id: 'a', src: 'https://outside.test/a', extension: '' }]}
+      onRemove={onRemove}
+    />
+  )
+  const thumbnails = within(
+    screen.getByRole('group', { name: 'Recent images' })
+  ).getAllByRole('button')
+  expect(thumbnails).toHaveLength(2)
+  await user.click(thumbnails[1])
+  await user.click(screen.getByRole('button', { name: 'Download' }))
+  expect(downloadStudioImage).toHaveBeenCalledWith(blob, 'b')
+  await user.click(screen.getByRole('button', { name: 'Delete' }))
+  expect(onRemove).not.toHaveBeenCalled()
+  await user.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', {
+      name: 'Delete',
+    })
+  )
+  await waitFor(() => expect(onRemove).toHaveBeenCalledWith('b'))
 })

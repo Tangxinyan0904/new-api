@@ -67,6 +67,7 @@ it('submits a selected remote line through this site without a route ticket or c
     redirect: 'error',
     headers: {
       Authorization: 'Bearer local-session-fixture',
+      Accept: 'application/json; studio-images=inline',
       'X-Image-Studio-API-Key': testKey,
       'Content-Type': 'application/json',
     },

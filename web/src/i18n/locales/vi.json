@@ -8495,6 +8495,13 @@
     "Estimated charge": "Phí ước tính",
     "Site reference price": "Giá tham khảo của trang",
     "{{price}} × {{ratio}} group rate": "{{price}} × hệ số nhóm {{ratio}}",
-    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "{{price}}/ảnh × {{quantity}} ảnh × hệ số nhóm {{ratio}}"
+    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "{{price}}/ảnh × {{quantity}} ảnh × hệ số nhóm {{ratio}}",
+    "Recent images": "Ảnh gần đây",
+    "This browser keeps up to {{count}} recent images for this account.": "Trình duyệt này lưu tối đa {{count}} ảnh gần nhất của tài khoản này.",
+    "Preview image {{number}}": "Xem trước ảnh {{number}}",
+    "Remove this image from this browser?": "Xóa ảnh này khỏi trình duyệt?",
+    "Could not load images saved in this browser.": "Không thể tải ảnh đã lưu trong trình duyệt này.",
+    "This image could not be saved in this browser.": "Không thể lưu ảnh này trong trình duyệt.",
+    "Could not download this image.": "Không thể tải ảnh này xuống."
   }
 }

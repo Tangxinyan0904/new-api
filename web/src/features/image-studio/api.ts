@@ -29,7 +29,11 @@ import {
 import { sha256Hex } from '@/lib/sha256'
 
 import { submitWithImageKey } from './key-generation'
-import { isGeminiImageModel, makeImageRequest } from './parameters'
+import {
+  isGeminiImageModel,
+  makeImageRequest,
+  STUDIO_IMAGE_ACCEPT,
+} from './parameters'
 import { normalizeStudioBaseURL } from './request-url'
 
 export async function getImageStudioPricing(group: string, model: string) {
@@ -209,6 +213,9 @@ export async function generateImages(
   }
   if (base === window.location.origin) {
     const { data } = await api.post<ImageResponse>(request.path, request.body, {
+      headers: isGeminiImageModel(model)
+        ? undefined
+        : { Accept: STUDIO_IMAGE_ACCEPT },
       singleUseAuthorization: true,
       timeout: 0,
     })
@@ -258,6 +265,7 @@ export async function generateImages(
       headers: {
         'Content-Type': 'application/json',
         'X-Image-Studio-Ticket': issued.ticket,
+        ...(!isGeminiImageModel(model) && { Accept: STUDIO_IMAGE_ACCEPT }),
       },
       credentials: 'omit',
       redirect: 'error',

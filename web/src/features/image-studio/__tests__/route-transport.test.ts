@@ -81,7 +81,10 @@ it('keeps normal session authentication only on the current gateway', async () =
   expect(api.post).toHaveBeenCalledWith(
     '/pg/images/generations?group=%E7%94%9F%E5%9B%BE+A',
     expect.anything(),
-    expect.objectContaining({ singleUseAuthorization: true })
+    expect.objectContaining({
+      singleUseAuthorization: true,
+      headers: { Accept: 'application/json; studio-images=inline' },
+    })
   )
   expect(fetch).not.toHaveBeenCalled()
   expect(images).toHaveLength(1)

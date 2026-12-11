@@ -92,7 +92,7 @@ func SetApiRouter(router *gin.Engine) {
 			userRoute.GET("/groups", controller.GetUserGroups)
 
 			userRoute.POST("/image-studio/key-generation", middleware.DisableCache(), middleware.ImageStudioSuppliedKeyAuth,
-				middleware.UserCriticalRateLimit("image-studio-key"), controller.PrepareImageStudioSuppliedKey, middleware.ModelRequestRateLimit(), controller.GenerateImageWithSuppliedKey)
+				middleware.UserCriticalRateLimit("image-studio-key"), controller.PrepareImageStudioSuppliedKey, middleware.ModelRequestRateLimit(), middleware.StudioImageFiles, controller.GenerateImageWithSuppliedKey)
 
 			selfRoute := userRoute.Group("/")
 			selfRoute.Use(middleware.DisableCache(), middleware.UserAuth())

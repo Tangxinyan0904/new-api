@@ -8495,6 +8495,13 @@
     "Estimated charge": "予想料金",
     "Site reference price": "当サイトの参考料金",
     "{{price}} × {{ratio}} group rate": "{{price}} × グループ倍率 {{ratio}}",
-    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "1 枚 {{price}} × {{quantity}} 枚 × グループ倍率 {{ratio}}"
+    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "1 枚 {{price}} × {{quantity}} 枚 × グループ倍率 {{ratio}}",
+    "Recent images": "最近の画像",
+    "This browser keeps up to {{count}} recent images for this account.": "このブラウザには、このアカウントの最近の画像が最大 {{count}} 枚保存されます。",
+    "Preview image {{number}}": "画像 {{number}} をプレビュー",
+    "Remove this image from this browser?": "このブラウザから画像を削除しますか？",
+    "Could not load images saved in this browser.": "このブラウザに保存した画像を読み込めませんでした。",
+    "This image could not be saved in this browser.": "このブラウザに画像を保存できませんでした。",
+    "Could not download this image.": "画像をダウンロードできませんでした。"
   }
 }

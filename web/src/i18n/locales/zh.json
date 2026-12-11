@@ -8495,6 +8495,13 @@
     "Estimated charge": "预计扣费",
     "Site reference price": "本站参考价",
     "{{price}} × {{ratio}} group rate": "{{price}} × 分组倍率 {{ratio}}",
-    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "{{price}}/张 × {{quantity}} 张 × 分组倍率 {{ratio}}"
+    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "{{price}}/张 × {{quantity}} 张 × 分组倍率 {{ratio}}",
+    "Recent images": "最近生成的图片",
+    "This browser keeps up to {{count}} recent images for this account.": "此浏览器最多保留当前账号最近生成的 {{count}} 张图片。",
+    "Preview image {{number}}": "预览第 {{number}} 张图片",
+    "Remove this image from this browser?": "从此浏览器删除这张图片？",
+    "Could not load images saved in this browser.": "无法读取暂存在此浏览器中的图片。",
+    "This image could not be saved in this browser.": "这张图片未能暂存到此浏览器。",
+    "Could not download this image.": "这张图片下载失败。"
   }
 }

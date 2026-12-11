@@ -22,7 +22,11 @@ import { getFreshAuthHeaders } from '@/lib/api'
 import { getServerMessage } from '@/lib/server-error-message'
 
 import type { ImageResponse } from './api'
-import { isGeminiImageModel, type makeImageRequest } from './parameters'
+import {
+  isGeminiImageModel,
+  STUDIO_IMAGE_ACCEPT,
+  type makeImageRequest,
+} from './parameters'
 
 /** Submit once using the supplied relay key. Third-party responses and fetch
  * errors must not retain the request or reflect the key back into the UI. */
@@ -45,6 +49,7 @@ export async function submitWithImageKey(
   let path: string
   let body: string
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (!isGeminiImageModel(model)) headers.Accept = STUDIO_IMAGE_ACCEPT
   if (currentSite) {
     path = isGeminiImageModel(model)
       ? `/v1beta/models/${encodeURIComponent(model)}:generateContent`

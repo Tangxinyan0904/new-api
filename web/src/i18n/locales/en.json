@@ -8495,6 +8495,13 @@
     "Estimated charge": "Estimated charge",
     "Site reference price": "Site reference price",
     "{{price}} × {{ratio}} group rate": "{{price}} × {{ratio}} group rate",
-    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "{{price}}/image × {{quantity}} × {{ratio}} group rate"
+    "{{price}}/image × {{quantity}} × {{ratio}} group rate": "{{price}}/image × {{quantity}} × {{ratio}} group rate",
+    "Recent images": "Recent images",
+    "This browser keeps up to {{count}} recent images for this account.": "This browser keeps up to {{count}} recent images for this account.",
+    "Preview image {{number}}": "Preview image {{number}}",
+    "Remove this image from this browser?": "Remove this image from this browser?",
+    "Could not load images saved in this browser.": "Could not load images saved in this browser.",
+    "This image could not be saved in this browser.": "This image could not be saved in this browser.",
+    "Could not download this image.": "Could not download this image."
   }
 }

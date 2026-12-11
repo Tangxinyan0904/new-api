@@ -38,6 +38,9 @@ const extendedRatios = [...commonRatios, '1:4', '4:1', '1:8', '8:1']
 const commonSizes = ['1024x1024', '1536x1024', '1024x1536']
 const counts = Array.from({ length: 10 }, (_, i) => String(i + 1))
 
+// A gateway response preference; this is never part of the model's paid request.
+export const STUDIO_IMAGE_ACCEPT = 'application/json; studio-images=inline'
+
 export const isGeminiImageModel = (model: string) =>
   /gemini|banana/i.test(model)
 

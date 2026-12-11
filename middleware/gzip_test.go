@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/binary"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/constant"
+	ginGzip "github.com/gin-contrib/gzip"
 	"github.com/gin-gonic/gin"
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
@@ -18,6 +20,33 @@ import (
 )
 
 var zstdMagic = []byte{0x28, 0xb5, 0x2f, 0xfd}
+
+func TestStudioFileResponseWithOuterGzip(t *testing.T) {
+	const original = `{"data":[{"url":"https://cdn.example/result"}]}`
+	const inline = `{"data":[{"url":"data:image/gif;base64,R0lGODlhAQABAA=="}]}`
+	router := gin.New()
+	router.Use(ginGzip.Gzip(ginGzip.DefaultCompression))
+	router.POST("/images", func(c *gin.Context) {
+		writer := studioImageFileWriter{c.Writer, func(data []byte) []byte {
+			require.Equal(t, original, string(data))
+			return []byte(inline)
+		}}
+		n, err := writer.Write([]byte(original))
+		require.NoError(t, err)
+		require.Equal(t, len(original), n)
+	})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/images", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	router.ServeHTTP(rec, req)
+	require.Equal(t, "gzip", rec.Result().Header.Get("Content-Encoding"))
+	gz, err := gzip.NewReader(rec.Body)
+	require.NoError(t, err)
+	defer gz.Close()
+	content, err := io.ReadAll(gz)
+	require.NoError(t, err)
+	require.Equal(t, inline, string(content))
+}
 
 // zstdRLEBlock is a last block that repeats 'a' once.
 var zstdRLEBlock = []byte{0x0b, 0x00, 0x00, 'a'}

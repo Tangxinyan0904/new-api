@@ -63,6 +63,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/user/sessions/:sid":                 accessTokenSessionRule,
 	"POST /api/user/sessions/revoke-others":          accessTokenSessionRule,
 	"POST /api/user/image-studio/key-generation":     accessTokenSessionRule,
+	"GET /api/user/image-studio/price":               accessTokenSessionRule,
 	"POST /api/user/image-studio/route-ticket":       accessTokenSessionRule,
 	"GET /api/user/self/groups":                      accessTokenScopeRule("profile:read"),
 	"GET /api/user/self":                             accessTokenScopeRule("profile:read"),
