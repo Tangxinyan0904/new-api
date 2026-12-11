@@ -76,6 +76,7 @@ export const SIDEBAR_MODULES_DEFAULT: SidebarModulesAdminConfig = {
     personal: true,
     violations: true,
     security: true,
+    invoices: true,
     tickets: true,
   },
   admin: {
@@ -86,6 +87,7 @@ export const SIDEBAR_MODULES_DEFAULT: SidebarModulesAdminConfig = {
     user: true,
     setting: true,
     subscription: true,
+    invoices: true,
     tickets: true,
   },
 }

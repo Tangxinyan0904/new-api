@@ -271,6 +271,12 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/redemption/invalid": accessTokenScopeRule("redemption:write"),
 	"DELETE /api/redemption/:id":     accessTokenScopeRule("redemption:write"),
 
+	// Personal tax information is available only through a dashboard login.
+	"GET /api/invoice/summary":                accessTokenSessionRule,
+	"GET /api/invoice/self":                   accessTokenSessionRule,
+	"POST /api/invoice/self":                  accessTokenSessionRule,
+	"GET /api/invoice/self/:id/files/:fileId": accessTokenSessionRule,
+
 	// router/api-router.go: /api/ticket (self)
 	"GET /api/ticket/self":           accessTokenScopeRule("support_ticket:read"),
 	"GET /api/ticket/self/unread":    accessTokenScopeRule("support_ticket:read"),

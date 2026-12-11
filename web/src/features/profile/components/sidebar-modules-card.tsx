@@ -133,6 +133,11 @@ export function SidebarModulesCard() {
           description: t('Balance and top-up management'),
         },
         {
+          key: 'invoices',
+          title: t('Invoice requests'),
+          description: t('Submit requests and download issued invoices.'),
+        },
+        {
           key: 'personal',
           title: t('Personal Settings'),
           description: t('Personal info settings'),

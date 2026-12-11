@@ -276,6 +276,9 @@ func validateOptionValue(key string, value string) error {
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
 	}
+	if key == operation_setting.InvoiceRateOptionKey {
+		return operation_setting.ValidateInvoiceRate(value)
+	}
 	if err := operation_setting.ValidateQuotaOption(key, value); err != nil {
 		return err
 	}

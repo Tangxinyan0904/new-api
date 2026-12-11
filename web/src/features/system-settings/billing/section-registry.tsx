@@ -107,6 +107,10 @@ const BILLING_SECTIONS = [
       <PricingSection
         defaultValues={{
           QuotaPerUnit: settings.QuotaPerUnit,
+          invoice_setting: {
+            admin_credit_cny_per_usd:
+              settings['invoice_setting.admin_credit_cny_per_usd'],
+          },
           USDExchangeRate: settings.USDExchangeRate,
           DisplayInCurrencyEnabled: settings.DisplayInCurrencyEnabled,
           DisplayTokenStatEnabled: settings.DisplayTokenStatEnabled,

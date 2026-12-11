@@ -628,6 +628,14 @@ describe('image studio', () => {
   })
 })
 
+function deferredResult<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
 function setupGalleryGeneration() {
   vi.mocked(getUserGroups).mockResolvedValue([
     { value: '生图', label: '生图', ratio: 1 },
@@ -676,7 +684,7 @@ it('saves an in-flight generation for the account that started it after an accou
   }
   const blob = new Blob(['png'], { type: 'image/png' })
   const read = vi.spyOn(files, 'readStudioImageBlob').mockResolvedValue(blob)
-  const generated = Promise.withResolvers<imageApi.StudioImage[]>()
+  const generated = deferredResult<imageApi.StudioImage[]>()
   const post = vi
     .spyOn(imageApi, 'generateImages')
     .mockReturnValue(generated.promise)
@@ -737,7 +745,7 @@ it('keeps the current image downloadable even if the browser cannot save it', as
     extension: '',
   }
   const blob = new Blob(['sample'], { type: 'image/png' })
-  const reading = Promise.withResolvers<Blob>()
+  const reading = deferredResult<Blob>()
   const read = vi
     .spyOn(files, 'readStudioImageBlob')
     .mockReturnValue(reading.promise)

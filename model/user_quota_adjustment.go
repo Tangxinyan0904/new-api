@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
@@ -22,8 +23,8 @@ type UserQuotaAdjustment struct {
 	After    int
 }
 
-func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuotaAdjustment, error) {
-	if userID <= 0 || (mode != "add" && mode != "subtract" && mode != "override") {
+func AdjustUserQuota(userID, operatorID, operatorRole int, mode string, value int) (*UserQuotaAdjustment, error) {
+	if userID <= 0 || operatorID <= 0 || (mode != "add" && mode != "subtract" && mode != "override") {
 		return nil, ErrInvalidUserQuotaAdjustment
 	}
 	if mode != "override" && value <= 0 {
@@ -33,6 +34,7 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 		return nil, ErrWalletQuotaLimitExceeded
 	}
 
+	unit, rate := operation_setting.InvoiceConversionSnapshot()
 	var adjustment UserQuotaAdjustment
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var user User
@@ -65,6 +67,10 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 			}
 			if result.RowsAffected != 1 {
 				return gorm.ErrRecordNotFound
+			}
+			credit := InvoiceAdjustment{UserID: userID, AdminID: operatorID, Kind: "manual_credit", Note: mode, QuotaDelta: int64(after) - int64(user.Quota), QuotaPerUSD: unit, CNYPerUSD: rate}
+			if err := credit.recordWalletCredit(tx); err != nil {
+				return err
 			}
 		}
 		adjustment = UserQuotaAdjustment{UserID: user.Id, Username: user.Username, Before: user.Quota, After: after}

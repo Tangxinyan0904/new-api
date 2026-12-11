@@ -57,7 +57,7 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 			common.SetDatabaseTypes(common.DatabaseType(dialect), common.DatabaseType(dialect))
 			initCol()
 			common.QuotaPerUnit, common.RedisEnabled = 100, false
-			require.NoError(t, db.AutoMigrate(&User{}, &TopUp{}, &Log{}, &WheelAccount{}, &WheelDraw{}, &WheelGrant{}))
+			require.NoError(t, db.AutoMigrate(&User{}, &TopUp{}, &Log{}, &WheelAccount{}, &WheelDraw{}, &WheelGrant{}, &InvoiceAdjustment{}))
 			// Each matrix database is disposable; use unique users and orders so
 			// the same suite can run again against it.
 			member := User{Username: uuid.NewString()[:16], AffCode: uuid.NewString()[:8], Status: common.UserStatusEnabled, Role: common.RoleCommonUser}
@@ -207,7 +207,7 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			assert.EqualValues(t, 4, account.Spins)
 			assert.EqualValues(t, 1, account.ProgressUSD)
-			_, err = AdjustUserQuota(member.Id, staff.Role, "override", 5000)
+			_, err = AdjustUserQuota(member.Id, staff.Id, staff.Role, "override", 5000)
 			require.NoError(t, err)
 			unchanged, err := GetWheelAccount(member.Id)
 			require.NoError(t, err)
