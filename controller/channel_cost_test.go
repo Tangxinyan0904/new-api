@@ -1,15 +1,24 @@
 package controller
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -401,7 +410,18 @@ func TestChannelUpstreamBillingReadsNewAPIAccountStats(t *testing.T) {
 		"&week_start=" + strconv.FormatInt(todayStart-6*86400, 10)
 	stats := callChannelCost(t, GetChannelCostStats, http.MethodGet, target, nil, "")
 	require.True(t, stats.Success)
-	assert.Contains(t, string(stats.Data), `"upstream_billing":{"kind":"newapi","usd_rate":2},"newapi_login":{"upstream_user_id":42,"shared_with":[]}`)
+	var summary struct {
+		Groups []channelCostGroup `json:"groups"`
+	}
+	require.NoError(t, common.Unmarshal(stats.Data, &summary))
+	require.Len(t, summary.Groups, 1)
+	require.Len(t, summary.Groups[0].Channels, 1)
+	entry := summary.Groups[0].Channels[0]
+	require.NotNil(t, entry.UpstreamBilling)
+	assert.Equal(t, channelUpstreamBillingView{Kind: "newapi", UsdRate: 2, AuthMethod: "token"}, *entry.UpstreamBilling)
+	require.NotNil(t, entry.NewAPILogin)
+	assert.Equal(t, 42, entry.NewAPILogin.UpstreamUserId)
+	assert.Empty(t, entry.NewAPILogin.SharedWith)
 	assert.NotContains(t, string(stats.Data), "account-token")
 
 	item := getUpstreamCosts(t, todayStart)
@@ -507,4 +527,224 @@ func TestChannelUpstreamBillingSharesNewAPILoginByAddress(t *testing.T) {
 	}
 	require.Len(t, report.Accounts, 1)
 	assert.Equal(t, []int{7, 8}, report.Accounts[0].ChannelIds)
+}
+
+func TestUpstreamBillingPasswordLogin(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelUpstreamBilling{}, &model.ChannelCostHourly{}))
+	t.Setenv("CRYPTO_SECRET", "unit-test-upstream-bill-cipher-key")
+	const password = "test-private-password"
+	const loginID = "tester@example.test"
+	var logins, redirects atomic.Int32
+	trap := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { redirects.Add(1) }))
+	defer trap.Close()
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	keyDER, err := x509.MarshalPKIXPublicKey(&rsaKey.PublicKey)
+	require.NoError(t, err)
+	public := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: keyDER}))
+	var legacy atomic.Bool
+	var ownedList atomic.Int32 // 1: same account label but foreign key; 2: name collision on page two
+	var diagnosticQueries atomic.Int32
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	now := time.Now().In(loc)
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+	var liveQueries [3]atomic.Int32
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		write := func(body string) { _, _ = w.Write([]byte(body)) }
+		switch r.URL.Path {
+		case "/api/user/login/encryption-key":
+			body, err := common.Marshal(gin.H{"success": true, "data": gin.H{"kid": "fixture", "public_key": public}})
+			assert.NoError(t, err)
+			_, _ = w.Write(body)
+		case "/api/status":
+			write(`{"success":true,"data":{"quota_per_unit":1000,"password_login_encryption_enabled":true}}`)
+		case "/api/user/login", "/api/v1/auth/login":
+			logins.Add(1)
+			var body map[string]string
+			if !assert.NoError(t, common.DecodeJson(r.Body, &body)) {
+				return
+			}
+			assert.Equal(t, http.MethodPost, r.Method)
+			if r.URL.Path == "/api/user/login" {
+				assert.Empty(t, body["password"])
+				blob, err := base64.StdEncoding.DecodeString(body["password_encrypted"])
+				if !assert.NoError(t, err) {
+					return
+				}
+				plain, err := rsa.DecryptOAEP(sha256.New(), rand.Reader, rsaKey, blob, nil)
+				if !assert.NoError(t, err) {
+					return
+				}
+				assert.Equal(t, password, string(plain))
+				assert.Equal(t, loginID, body["username"])
+				if legacy.Load() {
+					http.SetCookie(w, &http.Cookie{Name: "session", Value: "fixture-cookie", Path: "/", Secure: true, HttpOnly: true})
+					write(`{"success":true,"data":{"id":42}}`)
+				} else {
+					write(`{"success":true,"data":{"user":{"id":42},"access_token":"fixture-new-jwt"}}`)
+				}
+			} else {
+				assert.Equal(t, loginID, body["email"])
+				switch body["password"] {
+				case "redirect":
+					http.Redirect(w, r, trap.URL, http.StatusTemporaryRedirect)
+				case "mfa":
+					write(`{"code":0,"data":{"requires_2fa":true,"temp_token":"secret-challenge"}}`)
+				case password:
+					write(`{"code":0,"data":{"user":{"id":43},"access_token":"fixture-sub-jwt"}}`)
+				default:
+					w.WriteHeader(401)
+					write(body["password"])
+				}
+			}
+		case "/api/usage/token/":
+			assert.Equal(t, "Bearer sk-test-fixture-value-1234", r.Header.Get("Authorization"))
+			write(`{"data":{"name":"cost key"}}`)
+		case "/api/token/":
+			assert.NotContains(t, r.URL.RawQuery, "test-fixture-value-1234")
+			page := r.URL.Query().Get("p")
+			if legacy.Load() {
+				if page == "0" {
+					write(`{"success":true,"data":[{"id":31,"user_id":42,"name":"cost key","key":"test-fixture-value-1234"}]}`)
+				} else {
+					write(`{"success":true,"data":[]}`)
+				}
+				return
+			}
+			switch ownedList.Load() {
+			case 1:
+				write(`{"success":true,"data":{"page":1,"total":1,"items":[{"id":31,"name":"cost key","key":"else**********9999"}]}}`)
+			case 2:
+				if page == "0" {
+					write(`{"success":true,"data":{"page":1,"total":2,"items":[{"id":31,"name":"cost key","key":"test**********1234"}]}}`)
+				} else {
+					write(`{"success":true,"data":{"page":2,"total":2,"items":[{"id":32,"name":"cost key","key":"more**********keys"}]}}`)
+				}
+			default:
+				write(`{"success":true,"data":{"page":1,"total":1,"items":[{"id":31,"name":"cost key","key":"test**********1234"}]}}`)
+			}
+		case "/api/user/self", "/api/log/self/stat":
+			if legacy.Load() {
+				cookie, err := r.Cookie("session")
+				if !assert.NoError(t, err) {
+					return
+				}
+				assert.Equal(t, "fixture-cookie", cookie.Value)
+			} else {
+				assert.Equal(t, "Bearer fixture-new-jwt", r.Header.Get("Authorization"))
+			}
+			assert.Equal(t, "42", r.Header.Get("New-Api-User"))
+			if r.URL.Path == "/api/log/self/stat" {
+				assert.Equal(t, "cost key", r.URL.Query().Get("token_name"))
+			}
+			write(`{"success":true,"data":{"quota":1500}}`)
+		case "/api/v1/keys":
+			assert.Equal(t, "Bearer fixture-sub-jwt", r.Header.Get("Authorization"))
+			write(`{"code":0,"data":{"items":[{"id":8,"key":"another-key"},{"id":9,"key":"sk-test-fixture-value-1234"}],"pages":1}}`)
+		case "/api/v1/usage/stats":
+			assert.Equal(t, "Bearer fixture-sub-jwt", r.Header.Get("Authorization"))
+			assert.Equal(t, "9", r.URL.Query().Get("api_key_id"))
+			query := r.URL.Query()
+			switch query.Get("timezone") {
+			case "UTC":
+				diagnosticQueries.Add(1)
+				assert.Equal(t, query.Get("start_date"), query.Get("end_date"))
+			case "Asia/Shanghai":
+				today := midnight.Format(time.DateOnly)
+				yesterday := midnight.AddDate(0, 0, -1).Format(time.DateOnly)
+				switch query.Get("start_date") {
+				case today:
+					assert.Equal(t, today, query.Get("end_date"))
+					liveQueries[0].Add(1)
+				case yesterday:
+					assert.Equal(t, yesterday, query.Get("end_date"))
+					liveQueries[1].Add(1)
+				case midnight.AddDate(0, 0, -6).Format(time.DateOnly):
+					assert.Equal(t, today, query.Get("end_date"))
+					liveQueries[2].Add(1)
+				default:
+					t.Errorf("unexpected report window %s", query.Encode())
+				}
+			default:
+				t.Errorf("unexpected report timezone %q", query.Get("timezone"))
+			}
+			write(`{"code":0,"data":{"total_actual_cost":2.75,"total_cost":10}}`)
+		case "/api/v1/auth/me":
+			assert.Equal(t, "Bearer fixture-sub-jwt", r.Header.Get("Authorization"))
+			write(`{"code":0,"data":{"id":43,"balance":8}}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer up.Close()
+	upstreamCostTestChannel(t, db, up.URL, "sk-test-fixture-value-1234")
+	channel, err := model.GetChannelById(7, true)
+	require.NoError(t, err)
+	shared, err := service.GetHttpClientWithProxySettings("", channel.GetSetting())
+	require.NoError(t, err)
+	original := shared.Transport
+	shared.Transport = up.Client().Transport
+	defer func() { shared.Transport = original }()
+	save := func(kind, user, pass string) channelCostResponse {
+		body, err := common.Marshal(gin.H{"kind": kind, "usd_rate": 1, "auth_method": "password", "username": user, "password": pass})
+		require.NoError(t, err)
+		return callChannelCost(t, UpdateChannelUpstreamBilling, http.MethodPut, "/", gin.Params{{Key: "id", Value: "7"}}, string(body))
+	}
+	for _, tc := range []struct {
+		kind   string
+		legacy bool
+		want   float64
+		id     int
+	}{{"newapi", false, 1.5, 42}, {"newapi", true, 1.5, 42}, {"sub2api", false, 2.75, 43}} {
+		legacy.Store(tc.legacy)
+		before := logins.Load()
+		res := save(tc.kind, loginID, password)
+		require.True(t, res.Success, res.MessageKey)
+		require.True(t, save(tc.kind, "", "").Success)
+		var stored model.ChannelUpstreamBilling
+		require.NoError(t, db.First(&stored, "channel_id = ?", 7).Error)
+		assert.NotContains(t, stored.AccessToken, password)
+		assert.NotContains(t, stored.AccessToken, loginID)
+		assert.Equal(t, tc.id, stored.UpstreamUserId)
+		item := getUpstreamCosts(t, midnight.Unix())
+		require.Nil(t, item.Error)
+		assert.Equal(t, tc.want, item.Today.Usd)
+		assert.Equal(t, before+1, logins.Load(), "one authenticated session for consecutive reads")
+		if tc.kind == "newapi" && !tc.legacy {
+			for _, mask := range []int32{1, 2} {
+				ownedList.Store(mask)
+				assert.False(t, save("newapi", "", "").Success, "must reject foreign or ambiguous token ownership")
+				report := getUpstreamCosts(t, midnight.Unix())
+				assert.NotNil(t, report.Error)
+			}
+			ownedList.Store(0)
+		}
+		if tc.kind == "sub2api" {
+			assert.Positive(t, diagnosticQueries.Load())
+			for i := range liveQueries {
+				assert.EqualValues(t, 1, liveQueries[i].Load())
+			}
+			require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 7).Update("setting", `{"tls_insecure_skip_verify":true}`).Error)
+			failed := save("sub2api", "", "")
+			assert.False(t, failed.Success, "deny even with an authenticated session in cache")
+			assert.Equal(t, "Upstream password login requires HTTPS and certificate verification.", failed.MessageKey)
+			require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 7).Update("setting", `{}`).Error)
+		}
+	}
+	snapshot, err := model.GetChannelUpstreamBillings()
+	require.NoError(t, err)
+	for _, bad := range []string{"redirect", "mfa", "test-wrong-sensitive"} {
+		failed := save("sub2api", loginID, bad)
+		assert.False(t, failed.Success)
+		assert.Equal(t, "Upstream sign-in failed or requires interactive verification. Use the original billing method if needed.", failed.MessageKey)
+	}
+	assert.Zero(t, redirects.Load(), "a 307 must not forward the posted password")
+	same, err := model.GetChannelUpstreamBillings()
+	require.NoError(t, err)
+	assert.Equal(t, snapshot, same)
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 7).Update("base_url", "http://upstream.example.test").Error)
+	assert.False(t, save("sub2api", "", "").Success)
+	assert.Equal(t, "Upstream password login requires HTTPS and certificate verification.", save("sub2api", loginID, password).MessageKey)
 }

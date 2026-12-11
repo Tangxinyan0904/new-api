@@ -6,7 +6,9 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -188,6 +190,38 @@ func TestPricingNativeChannelEndpointTypesUnchanged(t *testing.T) {
 	assert.Equal(t, []constant.EndpointType{constant.EndpointTypeOpenAI}, byModel["gpt-4o"])
 	assert.Equal(t, []constant.EndpointType{constant.EndpointTypeGemini, constant.EndpointTypeOpenAI}, byModel["gemini-2.5-flash"])
 	assert.Equal(t, []constant.EndpointType{constant.EndpointTypeAnthropic, constant.EndpointTypeOpenAI}, byModel["claude-3-5-sonnet"])
+}
+
+func TestPricingPublishesLegacyImageModifiersForEstimates(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+	prices := ratio_setting.ModelPrice2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(prices)) })
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"dall-e-3":0.04,"gpt-image-example":0.1}`))
+	insertPricingEndpointChannel(t, 201, constant.ChannelTypeOpenAI, dto.ChannelOtherSettings{})
+	insertPricingEndpointAbility(t, 201, "dall-e-3")
+	insertPricingEndpointAbility(t, 201, "gpt-image-example")
+	InitChannelCache()
+
+	rows := GetPricing()
+	require.Len(t, rows, 2)
+	for _, row := range rows {
+		wire, err := common.Marshal(row)
+		require.NoError(t, err)
+		var entry struct {
+			ImagePriceExpr string `json:"image_price_expr"`
+		}
+		require.NoError(t, common.Unmarshal(wire, &entry))
+		if row.ModelName == "gpt-image-example" {
+			assert.Empty(t, entry.ImagePriceExpr)
+			continue
+		}
+		require.NotEmpty(t, entry.ImagePriceExpr)
+		cost, _, err := billingexpr.RunExprWithRequest(entry.ImagePriceExpr, billingexpr.TokenParams{}, billingexpr.RequestInput{
+			Body: []byte(`{"size":"1792x1024","quality":"hd"}`),
+		})
+		require.NoError(t, err)
+		assert.InDelta(t, 0.12, cost/1_000_000, 1e-9)
+	}
 }
 
 func TestInitChannelCacheInvalidatesPricingCache(t *testing.T) {

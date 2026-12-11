@@ -34,7 +34,7 @@ import { isTokenBasedModel } from '../lib/model-helpers'
 import { withBasePricing } from '../lib/plugin-pricing'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskUsageUnitLabel } from '../lib/task-price-display'
-import type { PricingModel, TokenUnit } from '../types'
+import type { PriceType, PricingModel, TokenUnit } from '../types'
 
 export type ModelPriceCellOptions = {
   tokenUnit?: TokenUnit
@@ -48,6 +48,7 @@ export function ModelPriceCell(props: {
   model: PricingModel
   options?: ModelPriceCellOptions
   showExpression?: boolean
+  showImageTokenPrices?: boolean
 }) {
   const { t, i18n } = useTranslation()
   const model = useMemo(() => withBasePricing(props.model), [props.model])
@@ -122,27 +123,34 @@ export function ModelPriceCell(props: {
     const hasRequestPrice = dynamic.primaryEntries.some(
       (entry) => entry.unit === 'request' || entry.unit === 'image'
     )
-    metrics = dynamic.primaryEntries
-      .slice(0, hasRequestPrice ? 3 : 2)
-      .map((entry) => {
-        const unit = getDynamicPriceUnitLabelKey(entry)
-        const unitLabel = taskUsageUnitLabel(
-          entry,
-          i18n.language,
-          unit ? t(unit) : ''
+    const entries = dynamic.primaryEntries.slice(0, hasRequestPrice ? 3 : 2)
+    if (props.showImageTokenPrices) {
+      entries.push(
+        ...dynamic.secondaryEntries.filter(
+          (entry) =>
+            entry.key === 'img' ||
+            entry.key === 'img_o' ||
+            entry.key === 'img_cr'
         )
-        let suffix = unitLabel ? `/${unitLabel}` : ''
-        if (hasRequestPrice && entry.unit === 'token') {
-          suffix = `/${t('{{unit}} tokens', { unit: tokenUnitLabel })}`
-        }
-        return {
-          label:
-            entry.labelKind === 'schema'
-              ? entry.shortLabel
-              : t(entry.shortLabel),
-          value: `${entry.formattedRange ?? entry.formatted}${suffix}`,
-        }
-      })
+      )
+    }
+    metrics = entries.map((entry) => {
+      const unit = getDynamicPriceUnitLabelKey(entry)
+      const unitLabel = taskUsageUnitLabel(
+        entry,
+        i18n.language,
+        unit ? t(unit) : ''
+      )
+      let suffix = unitLabel ? `/${unitLabel}` : ''
+      if (hasRequestPrice && entry.unit === 'token') {
+        suffix = `/${t('{{unit}} tokens', { unit: tokenUnitLabel })}`
+      }
+      return {
+        label:
+          entry.labelKind === 'schema' ? entry.shortLabel : t(entry.shortLabel),
+        value: `${entry.formattedRange ?? entry.formatted}${suffix}`,
+      }
+    })
     if (metrics.length === 0) {
       return (
         <span className='text-muted-foreground text-sm'>
@@ -186,34 +194,26 @@ export function ModelPriceCell(props: {
       )
     }
     if (tokenBased) {
-      metrics = [
-        {
-          label: t('Input'),
-          value: formatPrice(
-            model,
-            'input',
-            tokenUnit,
-            options.showRechargePrice,
-            options.priceRate,
-            options.usdExchangeRate,
-            options.selectedGroup,
-            false
-          ),
-        },
-        {
-          label: t('Output'),
-          value: formatPrice(
-            model,
-            'output',
-            tokenUnit,
-            options.showRechargePrice,
-            options.priceRate,
-            options.usdExchangeRate,
-            options.selectedGroup,
-            false
-          ),
-        },
+      const rateTypes: { type: PriceType; label: string }[] = [
+        { type: 'input', label: t('Input') },
+        { type: 'output', label: t('Output') },
       ]
+      if (props.showImageTokenPrices && Number.isFinite(model.image_ratio)) {
+        rateTypes.push({ type: 'image', label: t('Image In') })
+      }
+      metrics = rateTypes.map(({ type, label }) => ({
+        label,
+        value: formatPrice(
+          model,
+          type,
+          tokenUnit,
+          options.showRechargePrice,
+          options.priceRate,
+          options.usdExchangeRate,
+          options.selectedGroup,
+          false
+        ),
+      }))
     } else {
       metrics = [
         {

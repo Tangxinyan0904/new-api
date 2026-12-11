@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// accessTokenExemptRoutes are /api routes that never reach dashboard
+// accessTokenExemptRoutes are /api and /pg routes that never reach dashboard
 // authentication, so a personal access token has no rule to satisfy there.
 var accessTokenExemptRoutes = []string{
 	// Anonymous pages and setup.
@@ -38,6 +38,7 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/user/groups",
 	"GET /api/geoip/status",
 	"GET /api/channel-monitor/public-summary",
+	"GET /pg/image-studio/capabilities",
 
 	// Anonymous account entry points.
 	"GET /api/verification",
@@ -75,6 +76,23 @@ var accessTokenExemptRoutes = []string{
 	// API key authentication (TokenAuthReadOnly).
 	"GET /api/usage/token/",
 	"GET /api/log/token",
+}
+
+func TestImageStudioCapabilityIsPublicAndNotCached(t *testing.T) {
+	engine := newAccessTokenScopeTestEngine(t)
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/pg/image-studio/capabilities", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Header().Get("Cache-Control"), "no-store")
+	var response struct {
+		Data struct {
+			Protocol     string
+			Confirmation string
+		}
+	}
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+	assert.Equal(t, "image-studio-route-v1", response.Data.Protocol)
+	assert.Empty(t, response.Data.Confirmation)
 }
 
 // accessTokenHelperRoutes are declared through handlePermissionRoute outside

@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/setting/console_setting"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -314,4 +318,98 @@ func TestProtectedFetchRoundTripperReusesTransportPerProxy(t *testing.T) {
 	require.NotSame(t, direct, proxied)
 	require.True(t, direct.ForceAttemptHTTP2)
 	require.False(t, direct.DisableKeepAlives)
+}
+
+func TestImageStudioKeyTransport(t *testing.T) {
+	const key = "fixture-image-token"
+	const base = "https://studio.example.test/edge/v1/"
+	cfg := console_setting.GetConsoleSetting()
+	previous := *cfg
+	t.Cleanup(func() { *cfg = previous })
+	cfg.ApiInfoEnabled = true
+	cfg.ApiInfo = `[{"url":"https://studio.example.test/edge/v1/"}]`
+	target, err := imageKeyTarget(base, "gpt-image-2")
+	require.NoError(t, err)
+	require.Equal(t, "https://studio.example.test/edge/v1/images/generations", target)
+	target, err = imageKeyTarget(base, "google/banana-pro")
+	require.NoError(t, err)
+	require.Equal(t, "https://studio.example.test/edge/v1beta/models/google%2Fbanana-pro:generateContent", target)
+	for _, bad := range []string{"https://studio.example.test/other", "https://studio.example.test.evil", "http://studio.example.test/edge/v1/", base + "?redirect=true"} {
+		_, err = imageKeyTarget(bad, "gpt-image-2")
+		require.ErrorIs(t, err, errImageKeyAddress)
+	}
+	cfg.ApiInfoEnabled = false
+	_, err = imageKeyTarget(base, "gpt-image-2")
+	require.ErrorIs(t, err, errImageKeyAddress)
+
+	configureSSRFTestFetchSetting(t)
+	client, err := newImageKeyHTTPClient("")
+	require.NoError(t, err)
+	_, err = client.Get("https://127.0.0.1:443")
+	require.Error(t, err, "even an explicitly configured remote line cannot dial private addresses directly")
+	client, err = newImageKeyHTTPClient("http://egress.internal:3128")
+	require.NoError(t, err)
+	transport := client.Transport.(*http.Transport)
+	req := httptest.NewRequest(http.MethodPost, target, nil)
+	proxy, err := transport.Proxy(req)
+	require.NoError(t, err)
+	require.Equal(t, "http://egress.internal:3128", proxy.String())
+	require.False(t, transport.TLSClientConfig.InsecureSkipVerify)
+	require.ErrorIs(t, client.CheckRedirect(req, nil), http.ErrUseLastResponse)
+
+	// Use a local TLS upstream with its own trusted certificate; no live calls.
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cookie") != "" || r.Header.Get("X-Image-Studio-API-Key") != "" || r.URL.RawQuery != "" {
+			w.WriteHeader(418)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/images/generations":
+			if r.Header.Get("Authorization") != "Bearer "+key || r.Header.Get("x-goog-api-key") != "" {
+				w.WriteHeader(401)
+				return
+			}
+			io.WriteString(w, `{"data":{"b64_json":"b2s=","revised_prompt":"private"},"authorization":"fixture-image-token"}`)
+		case "/v1beta/models/google/banana-pro:generateContent":
+			if r.Header.Get("Authorization") != "" || r.Header.Get("x-goog-api-key") != key {
+				w.WriteHeader(401)
+				return
+			}
+			io.WriteString(w, `{"candidates":[{"content":{"parts":[{"thought":true,"inlineData":{"mimeType":"image/png","data":"aW50ZXJuYWw="}},{"text":"private"},{"inline_data":{"mime_type":"image/png","data":"b2s="}}]}}]}`)
+		case "/echo":
+			w.WriteHeader(403)
+			io.WriteString(w, key+" secret upstream error")
+		case "/redirect":
+			http.Redirect(w, r, "/redirect-destination", http.StatusTemporaryRedirect)
+		case "/redirect-destination":
+			t.Error("redirect must never receive the credential")
+			w.WriteHeader(500)
+		case "/oversize":
+			w.Header().Set("Content-Length", "1000000000")
+		case "/echo-success":
+			io.WriteString(w, `{"data":[{"url":"https://example.test/?key=fixture-image-token"}]}`)
+		}
+	}))
+	defer upstream.Close()
+	local := *upstream.Client()
+	local.CheckRedirect = client.CheckRedirect
+	for _, urlPath := range []string{"/v1/images/generations", "/v1beta/models/google/banana-pro:generateContent"} {
+		status, result, err := requestKeyImage(t.Context(), &local, upstream.URL+urlPath, strings.Contains(urlPath, "banana"), key, []byte(`{"prompt":"p"}`))
+		require.NoError(t, err)
+		require.Equal(t, 200, status)
+		encoded, err := common.Marshal(result)
+		require.NoError(t, err)
+		require.Contains(t, string(encoded), "b2s=")
+		require.NotContains(t, string(encoded), key)
+		require.NotContains(t, string(encoded), "private")
+		require.NotContains(t, string(encoded), "aW50ZXJuYWw=")
+	}
+	for _, urlPath := range []string{"/redirect", "/echo", "/echo-success", "/oversize"} {
+		status, result, err := requestKeyImage(t.Context(), &local, upstream.URL+urlPath, false, key, []byte(`{}`))
+		require.Equal(t, http.StatusBadGateway, status)
+		require.Nil(t, result)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), key)
+		require.NotContains(t, err.Error(), "secret upstream error")
+	}
 }

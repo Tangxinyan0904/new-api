@@ -49,6 +49,17 @@ type LegacyPricingRule struct {
 	Multiplier float64 `json:"multiplier"`
 }
 
+// legacyFixedImagePriceExpression describes the same per-image charge in
+// both the public price estimate and the administrator's conversion preview.
+func legacyFixedImagePriceExpression(price float64, rules []LegacyPricingRule) string {
+	var expr strings.Builder
+	expr.WriteString(`tier("image", fixed(` + decimal.NewFromFloat(price).String() + `)) * image_count`)
+	for _, rule := range rules {
+		expr.WriteString(` * (` + rule.Condition + ` ? ` + decimal.NewFromFloat(rule.Multiplier).String() + ` : 1)`)
+	}
+	return expr.String()
+}
+
 // LegacyBillingDetails is display-only. Absolute audio prices cannot always be
 // represented by a ratio: Gemini audio can be billable with a zero text price.
 type LegacyBillingDetails struct {
@@ -322,12 +333,10 @@ func PreviewModelPricingConversion(name string, draft PricingValues) (*ModelPric
 	var expression string
 	if fixedPrice {
 		price := effective["ModelPrice"].(float64)
-		expression = `tier("request", fixed(` + decimal.NewFromFloat(price).String() + `))`
 		if preview.BillingDetails.ImageCount {
-			expression = `tier("image", fixed(` + decimal.NewFromFloat(price).String() + `)) * image_count`
-			for _, rule := range preview.BillingDetails.RequestRules {
-				expression += ` * (` + rule.Condition + ` ? ` + decimal.NewFromFloat(rule.Multiplier).String() + ` : 1)`
-			}
+			expression = legacyFixedImagePriceExpression(price, preview.BillingDetails.RequestRules)
+		} else {
+			expression = `tier("request", fixed(` + decimal.NewFromFloat(price).String() + `))`
 		}
 	} else {
 		ratio, exists := effective["ModelRatio"].(float64)

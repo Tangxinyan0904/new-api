@@ -42,6 +42,9 @@ export type UpstreamBillingKind = 'sub2api' | 'newapi'
 
 export interface ChannelUpstreamBilling {
   kind: UpstreamBillingKind
+  auth_method?: 'token' | 'password'
+  /** True when this channel's saved account credentials can be reused. */
+  has_password?: boolean
   /** How many of this site's dollars one upstream dollar is worth. */
   usd_rate: number
 }
@@ -92,14 +95,23 @@ export interface ChannelUpstreamReport {
   accounts: ChannelUpstreamAccount[]
 }
 
-export interface ChannelUpstreamBillingInput {
-  /** Empty goes back to the cost ratio. */
-  kind: UpstreamBillingKind | ''
-  usd_rate: number
-  upstream_user_id: number
-  /** Empty uses the token saved for the channel's upstream address. */
-  access_token: string
-}
+export type ChannelUpstreamBillingInput =
+  | {
+      /** Empty goes back to the cost ratio. */
+      kind: UpstreamBillingKind | ''
+      usd_rate: number
+      upstream_user_id: number
+      /** Empty uses the token saved for the channel's upstream address. */
+      access_token: string
+    }
+  | {
+      kind: UpstreamBillingKind
+      usd_rate: number
+      auth_method: 'password'
+      /** Leave both empty to keep this channel's existing login. */
+      username: string
+      password: string
+    }
 
 export interface ChannelCostGroup {
   name: string

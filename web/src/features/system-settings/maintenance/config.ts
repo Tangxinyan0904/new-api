@@ -57,6 +57,7 @@ export const SIDEBAR_MODULES_DEFAULT: SidebarModulesAdminConfig = {
   chat: {
     enabled: true,
     playground: true,
+    image_studio: true,
     chat: true,
   },
   console: {
@@ -186,6 +187,22 @@ export function serializeHeaderNavModules(
   return JSON.stringify(config)
 }
 
+// Older saved admin and user preferences placed image generation in the console.
+export function migrateImageStudioPreference(
+  config: SidebarModulesAdminConfig
+): SidebarModulesAdminConfig {
+  const oldValue = config.console?.image_studio
+  if (oldValue === undefined) return config
+  const consoleSection = { ...config.console }
+  delete consoleSection.image_studio
+  const chat = config.chat ?? { enabled: true }
+  return {
+    ...config,
+    chat: { ...chat, image_studio: chat.image_studio ?? oldValue },
+    console: consoleSection,
+  }
+}
+
 export function parseSidebarModulesAdmin(
   value: string | null | undefined
 ): SidebarModulesAdminConfig {
@@ -195,7 +212,7 @@ export function parseSidebarModulesAdmin(
 
   try {
     const parsed = JSON.parse(value) as Record<string, unknown>
-    const result: SidebarModulesAdminConfig = {}
+    const sections: SidebarModulesAdminConfig = {}
 
     Object.entries(parsed).forEach(([sectionKey, raw]) => {
       if (!raw || typeof raw !== 'object') return
@@ -218,10 +235,12 @@ export function parseSidebarModulesAdmin(
         }
       )
 
-      result[sectionKey] = sectionConfig
+      sections[sectionKey] = sectionConfig
     })
 
     // Merge defaults to ensure expected sections exist
+    const result = migrateImageStudioPreference(sections)
+    result.chat = { ...defaults.chat, ...result.chat }
     Object.entries(defaults).forEach(([sectionKey, config]) => {
       if (!result[sectionKey]) {
         result[sectionKey] = { ...config }

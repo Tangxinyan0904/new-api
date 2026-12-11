@@ -12,7 +12,9 @@ const (
 	UpstreamBillingSub2API = "sub2api"
 	// UpstreamBillingNewAPI reads the spend of the channel's keys from a
 	// new-api upstream account's usage statistics.
-	UpstreamBillingNewAPI = "newapi"
+	UpstreamBillingNewAPI          = "newapi"
+	UpstreamBillingNewAPIPassword  = "newapi_password"
+	UpstreamBillingSub2APIPassword = "sub2api_password"
 )
 
 // ChannelUpstreamBilling makes the cost statistics take a channel's cost from
@@ -22,15 +24,23 @@ type ChannelUpstreamBilling struct {
 	Kind      string `json:"kind" gorm:"type:varchar(16);not null"`
 	// UsdRate is how many of this site's dollars one upstream dollar is worth.
 	UsdRate float64 `json:"usd_rate"`
-	// AccessToken and UpstreamUserId sign in to a new-api upstream account.
-	// Every new-api channel on the same upstream address shares them. The
-	// token is never sent back to the browser.
+	// Token-based new-api channels share an access token on the same
+	// address. Password modes instead store a channel-bound ciphertext here.
+	// Neither credential is returned to the browser.
 	AccessToken    string `json:"-" gorm:"type:text"`
 	UpstreamUserId int    `json:"upstream_user_id"`
 	// BaseURL is the channel address the access token was entered for; the
 	// token is not sent to any other address.
 	BaseURL   string `json:"-" gorm:"type:text"`
 	UpdatedAt int64  `json:"updated_at"`
+}
+
+func (b ChannelUpstreamBilling) PasswordLogin() bool {
+	return b.Kind == UpstreamBillingNewAPIPassword || b.Kind == UpstreamBillingSub2APIPassword
+}
+
+func (b ChannelUpstreamBilling) Provider() string {
+	return strings.TrimSuffix(b.Kind, "_password")
 }
 
 // GetChannelUpstreamBillings returns every channel's upstream billing by
@@ -96,7 +106,7 @@ func SaveChannelUpstreamBilling(billing *ChannelUpstreamBilling) error {
 		if len(sharing) == 0 {
 			return nil
 		}
-		return tx.Model(&ChannelUpstreamBilling{}).Where("channel_id IN ?", sharing).Updates(map[string]any{
+		return tx.Model(&ChannelUpstreamBilling{}).Where("channel_id IN ? AND kind = ?", sharing, UpstreamBillingNewAPI).Updates(map[string]any{
 			"access_token":     billing.AccessToken,
 			"upstream_user_id": billing.UpstreamUserId,
 			"updated_at":       billing.UpdatedAt,

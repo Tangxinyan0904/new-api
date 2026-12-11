@@ -47,6 +47,7 @@ type Pricing struct {
 	SupportedEndpointTypes []constant.EndpointType              `json:"supported_endpoint_types"`
 	BillingMode            string                               `json:"billing_mode,omitempty"`
 	BillingExpr            string                               `json:"billing_expr,omitempty"`
+	ImagePriceExpr         string                               `json:"image_price_expr,omitempty"`
 	BillingUsageSchema     map[string]jsplugin.UsageFieldSchema `json:"billing_usage_schema,omitempty"`
 	BillingUsageExamples   []jsplugin.UsageExample              `json:"billing_usage_examples,omitempty"`
 	PricingVersion         string                               `json:"pricing_version,omitempty"`
@@ -418,6 +419,11 @@ func updatePricing() {
 					pricing.BillingMode = tailMode
 					pricing.BillingExpr = expr
 				}
+			}
+		}
+		if findPrice && pricing.BillingMode != billing_setting.BillingModeTieredExpr {
+			if rules := legacyDallePricingRules(model); len(rules) > 0 {
+				pricing.ImagePriceExpr = legacyFixedImagePriceExpression(modelPrice, rules)
 			}
 		}
 		usageModel := model

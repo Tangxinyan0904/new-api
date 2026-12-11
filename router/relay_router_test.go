@@ -2,21 +2,135 @@ package router
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestImageStudioUsesSessionGroupAndWallet(t *testing.T) {
+	h := newRelayHarness(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserSession{}))
+	const group = "VIP生图"
+	const banana = "google/banana-preview"
+	usable, ratios, prices := setting.UserUsableGroups2JSONString(), ratio_setting.GroupRatio2JSONString(), ratio_setting.ModelPrice2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(usable))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(ratios))
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(prices))
+	})
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"VIP生图":"Studio","default":"Default"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"VIP生图":2,"default":1}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"gpt-image-1":0.01,"google/banana-preview":0.01}`))
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", h.userID).Updates(map[string]any{"auth_version": 1, "role": common.RoleCommonUser}).Error)
+	bundle, err := service.CreateLoginSession(h.userID, "password", "127.0.0.1", "image-studio-test")
+	require.NoError(t, err)
+	suffix, err := common.GenerateRandomCharsKey(43)
+	require.NoError(t, err)
+	personalKey := model.AccessTokenPrefix + suffix
+	personalToken := model.UserAccessToken{Name: "studio-test", TokenHash: model.AccessTokenFingerprint(personalKey), TokenHint: model.AccessTokenHint(personalKey)}
+	require.NoError(t, personalToken.SetScopes([]string{"profile:read"}))
+	require.NoError(t, model.CreateUserAccessToken(h.userID, &personalToken, service.AccessTokenMaxPerUser))
+	gpt := h.newChannel(constant.ChannelTypeOpenAI, "image-upstream-token")
+	gpt.Group, gpt.Models = group, "gpt-image-1"
+	h.install(t, gpt)
+	gemini := h.newChannel(constant.ChannelTypeGemini, "gemini-upstream-token")
+	gemini.Group, gemini.Models = group, banana
+	require.NoError(t, gemini.Insert())
+	model.InitChannelCache()
+	h.upstream.respond = func(w http.ResponseWriter, _ int, request capturedRequest) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(request.URL, ":generateContent") {
+			_, _ = io.WriteString(w, `{"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":"aW1hZ2U="}}]}}],"usageMetadata":{"promptTokenCount":200,"candidatesTokenCount":300,"totalTokenCount":500}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"created":1730000000,"data":[{"b64_json":"aW1hZ2U="}]}`)
+	}
+	const image = "/pg/images/generations"
+	const geminiPath = "/pg/models/google%2Fbanana-preview:generateContent"
+	const openAIBody = `{"model":"gpt-image-1","prompt":"a cat","n":1,"output_format":"jpeg","output_compression":0,"parameters":{"n":999}}`
+	const geminiBody = `{"contents":[{"role":"user","parts":[{"text":"a cat"}]}],"generationConfig":{"responseModalities":["TEXT","IMAGE"],"imageConfig":{"imageSize":"1K","aspectRatio":"1:1"}}}`
+	send := func(path, group, bearer, body string) (int, string) {
+		req, err := http.NewRequest(http.MethodPost, h.gateway.URL+path+"?group="+url.QueryEscape(group), strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Cookie", "session=private-browser-cookie")
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		resp, err := h.gateway.Client().Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		h.waitIdle(t)
+		return resp.StatusCode, string(data)
+	}
+	for _, tc := range []struct {
+		name, path, group, token, body string
+		status                         int
+	}{
+		{"anonymous", image, group, "", openAIBody, 401},
+		{"personal token", image, group, personalKey, openAIBody, 403},
+		{"non-image group", image, "default", bundle.AccessToken, openAIBody, 403},
+		{"unauthorized image group", image, "Hidden生图", bundle.AccessToken, openAIBody, 403},
+		{"disabled model", image, group, bundle.AccessToken, `{"model":"unavailable","prompt":"a cat"}`, 403},
+		{"incorrect protocol", image, group, bundle.AccessToken, `{"model":"google/banana-preview","prompt":"a cat"}`, 400},
+		{"over-budget count", image, group, bundle.AccessToken, `{"model":"gpt-image-1","prompt":"a cat","n":11}`, 400},
+		{"over-budget dimensions", image, group, bundle.AccessToken, `{"model":"gpt-image-1","prompt":"a cat","size":"9999x9999"}`, 400},
+		{"text-only Gemini", geminiPath, group, bundle.AccessToken, `{"contents":[{"parts":[{"text":"hello"}]}],"generationConfig":{"responseModalities":["TEXT"]}}`, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := send(tc.path, tc.group, tc.token, tc.body)
+			assert.Equal(t, tc.status, status, body)
+		})
+	}
+	require.Empty(t, h.upstream.captured())
+	var user model.User
+	require.NoError(t, model.DB.First(&user, h.userID).Error)
+	for _, tc := range []struct{ path, body string }{{image, openAIBody}, {geminiPath, geminiBody}} {
+		before := user.Quota
+		status, body := send(tc.path, group, bundle.AccessToken, tc.body)
+		require.Equal(t, 200, status, body)
+		assert.Contains(t, body, "aW1hZ2U=")
+		require.NoError(t, model.DB.First(&user, h.userID).Error)
+		assert.Equal(t, 10000, before-user.Quota, "0.01 USD per image at the selected group ratio of 2")
+		var entry model.Log
+		require.NoError(t, model.LOG_DB.Where("user_id = ? AND type = ?", h.userID, model.LogTypeConsume).Order("id DESC").First(&entry).Error)
+		assert.Equal(t, group, entry.Group)
+		assert.Zero(t, entry.TokenId)
+	}
+	reqs := h.upstream.captured()
+	require.Len(t, reqs, 2)
+	assert.Equal(t, "/v1/images/generations", reqs[0].URL)
+	assert.JSONEq(t, `{"model":"gpt-image-1","prompt":"a cat","n":1,"output_format":"jpeg","output_compression":0,"quality":"auto"}`, reqs[0].Body)
+	assert.Contains(t, reqs[1].URL, banana+":generateContent")
+	for _, req := range reqs {
+		assert.NotContains(t, req.URL, "group=")
+		assert.Empty(t, req.Header.Get("Cookie"))
+		assert.NotEqual(t, "Bearer "+bundle.AccessToken, req.Header.Get("Authorization"))
+	}
+	require.NoError(t, model.DecreaseUserQuota(h.userID, user.Quota, true))
+	status, failure := send(image, group, bundle.AccessToken, openAIBody)
+	require.NotEqual(t, http.StatusOK, status, failure)
+	assert.Len(t, h.upstream.captured(), 2, "insufficient funding cannot start an upstream generation")
+}
 
 func TestListModelsSupportsOpenAIAndGeminiAuthentication(t *testing.T) {
 	setupRelayRouterTestDB(t)

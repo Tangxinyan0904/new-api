@@ -485,6 +485,7 @@ var reservedRouteNamespaces = []string{
 	"/chat",
 	"/dashboard",
 	"/errors",
+	"/image-studio",
 	"/keys",
 	"/models",
 	"/playground",

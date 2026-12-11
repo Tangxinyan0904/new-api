@@ -91,6 +91,9 @@ func SetApiRouter(router *gin.Engine) {
 			userRoute.GET("/epay/notify", controller.EpayNotify)
 			userRoute.GET("/groups", controller.GetUserGroups)
 
+			userRoute.POST("/image-studio/key-generation", middleware.DisableCache(), middleware.ImageStudioSuppliedKeyAuth,
+				middleware.UserCriticalRateLimit("image-studio-key"), controller.PrepareImageStudioSuppliedKey, middleware.ModelRequestRateLimit(), middleware.StudioImageFiles, controller.GenerateImageWithSuppliedKey)
+
 			selfRoute := userRoute.Group("/")
 			selfRoute.Use(middleware.DisableCache(), middleware.UserAuth())
 			{
@@ -98,6 +101,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.DELETE("/sessions/:sid", middleware.DisableCache(), controller.DeleteLoginSession)
 				selfRoute.POST("/sessions/revoke-others", middleware.DisableCache(), controller.RevokeOtherLoginSessions)
 				selfRoute.GET("/self/groups", controller.GetUserGroups)
+				selfRoute.GET("/image-studio/price", controller.GetImageStudioPrice)
+				selfRoute.POST("/image-studio/route-ticket", middleware.UserCriticalRateLimit("image-studio-ticket"), controller.IssueImageStudioRouteTicket)
 				selfRoute.GET("/self", controller.GetSelf)
 				selfRoute.GET("/wallet/special-ratios", controller.GetWalletSpecialRatioRules)
 				selfRoute.GET("/models", controller.GetUserModels)

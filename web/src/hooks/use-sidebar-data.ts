@@ -25,6 +25,7 @@ import {
   FileText,
   FlaskConical,
   Gift,
+  ImagePlus,
   Headset,
   Key,
   LayoutDashboard,
@@ -73,6 +74,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Playground'),
             url: '/playground',
             icon: FlaskConical,
+          },
+          {
+            title: t('Image studio'),
+            url: '/image-studio',
+            icon: ImagePlus,
           },
           {
             title: t('Chat'),

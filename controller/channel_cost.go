@@ -47,8 +47,10 @@ type channelCostChannel struct {
 }
 
 type channelUpstreamBillingView struct {
-	Kind    string  `json:"kind"`
-	UsdRate float64 `json:"usd_rate"`
+	Kind        string  `json:"kind"`
+	UsdRate     float64 `json:"usd_rate"`
+	AuthMethod  string  `json:"auth_method"`
+	HasPassword bool    `json:"has_password"`
 }
 
 // channelNewAPILoginView is the new-api login of an upstream address without
@@ -185,7 +187,11 @@ func GetChannelCostStats(c *gin.Context) {
 			item.Ratio = &ratio
 		}
 		if billing, ok := billings[key.ChannelId]; ok {
-			item.UpstreamBilling = &channelUpstreamBillingView{Kind: billing.Kind, UsdRate: billing.UsdRate}
+			item.UpstreamBilling = &channelUpstreamBillingView{Kind: billing.Provider(), UsdRate: billing.UsdRate, AuthMethod: "token"}
+			if billing.PasswordLogin() {
+				item.UpstreamBilling.AuthMethod = "password"
+				item.UpstreamBilling.HasPassword = billing.AccessToken != "" && model.UpstreamAddress(billing.BaseURL) == model.UpstreamAddress(channel.GetBaseURL())
+			}
 		}
 		item.NewAPILogin = newAPILogins[key.ChannelId]
 		if total := totals[key]; total != nil {
@@ -327,7 +333,7 @@ func GetChannelUpstreamCosts(c *gin.Context) {
 	items := make([]channelUpstreamCostItem, 0, len(ids))
 	for _, id := range ids {
 		billing := billings[id]
-		item := channelUpstreamCostItem{ChannelId: id, Kind: billing.Kind}
+		item := channelUpstreamCostItem{ChannelId: id, Kind: billing.Provider()}
 		result, found := results[id]
 		if !found {
 			// The channel was deleted; the cost statistics leave it out.
@@ -356,6 +362,9 @@ func GetChannelUpstreamCosts(c *gin.Context) {
 }
 
 type channelUpstreamBillingRequest struct {
+	AuthMethod     string  `json:"auth_method"`
+	Username       string  `json:"username"`
+	Password       string  `json:"password"`
 	Kind           string  `json:"kind"`
 	UsdRate        float64 `json:"usd_rate"`
 	AccessToken    string  `json:"access_token"`
@@ -410,7 +419,25 @@ func UpdateChannelUpstreamBilling(c *gin.Context) {
 		UsdRate:   request.UsdRate,
 		UpdatedAt: common.GetTimestamp(),
 	}
-	if request.Kind == model.UpstreamBillingNewAPI {
+	if request.AuthMethod != "" && request.AuthMethod != "token" && request.AuthMethod != "password" {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if request.AuthMethod == "password" {
+		billing.Kind = request.Kind + "_password"
+		billing.BaseURL = model.UpstreamAddress(channel.GetBaseURL())
+		if request.Username == "" && request.Password == "" {
+			var saved model.ChannelUpstreamBilling
+			if err := model.DB.Where("channel_id = ?", channelId).First(&saved).Error; err != nil || saved.Kind != billing.Kind || model.UpstreamAddress(saved.BaseURL) != billing.BaseURL {
+				common.ApiError(c, service.ErrUpstreamPasswordCredentials)
+				return
+			}
+			billing.AccessToken = saved.AccessToken
+		} else if err := service.SetUpstreamBillingPassword(&billing, request.Username, request.Password); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	} else if request.Kind == model.UpstreamBillingNewAPI {
 		if request.UpstreamUserId <= 0 {
 			common.ApiErrorT(c, "Enter your user ID on the upstream")
 			return
@@ -433,7 +460,7 @@ func UpdateChannelUpstreamBilling(c *gin.Context) {
 			billing.AccessToken = login.AccessToken
 		}
 	}
-	if err := service.CheckChannelUpstreamBilling(c.Request.Context(), channel, billing); err != nil {
+	if err := service.CheckChannelUpstreamBilling(c.Request.Context(), channel, &billing); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -441,6 +468,6 @@ func UpdateChannelUpstreamBilling(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	recordManageAudit(c, "channel_cost.upstream_billing", map[string]any{"id": channelId, "kind": billing.Kind})
+	recordManageAudit(c, "channel_cost.upstream_billing", map[string]any{"id": channelId, "kind": billing.Provider(), "password_login": billing.PasswordLogin()})
 	common.ApiSuccess(c, nil)
 }

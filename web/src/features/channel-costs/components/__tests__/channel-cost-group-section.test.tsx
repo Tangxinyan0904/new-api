@@ -291,4 +291,83 @@ describe('ChannelCostGroupSection', () => {
       })
     )
   })
+
+  it.each([
+    ['newapi', 'Username', 'cost-reader'],
+    ['sub2api', 'Email address', 'billing@example.com'],
+  ] as const)(
+    'saves %s account credentials for this channel',
+    async (kind, label, login) => {
+      const user = userEvent.setup()
+      const { onSaveUpstream } = renderSection({
+        name: 'default',
+        ratio: 1,
+        channels: [channel(9, 'billing', null, [0, 0], { kind, usd_rate: 1 })],
+      })
+      await user.click(screen.getByRole('button', { name: 'Upstream bill' }))
+      await user.click(screen.getByRole('combobox', { name: 'Authentication' }))
+      await user.click(
+        await screen.findByRole('option', { name: 'Account and password' })
+      )
+      const password = screen.getByLabelText('Password', { exact: true })
+      expect(password).toHaveAttribute('type', 'password')
+      await user.type(screen.getByLabelText(label), login)
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      expect(
+        await screen.findByText('Please enter your password')
+      ).toBeVisible()
+      expect(onSaveUpstream).not.toHaveBeenCalled()
+      await user.type(password, ' test password ')
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() =>
+        expect(onSaveUpstream).toHaveBeenCalledWith(9, {
+          kind,
+          usd_rate: 1,
+          auth_method: 'password',
+          username: login,
+          password: ' test password ',
+        })
+      )
+    }
+  )
+
+  it('can keep a stored password only for the configured upstream type', async () => {
+    const user = userEvent.setup()
+    const { onSaveUpstream } = renderSection({
+      name: 'default',
+      ratio: 1,
+      channels: [
+        channel(9, 'billing', null, [0, 0], {
+          kind: 'sub2api',
+          usd_rate: 1,
+          auth_method: 'password',
+          has_password: true,
+        }),
+      ],
+    })
+    await user.click(screen.getByRole('button', { name: 'Upstream bill' }))
+    expect(screen.getByLabelText('Password', { exact: true })).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(onSaveUpstream).toHaveBeenCalledWith(9, {
+        kind: 'sub2api',
+        usd_rate: 1,
+        auth_method: 'password',
+        username: '',
+        password: '',
+      })
+    )
+    await user.click(screen.getByRole('button', { name: 'Upstream bill' }))
+    await user.type(screen.getByLabelText('Password', { exact: true }), 'draft')
+    await user.click(screen.getByRole('combobox', { name: 'Upstream type' }))
+    await user.click(await screen.findByRole('option', { name: 'new-api' }))
+    await user.click(screen.getByRole('combobox', { name: 'Authentication' }))
+    await user.click(
+      await screen.findByRole('option', { name: 'Account and password' })
+    )
+    expect(screen.getByLabelText('Password', { exact: true })).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Please enter your password')).toBeVisible()
+    expect(onSaveUpstream).toHaveBeenCalledTimes(1)
+  })
 })
