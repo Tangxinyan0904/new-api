@@ -303,7 +303,11 @@ function KeysPage() {
   )
 }
 
-async function renderKeysPage(status = 1, overrides: Partial<ApiKey> = {}) {
+async function renderKeysPage(
+  status = 1,
+  overrides: Partial<ApiKey> = {},
+  notice = ''
+) {
   let currentKey = { ...key, status, ...overrides }
   vi.mocked(api.get).mockImplementation(async (url) => {
     if (url === '/api/token/activity') {
@@ -332,7 +336,7 @@ async function renderKeysPage(status = 1, overrides: Partial<ApiKey> = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  client.setQueryData(['status'], {})
+  client.setQueryData(['status'], { api_key_notice: notice })
   clients.push(client)
   const root = createRootRoute()
   const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
@@ -356,6 +360,23 @@ async function renderKeysPage(status = 1, overrides: Partial<ApiKey> = {}) {
   await screen.findByText(currentKey.name)
   return { post, put }
 }
+
+it.each(['', 'Read this announcement'])(
+  'opens the client setup guide from the toolbar even when the notice is empty (%s)',
+  async (notice) => {
+    const { post } = await renderKeysPage(1, {}, notice)
+    const link = screen.getByRole('link', { name: 'Client setup guide' })
+    expect(link).toHaveAttribute('href', '/docs?page=agent-setup')
+    if (notice) {
+      const announcement = screen.getByText(notice)
+      expect(
+        announcement.compareDocumentPosition(link) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+    }
+    expect(post).not.toHaveBeenCalled()
+  }
+)
 
 it('combines creation and last use while keeping expiry, models and IP restrictions separate', async () => {
   // Time, models and IP restrictions are hidden by default to make room for

@@ -17,9 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
+import { getRouteApi, Link } from '@tanstack/react-router'
 import { flexRender, type Table as TanstackTable } from '@tanstack/react-table'
-import { Database } from 'lucide-react'
+import { BookOpen, Database } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -31,6 +31,7 @@ import {
   useDataTable,
 } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
+import { buttonVariants } from '@/components/ui/button'
 import {
   Empty,
   EmptyDescription,
@@ -396,7 +397,22 @@ export function ApiKeysTable() {
           },
         ],
         controlButtonVariant: 'apiKeyAction',
-        afterFilters: <ApiKeyNotice notice={status?.api_key_notice} />,
+        afterFilters: (
+          <>
+            <ApiKeyNotice notice={status?.api_key_notice} />
+            <Link
+              to='/docs'
+              search={{ page: 'agent-setup' }}
+              className={cn(
+                buttonVariants({ variant: 'pay', size: 'sm' }),
+                'shrink-0 text-rose-950'
+              )}
+            >
+              <BookOpen aria-hidden='true' />
+              {t('Client setup guide')}
+            </Link>
+          </>
+        ),
       }}
       mobile={
         <ApiKeysMobileList table={table} isLoading={isLoading} now={now} />
