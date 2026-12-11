@@ -81,7 +81,8 @@ func useLogExportDatabases(t *testing.T, mainDB *gorm.DB, logDB *gorm.DB, mainTy
 	})
 }
 
-func TestLogExportDatabaseMatrix(t *testing.T) {
+func forEachLogDatabase(t *testing.T, verify func(*testing.T, *gorm.DB)) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	previousMaster := common.IsMasterNode
 	common.IsMasterNode = true
@@ -101,11 +102,12 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 				t.Skip(tc.env + " is not configured")
 			}
 			db, isolatedDSN := newAuditTestDatabase(t, tc.kind, dsn)
-			mainDB, mainType := db, tc.typ
+			mainType := tc.typ
+			mainKind, mainDSN := tc.kind, dsn
 			if tc.kind == "clickhouse" {
-				mainDB, _ = newAuditTestDatabase(t, "sqlite", "")
-				mainType = common.DatabaseTypeSQLite
+				mainKind, mainDSN, mainType = "sqlite", "", common.DatabaseTypeSQLite
 			}
+			mainDB, _ := newAuditTestDatabase(t, mainKind, mainDSN)
 			useLogExportDatabases(t, mainDB, db, mainType, tc.typ)
 			require.NoError(t, mainDB.AutoMigrate(&model.Channel{}))
 			if tc.kind == "clickhouse" {
@@ -121,33 +123,121 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			var version string
 			require.NoError(t, model.LOG_DB.Raw(versionSQL).Scan(&version).Error)
 			t.Logf("log database: %s %s", tc.kind, version)
-			now := time.Now().Unix()
-			seedExportLogs(t, mainDB, model.LOG_DB, now)
-			query := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-2*24*3600, now+3600)
-
-			listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query)[0]
-			require.Equal(t, true, listed["success"])
-			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
-			listed = callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, query+"&username=alice")[0]
-			require.Equal(t, true, listed["success"])
-			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
-
-			own := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, query)
-			require.Len(t, own, 3)
-			assert.Equal(t, []any{"a-2", "a-1"}, exportedRequestIds(own))
-			assert.Equal(t, map[string]any{"success": true, "message": "", "data": map[string]any{"count": float64(2)}}, own[2])
-			assert.Equal(t, float64(1), own[0]["id"], "user exports carry list positions, not row ids")
-			assert.Empty(t, own[1]["channel_name"])
-			assert.NotContains(t, own[1]["other"], "admin_info")
-
-			all := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, query+"&model_name=gpt-%25")
-			require.Len(t, all, 4)
-			assert.Equal(t, []any{"a-2", "b-1", "a-1"}, exportedRequestIds(all))
-			assert.Equal(t, "primary", all[2]["channel_name"])
-			assert.Contains(t, all[2]["other"], "admin_info")
-			assert.Equal(t, true, all[3]["success"])
+			verify(t, mainDB)
 		})
 	}
+}
+
+func TestLogExportDatabaseMatrix(t *testing.T) {
+	forEachLogDatabase(t, func(t *testing.T, mainDB *gorm.DB) {
+		now := time.Now().Unix()
+		seedExportLogs(t, mainDB, model.LOG_DB, now)
+		query := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-2*24*3600, now+3600)
+
+		listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query)[0]
+		require.Equal(t, true, listed["success"])
+		assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
+		listed = callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, query+"&username=alice")[0]
+		require.Equal(t, true, listed["success"])
+		assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
+
+		own := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, query)
+		require.Len(t, own, 3)
+		assert.Equal(t, []any{"a-2", "a-1"}, exportedRequestIds(own))
+		assert.Equal(t, map[string]any{"success": true, "message": "", "data": map[string]any{"count": float64(2)}}, own[2])
+		assert.Equal(t, float64(1), own[0]["id"], "user exports carry list positions, not row ids")
+		assert.Empty(t, own[1]["channel_name"])
+		assert.NotContains(t, own[1]["other"], "admin_info")
+
+		all := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, query+"&model_name=gpt-%25")
+		require.Len(t, all, 4)
+		assert.Equal(t, []any{"a-2", "b-1", "a-1"}, exportedRequestIds(all))
+		assert.Equal(t, "primary", all[2]["channel_name"])
+		assert.Contains(t, all[2]["other"], "admin_info")
+		assert.Equal(t, true, all[3]["success"])
+	})
+}
+
+func TestUsageLogRequestIPVisibility(t *testing.T) {
+	prevConsume, prevExport := common.LogConsumeEnabled, common.DataExportEnabled
+	common.LogConsumeEnabled, common.DataExportEnabled = true, false
+	t.Cleanup(func() { common.LogConsumeEnabled, common.DataExportEnabled = prevConsume, prevExport })
+	forEachLogDatabase(t, func(t *testing.T, mainDB *gorm.DB) {
+		require.NoError(t, mainDB.AutoMigrate(&model.User{}))
+		member := model.User{Username: "ip-member", AffCode: "iplogtest", Role: common.RoleCommonUser, Status: common.UserStatusEnabled}
+		require.NoError(t, mainDB.Create(&member).Error)
+		const tokenID = 11
+		const expectedIP = "2001:db8::20"
+		engine := gin.New()
+		require.NoError(t, engine.SetTrustedProxies([]string{"192.0.2.1"}))
+		for _, step := range []struct {
+			userSetting, id string
+		}{
+			{`{}`, "private"},
+			{`{"record_ip_log":true}`, "visible"},
+		} {
+			require.NoError(t, mainDB.Model(&member).UpdateColumn("setting", step.userSetting).Error)
+			c := gin.CreateTestContextOnly(httptest.NewRecorder(), engine)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			c.Request.RemoteAddr = "192.0.2.1:443"
+			c.Request.Header.Set("X-Forwarded-For", expectedIP)
+			c.Set("username", member.Username)
+			c.Set(common.RequestIdKey, step.id+"-consume")
+			other := model.NewLogOther()
+			other.SetPublic("request_path", c.Request.URL.Path)
+			model.RecordConsumeLog(c, member.Id, model.RecordConsumeLogParams{TokenId: tokenID, Other: other})
+			c.Set(common.RequestIdKey, step.id+"-error")
+			model.RecordErrorLog(c, member.Id, 0, "", "", "failed", tokenID, 0, false, "", nil)
+		}
+		// Some internally initiated attempts have a context but no incoming request.
+		internal := gin.CreateTestContextOnly(httptest.NewRecorder(), engine)
+		internal.Set(common.RequestIdKey, "no-request")
+		model.RecordConsumeLog(internal, member.Id, model.RecordConsumeLogParams{TokenId: tokenID})
+		// Historical rows predate admin-only capture and can have an empty IP.
+		require.NoError(t, model.LOG_DB.Create(&model.Log{UserId: member.Id, Type: model.LogTypeError, TokenId: tokenID, CreatedAt: time.Now().Unix(), RequestId: "historical"}).Error)
+
+		for _, role := range []int{common.RoleCommonUser, common.RoleAdminUser, common.RoleRootUser} {
+			list, export := GetAllLogs, ExportAllLogs
+			viewerID := member.Id + 1
+			if role == common.RoleCommonUser {
+				viewerID = member.Id
+				list, export = GetUserLogs, ExportUserLogs
+			}
+			records := callLogHandler(t, list, viewerID, role, "")[0]
+			require.Equal(t, true, records["success"])
+			items := records["data"].(map[string]any)["items"].([]any)
+			exported := callLogHandler(t, export, viewerID, role, "")
+			require.Len(t, items, 6)
+			require.Len(t, exported, 7)
+			require.Equal(t, true, exported[6]["success"])
+			rows := exported[:6]
+			for _, item := range items {
+				rows = append(rows, item.(map[string]any))
+			}
+			for _, row := range rows {
+				id := row["request_id"].(string)
+				want := expectedIP
+				if id == "no-request" || id == "historical" || (role == common.RoleCommonUser && strings.HasPrefix(id, "private-")) {
+					want = ""
+				}
+				assert.Equal(t, want, row["ip"], "role %d, request %s", role, id)
+				if role == common.RoleCommonUser {
+					assert.NotContains(t, row["other"], expectedIP)
+				}
+			}
+		}
+		logs, err := model.GetLogByTokenId(tokenID)
+		require.NoError(t, err)
+		require.Len(t, logs, 6)
+		for _, log := range logs {
+			if strings.HasPrefix(log.RequestId, "visible-") {
+				assert.Equal(t, expectedIP, log.Ip)
+			} else {
+				assert.Empty(t, log.Ip)
+			}
+			assert.NotContains(t, log.Other, expectedIP)
+		}
+	})
 }
 
 func TestLogExportRules(t *testing.T) {

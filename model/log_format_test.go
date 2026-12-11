@@ -9,6 +9,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUserProjectionRemovesOnlyPreviouslyPrivilegedIP(t *testing.T) {
+	logs := []*Log{
+		{Type: LogTypeConsume, Other: `{"admin_info":{"request_ip":"192.0.2.1"}}`},
+		{Type: LogTypeError, Ip: "192.0.2.2"},
+	}
+	FormatAdminLogs(logs)
+	require.Equal(t, "192.0.2.1", logs[0].Ip)
+	formatUserLogs(logs, 0)
+	assert.Empty(t, logs[0].Ip)
+	assert.NotContains(t, logs[0].Other, "192.0.2.1")
+	assert.Equal(t, "192.0.2.2", logs[1].Ip)
+}
+
 // TestFormatUserLogsStripsQuotaSaturation verifies the admin-only quota
 // saturation marker (nested under other.admin_info) is removed for non-admin
 // log views, since formatUserLogs strips the whole admin_info object.

@@ -21,6 +21,7 @@ import { GitBranch, Sparkles, KeyRound } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { TruncatedCell } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -83,7 +84,10 @@ import { LogCostDisplay } from '../log-cost-display'
 import { ModelBadge } from '../model-badge'
 import { RequestPluginLogMarker } from '../request-plugin-record'
 import { TimingMetricsCell, StreamTpsCell } from '../timing-metrics-cell'
-import { useUsageLogsContext } from '../usage-logs-provider'
+import {
+  useSensitiveLogValuesVisible,
+  useUsageLogsContext,
+} from '../usage-logs-provider'
 
 interface DetailSegment {
   text: string
@@ -616,6 +620,25 @@ export function useCommonLogsColumns(
               </button>
             )
           },
+        },
+        {
+          id: 'request_ip',
+          header: t('Request IP'),
+          accessorFn: (log) => (isTimingLogType(log.type) ? log.ip : ''),
+          cell: function RequestIpCell({ getValue }) {
+            const sensitiveVisible = useSensitiveLogValuesVisible()
+            const ip = getValue<string>()
+            if (!ip) return <span className='text-muted-foreground'>—</span>
+            if (!sensitiveVisible) return <span>••••</span>
+            return (
+              <TruncatedCell
+                className='max-w-40 font-mono text-xs'
+                tabIndex={0}
+              >
+                {ip}
+              </TruncatedCell>
+            )
+          },
         }
       )
     }
@@ -867,7 +890,7 @@ export function useCommonLogsColumns(
       {
         accessorKey: 'content',
         header: t('Details'),
-        cell: function DetailsCell({ row }) {
+        cell: function DetailsCell({ row, table }) {
           const { t, i18n } = useTranslation()
           const [dialogOpen, setDialogOpen] = useState(false)
           const log = row.original
@@ -941,6 +964,9 @@ export function useCommonLogsColumns(
                 log={log}
                 isAdmin={isAdmin}
                 isRoot={isRoot}
+                requestIpVisible={
+                  isAdmin && table.getColumn('request_ip')?.getIsVisible()
+                }
                 open={dialogOpen}
                 onOpenChange={setDialogOpen}
               />

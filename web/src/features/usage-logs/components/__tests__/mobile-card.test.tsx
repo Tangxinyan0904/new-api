@@ -26,6 +26,8 @@ import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
+import { DataTableView } from '@/components/data-table'
+
 import { usageLogSchema, type UsageLog } from '../../data/schema'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
 import { UsageLogsMobileList } from '../usage-logs-mobile-card'
@@ -60,6 +62,7 @@ function Fixture(props: {
   visibility?: VisibilityState
   logs?: UsageLog[]
   loading?: boolean
+  desktop?: boolean
 }) {
   const columns = useCommonLogsColumns(props.admin ?? true, false)
   const context = useUsageLogsContext()
@@ -74,11 +77,15 @@ function Fixture(props: {
       <button type='button' onClick={() => context.setSensitiveVisible(false)}>
         Hide sensitive data
       </button>
-      <UsageLogsMobileList
-        table={table}
-        logCategory='common'
-        isLoading={props.loading}
-      />
+      {props.desktop ? (
+        <DataTableView table={table} />
+      ) : (
+        <UsageLogsMobileList
+          table={table}
+          logCategory='common'
+          isLoading={props.loading}
+        />
+      )}
     </>
   )
 }
@@ -96,6 +103,69 @@ function renderLogs(props: Parameters<typeof Fixture>[0] = {}) {
     </QueryClientProvider>
   )
 }
+
+it.each([false, true])(
+  'shows and masks admin request IPs on desktop=%s',
+  async (desktop) => {
+    const user = userEvent.setup()
+    const ip = '2001:db8:1100:2200:3300:4400:5500:6600'
+    const ipv4 = '192.0.2.42'
+    const callback = '192.0.2.90'
+    renderLogs({
+      desktop,
+      logs: [
+        { ...log, id: 1, type: 2, ip },
+        { ...log, id: 2, type: 5, ip: ipv4 },
+        { ...log, id: 3, type: 1, ip: callback },
+      ],
+    })
+    expect(screen.getAllByText('Request IP')[0]).toBeVisible()
+    expect(screen.getByText(ip)).toBeVisible()
+    if (!desktop) {
+      expect(screen.getByText(ip)).toHaveClass('[overflow-wrap:anywhere]')
+    }
+    expect(screen.getByText(ipv4)).toBeVisible()
+    expect(screen.queryByText(callback)).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: 'Hide sensitive data' })
+    )
+    expect(screen.queryByText(ip)).not.toBeInTheDocument()
+    expect(screen.queryByText(ipv4)).not.toBeInTheDocument()
+  }
+)
+
+it('keeps an admin request IP masked in the full details dialog', async () => {
+  const user = userEvent.setup()
+  const ip = '203.0.113.50'
+  renderLogs({ desktop: true, logs: [{ ...log, type: 5, ip }] })
+  await user.click(screen.getByRole('button', { name: 'Hide sensitive data' }))
+  await user.click(screen.getByTitle('Click to view full details'))
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByText('Request IP')).toBeVisible()
+  expect(within(dialog).queryByText(ip)).not.toBeInTheDocument()
+})
+
+it('omits the request IP from admin details while the column is unchecked', async () => {
+  const user = userEvent.setup()
+  const ip = '2001:db8::51'
+  renderLogs({
+    desktop: true,
+    visibility: { request_ip: false },
+    logs: [{ ...log, ip }],
+  })
+  await user.click(screen.getByTitle('Click to view full details'))
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).queryByText('Request IP')).not.toBeInTheDocument()
+  expect(within(dialog).queryByText(ip)).not.toBeInTheDocument()
+})
+
+it('shows a placeholder in admin details when a historical request has no IP', async () => {
+  const user = userEvent.setup()
+  renderLogs({ desktop: true, logs: [{ ...log, ip: '' }] })
+  await user.click(screen.getByTitle('Click to view full details'))
+  const label = within(screen.getByRole('dialog')).getByText('Request IP')
+  expect(label.nextElementSibling).toHaveTextContent('—')
+})
 
 it('shows model mismatch evidence when tapping the mobile model badge', async () => {
   const user = userEvent.setup()
@@ -216,6 +286,7 @@ it('respects hidden columns and omits admin fields in the self view', () => {
     })
   ).not.toBeInTheDocument()
   expect(screen.queryByText('enterprise-production')).not.toBeInTheDocument()
+  expect(screen.queryByText('Request IP')).not.toBeInTheDocument()
 })
 
 it('keeps input, output and cache quantities readable without empty metric cells', () => {

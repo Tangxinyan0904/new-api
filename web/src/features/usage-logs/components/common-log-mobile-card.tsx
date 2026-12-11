@@ -30,6 +30,7 @@ import { Button } from '@/components/ui/button'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import dayjs from '@/lib/dayjs'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import type { UsageLog } from '../data/schema'
 import {
@@ -54,6 +55,7 @@ type FieldName =
   | 'channel'
   | 'token'
   | 'group'
+  | 'request_ip'
   | 'time'
 type LogField = {
   label: string
@@ -121,13 +123,25 @@ export function CommonLogMobileCard<TData>(props: {
       visible: displayable && props.cells.has('token_name') && !!group,
       sensitive: true,
     },
+    request_ip: {
+      label: t('Request IP'),
+      value: log.ip ?? '',
+      visible: timing && props.cells.has('request_ip'),
+      sensitive: true,
+    },
   }
   const selected = selectedField ? fields[selectedField] : undefined
   const activeField =
     selected?.visible && (!selected.sensitive || context.sensitiveVisible)
       ? selected
       : undefined
-  const metadata: FieldName[] = ['user', 'channel', 'token', 'group']
+  const metadata: FieldName[] = [
+    'user',
+    'channel',
+    'token',
+    'group',
+    'request_ip',
+  ]
   const visibleMetadata = metadata.filter((id) => fields[id].visible)
   const costCell = props.cells.get('quota')
   const contentCell = props.cells.get('content')
@@ -229,7 +243,17 @@ export function CommonLogMobileCard<TData>(props: {
         <div className='grid min-w-0 grid-cols-2 gap-x-4 gap-y-0.5'>
           {visibleMetadata.map((id) => {
             const field = fields[id]
-            let fieldContent = <span className='truncate'>{field.value}</span>
+            let fieldContent = (
+              <span
+                className={
+                  id === 'request_ip'
+                    ? 'font-mono [overflow-wrap:anywhere] whitespace-normal'
+                    : 'truncate'
+                }
+              >
+                {field.value}
+              </span>
+            )
             if (id === 'group') {
               fieldContent = (
                 <GroupBadge
@@ -249,7 +273,13 @@ export function CommonLogMobileCard<TData>(props: {
               )
             }
             return (
-              <div key={id} className='flex min-w-0 items-center gap-2'>
+              <div
+                key={id}
+                className={cn(
+                  'flex min-w-0 items-center gap-2',
+                  id === 'request_ip' && 'col-span-2'
+                )}
+              >
                 <span className='text-muted-foreground max-w-[40%] shrink-0 text-xs [overflow-wrap:anywhere]'>
                   {id === 'user' ? (
                     <Avatar className='ring-border/60 size-6 shrink-0 ring-1'>
@@ -270,7 +300,7 @@ export function CommonLogMobileCard<TData>(props: {
                     field.label
                   )}
                 </span>
-                {context.sensitiveVisible ? (
+                {context.sensitiveVisible && field.value ? (
                   <Button
                     variant='ghost'
                     aria-label={`${field.label}: ${field.value}`}
@@ -281,7 +311,9 @@ export function CommonLogMobileCard<TData>(props: {
                     {fieldContent}
                   </Button>
                 ) : (
-                  <span className='min-w-0 py-1.5'>••••</span>
+                  <span className='min-w-0 py-1.5'>
+                    {field.value ? '••••' : '—'}
+                  </span>
                 )}
               </div>
             )
