@@ -38,6 +38,7 @@ func GetGroupRatios(c *gin.Context) {
 func GetUserGroups(c *gin.Context) {
 	usableGroups := make(map[string]map[string]any)
 	userGroup := ""
+	// Anonymous callers of /api/user/groups only see public groups.
 	if userID := c.GetInt("id"); userID > 0 {
 		userGroup, _ = model.GetUserGroup(userID, false)
 	}
