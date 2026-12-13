@@ -21,18 +21,17 @@ import {
   CircleHelp,
   CircleX,
   TriangleAlert,
+  History,
   type LucideIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge, type StatusVariant } from '@/components/status-badge'
-import { formatTimestampToDate } from '@/lib/format'
+import { Button } from '@/components/ui/button'
+import { formatTimestampToDate, formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
-import type {
-  ChannelStatus,
-  ChannelStatusCounts,
-  ChannelStatusResponse,
-} from '../types'
+import type { ChannelStatus, ChannelStatusResponse } from '../types'
 
 type StatusPresentation = {
   icon: LucideIcon
@@ -81,78 +80,108 @@ export function ChannelStatusIndicator(props: {
       variant={presentation.variant}
       size={props.size}
       copyable={false}
-      className='font-semibold'
+      className={cn(
+        'h-6 shrink-0 rounded-full px-2.5 text-xs font-semibold',
+        props.status === 'operational' &&
+          'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300',
+        props.status === 'degraded' &&
+          'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
+        props.status === 'failed' &&
+          'bg-rose-50 text-rose-700 dark:bg-rose-950 dark:text-rose-300',
+        props.status === 'unknown' &&
+          'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+      )}
     />
   )
 }
 
-function StatusCount(props: { count: number; label: string }) {
-  return (
-    <div className='flex min-w-0 items-center justify-between gap-3 sm:block'>
-      <span className='text-muted-foreground truncate text-xs'>
-        {props.label}
-      </span>
-      <div className='mt-0 text-lg font-semibold tabular-nums sm:mt-1'>
-        {props.count}
-      </div>
-    </div>
-  )
-}
+export type StatusFilter = ChannelStatus | 'all'
 
-function StatusCounts(props: { counts: ChannelStatusCounts }) {
+export function StatusSummary(props: {
+  data: ChannelStatusResponse
+  value: StatusFilter
+  onChange: (filter: StatusFilter) => void
+}) {
   const { t } = useTranslation()
-  const counts = [
+  const { counts, items, bucket_seconds, last_updated_at } = props.data
+  const filters: {
+    status: StatusFilter
+    label: string
+    count: number
+    dot?: string
+  }[] = [
+    { status: 'all', label: t('All'), count: items.length },
     {
-      status: 'operational' as const,
+      status: 'operational',
       label: t('Operational'),
-      count: props.counts.operational,
+      count: counts.operational,
+      dot: 'bg-[#39c79f]',
     },
     {
-      status: 'degraded' as const,
+      status: 'degraded',
       label: t('Degraded'),
-      count: props.counts.degraded,
+      count: counts.degraded,
+      dot: 'bg-[#ffb343]',
     },
     {
-      status: 'failed' as const,
+      status: 'failed',
       label: t('Failed'),
-      count: props.counts.failed,
+      count: counts.failed,
+      dot: 'bg-[#fc7586]',
     },
     {
-      status: 'unknown' as const,
+      status: 'unknown',
       label: t('No calls'),
-      count: props.counts.unknown,
+      count: counts.unknown,
+      dot: 'bg-slate-300',
     },
   ]
-
-  return (
-    <div className='grid min-w-0 grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4'>
-      {counts.map((item) => (
-        <StatusCount key={item.status} count={item.count} label={item.label} />
-      ))}
-    </div>
-  )
-}
-
-export function StatusSummary(props: { data: ChannelStatusResponse }) {
-  const { t } = useTranslation()
-  const updatedAt = props.data.last_updated_at
-    ? formatTimestampToDate(props.data.last_updated_at)
-    : t('No data')
-
   return (
     <section
-      className='bg-muted/30 flex min-w-0 flex-col gap-4 rounded-lg border px-4 py-3 lg:flex-row lg:items-center lg:justify-between'
       aria-label={t('Channel status summary')}
+      className='flex flex-wrap items-center justify-between gap-x-4 gap-y-3'
     >
-      <div className='text-muted-foreground min-w-0 text-xs'>
-        <span className='block truncate'>
-          {t('Based on user calls in the last hour')}
-        </span>
-        <span className='block truncate' title={updatedAt}>
-          {t('Last updated')}: {updatedAt}
+      <div className='flex min-w-0 flex-wrap gap-1 sm:gap-2'>
+        {filters.map(({ status, label, count, dot }) => (
+          <Button
+            key={status}
+            variant='ghost'
+            type='button'
+            size='sm'
+            aria-pressed={props.value === status}
+            className='h-7 gap-0.5 rounded-full border border-slate-200 px-1.5 text-xs font-medium text-slate-600 aria-pressed:border-sky-300 aria-pressed:bg-sky-50 aria-pressed:text-sky-800 sm:h-8 sm:gap-1.5 sm:px-3 sm:text-[13px] dark:border-slate-700 dark:text-slate-300 dark:aria-pressed:border-sky-600 dark:aria-pressed:bg-sky-900/40 dark:aria-pressed:text-sky-200'
+            onClick={() => props.onChange(status)}
+          >
+            {dot ? (
+              <span
+                aria-hidden
+                className={cn(
+                  'size-1.5 rounded-full max-[359px]:hidden sm:size-2',
+                  dot
+                )}
+              />
+            ) : null}
+            {label}{' '}
+            <span className='font-semibold tabular-nums'>
+              {formatNumber(count)}
+            </span>
+          </Button>
+        ))}
+      </div>
+      <div
+        className='flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-300'
+        title={t('Based on user calls in the last hour')}
+      >
+        <History className='size-3.5' aria-hidden />
+        {t('Last hour')} ·{' '}
+        {t('{{minutes}} min per bar', { minutes: bucket_seconds / 60 })}
+        <span>
+          {t('Last updated')}{' '}
+          {last_updated_at
+            ? formatTimestampToDate(last_updated_at)
+            : t('No data')}
         </span>
       </div>
-      <StatusCounts counts={props.data.counts} />
     </section>
   )
 }

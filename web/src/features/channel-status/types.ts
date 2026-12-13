@@ -62,6 +62,14 @@ export const channelStatusItemSchema = channelStatusFiguresSchema.extend({
   cache_hit_count: z.number().int().nonnegative(),
   /** Successful requests that sent input tokens. */
   cache_request_count: z.number().int().nonnegative(),
+  /** Display compensation never changes the underlying counts or share. */
+  cache_display_share: z.number().min(0).max(100).nullable().optional(),
+  cache_compensation: z.number().min(0).max(100).optional(),
+  cache_display_cap: z.number().min(0).max(100).optional(),
+  cache_hit_histogram: z
+    .array(z.number().int().nonnegative())
+    .length(101)
+    .optional(),
   timeline: z.array(channelStatusTimelinePointSchema),
 })
 
@@ -75,6 +83,10 @@ export const channelStatusResponseSchema = z.object({
 
 export const channelModelStatusSchema = channelStatusFiguresSchema.extend({
   model: z.string(),
+  cache_hit_share: z.number().min(0).max(100).nullable().optional(),
+  cache_display_share: z.number().min(0).max(100).nullable().optional(),
+  cache_hit_count: z.number().int().nonnegative().optional(),
+  cache_request_count: z.number().int().nonnegative().optional(),
 })
 
 export const channelStatusDetailSchema = z.object({
@@ -121,4 +133,6 @@ export interface ChannelStatusMonitorInput {
   public_enabled: boolean
   /** 1-100, or 0 to show no cache figures. */
   cache_hit_threshold: number
+  cache_compensation?: number
+  cache_display_cap?: number
 }

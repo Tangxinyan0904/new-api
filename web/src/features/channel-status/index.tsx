@@ -21,6 +21,7 @@ import {
   Activity,
   CircleAlert,
   Loader2,
+  Info,
   Plus,
   RefreshCw,
   Timer,
@@ -55,18 +56,19 @@ import {
   deleteChannelStatusMonitor,
   getChannelStatus,
 } from './api'
+import { CacheSettingsDialog } from './components/cache-settings-dialog'
 import { MonitorFormDialog } from './components/monitor-form-dialog'
 import { MonitorStatusCard } from './components/monitor-status-card'
 import { MonitorStatusDetails } from './components/monitor-status-details'
-import { StatusSummary } from './components/status-summary'
+import { StatusSummary, type StatusFilter } from './components/status-summary'
 import { useChannelStatusRefresh } from './hooks/use-channel-status-refresh'
 import type { ChannelStatusItem } from './types'
 
 function ChannelStatusLoading() {
   return (
-    <div className='space-y-4'>
+    <div className='@container/status space-y-4'>
       <Skeleton className='h-24 w-full' />
-      <div className='grid gap-4 md:grid-cols-2 xl:grid-cols-3'>
+      <div className='grid gap-5 @min-[46rem]/status:grid-cols-2 @min-[69rem]/status:grid-cols-3'>
         {Array.from({ length: 3 }, (_, index) => (
           <Skeleton key={index} className='h-[15.5rem] w-full' />
         ))}
@@ -76,15 +78,12 @@ function ChannelStatusLoading() {
 }
 
 function RefreshControls(props: {
-  enabled: boolean
-  secondsRemaining: number
-  isRefreshing: boolean
   isFetching: boolean
-  onToggle: () => void
   onRefresh: () => Promise<void>
 }) {
   const { t } = useTranslation()
-  const refreshing = props.isRefreshing || props.isFetching
+  const refresh = useChannelStatusRefresh(props.onRefresh)
+  const refreshing = refresh.isRefreshing || props.isFetching
 
   return (
     <div className='flex min-w-0 items-center gap-1.5'>
@@ -97,7 +96,7 @@ function RefreshControls(props: {
               variant='outline'
               aria-label={t('Refresh channel status')}
               disabled={refreshing}
-              onClick={() => void props.onRefresh()}
+              onClick={() => void refresh.refreshNow()}
             />
           }
         >
@@ -116,30 +115,30 @@ function RefreshControls(props: {
             <Button
               type='button'
               size='icon-sm'
-              variant={props.enabled ? 'secondary' : 'outline'}
+              variant={refresh.enabled ? 'secondary' : 'outline'}
               aria-label={
-                props.enabled
+                refresh.enabled
                   ? t('Pause automatic refresh')
                   : t('Resume automatic refresh')
               }
-              aria-pressed={props.enabled}
-              onClick={props.onToggle}
+              aria-pressed={refresh.enabled}
+              onClick={refresh.toggle}
             />
           }
         >
           <Timer aria-hidden='true' />
         </TooltipTrigger>
         <TooltipContent>
-          {props.enabled
+          {refresh.enabled
             ? t('Pause automatic refresh')
             : t('Resume automatic refresh')}
         </TooltipContent>
       </Tooltip>
 
-      <span className='text-muted-foreground min-w-[6.75rem] text-xs tabular-nums'>
-        {props.enabled
+      <span className='text-muted-foreground text-xs tabular-nums max-[370px]:sr-only sm:min-w-[6.75rem]'>
+        {refresh.enabled
           ? t('Refreshes in {{seconds}}s', {
-              seconds: props.secondsRemaining,
+              seconds: refresh.secondsRemaining,
             })
           : t('Auto refresh paused')}
       </span>
@@ -155,6 +154,8 @@ export function ChannelStatus() {
   const [selectedMonitorId, setSelectedMonitorId] = useState<number | null>(
     null
   )
+  const [filter, setFilter] = useState<StatusFilter>('all')
+  const [cacheMonitorId, setCacheMonitorId] = useState<number | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [editingMonitor, setEditingMonitor] =
     useState<ChannelStatusItem | null>(null)
@@ -164,17 +165,23 @@ export function ChannelStatus() {
     queryKey: channelStatusQueryKeys.status,
     queryFn: getChannelStatus,
   })
+  const items = statusQuery.data?.items ?? []
+  const visible =
+    filter === 'all' ? items : items.filter((m) => m.status === filter)
   const refreshAll = useCallback(async () => {
     await queryClient.refetchQueries({
       queryKey: channelStatusQueryKeys.all,
       type: 'active',
     })
   }, [queryClient])
-  const refresh = useChannelStatusRefresh(refreshAll)
 
   const handleMonitorSelect = useCallback((monitor: ChannelStatusItem) => {
     setSelectedMonitorId(monitor.id)
   }, [])
+
+  const openCacheSettings = (monitor: ChannelStatusItem) => {
+    setCacheMonitorId(monitor.id)
+  }
 
   const openForm = (monitor: ChannelStatusItem | null) => {
     setEditingMonitor(monitor)
@@ -199,16 +206,19 @@ export function ChannelStatus() {
 
   return (
     <TooltipProvider>
-      <SectionPageLayout>
-        <SectionPageLayout.Title>{t('Channel Status')}</SectionPageLayout.Title>
+      <SectionPageLayout stackActionsOnMobile={canManage}>
+        <SectionPageLayout.Title>
+          <span className='flex min-w-0 items-center gap-2.5 text-xl font-bold text-[#25394f] sm:text-2xl dark:text-slate-100'>
+            <span className='inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-linear-to-br from-[#ffabc1] to-[#ff7698] text-white shadow-[0_4px_9px_#ff799a40]'>
+              <Activity className='size-5' aria-hidden />
+            </span>
+            <span className='truncate'>{t('Channel Status')}</span>
+          </span>
+        </SectionPageLayout.Title>
         <SectionPageLayout.Actions>
           <RefreshControls
-            enabled={refresh.enabled}
-            secondsRemaining={refresh.secondsRemaining}
-            isRefreshing={refresh.isRefreshing}
             isFetching={statusQuery.isFetching}
-            onToggle={refresh.toggle}
-            onRefresh={refresh.refreshNow}
+            onRefresh={refreshAll}
           />
           {canManage ? (
             <Button type='button' size='sm' onClick={() => openForm(null)}>
@@ -233,8 +243,22 @@ export function ChannelStatus() {
             </Empty>
           ) : null}
           {statusQuery.data ? (
-            <div className='space-y-4'>
-              <StatusSummary data={statusQuery.data} />
+            <div className='@container/status space-y-4'>
+              <StatusSummary
+                data={statusQuery.data}
+                value={filter}
+                onChange={setFilter}
+              />
+              {items.length > 0 && visible.length === 0 ? (
+                <Empty className='min-h-64'>
+                  <EmptyHeader>
+                    <EmptyMedia variant='icon'>
+                      <Activity aria-hidden />
+                    </EmptyMedia>
+                    <EmptyTitle>{t('No matching monitors')}</EmptyTitle>
+                  </EmptyHeader>
+                </Empty>
+              ) : null}
               {statusQuery.data.items.length === 0 ? (
                 <Empty className='min-h-72 border'>
                   <EmptyHeader>
@@ -252,19 +276,33 @@ export function ChannelStatus() {
                   </EmptyHeader>
                 </Empty>
               ) : (
-                <div className='grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-3'>
-                  {statusQuery.data.items.map((monitor) => (
+                <div className='grid min-w-0 grid-cols-1 gap-5 pe-1 pb-1.5 @min-[46rem]/status:grid-cols-2 @min-[69rem]/status:grid-cols-3'>
+                  {visible.map((monitor) => (
                     <MonitorStatusCard
                       key={monitor.id}
                       monitor={monitor}
                       bucketSeconds={statusQuery.data.bucket_seconds}
                       onSelect={handleMonitorSelect}
+                      onCacheSettings={
+                        canManage ? openCacheSettings : undefined
+                      }
                       onEdit={canManage ? openForm : undefined}
                       onDelete={canManage ? setDeletingMonitor : undefined}
                     />
                   ))}
                 </div>
               )}
+              {visible.some((m) => m.cache_hit_threshold > 0) ? (
+                <p className='flex items-start gap-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300'>
+                  <Info
+                    className='mt-0.5 size-4 shrink-0 text-sky-600 dark:text-sky-300'
+                    aria-hidden
+                  />
+                  {t(
+                    'The cache pass rate is the share of successful requests with input that meet the cache hit threshold.'
+                  )}
+                </p>
+              ) : null}
             </div>
           ) : null}
         </SectionPageLayout.Content>
@@ -272,6 +310,7 @@ export function ChannelStatus() {
 
       <MonitorStatusDetails
         monitorId={selectedMonitorId}
+        onCacheSettings={canManage ? openCacheSettings : undefined}
         open={selectedMonitorId !== null}
         onOpenChange={(open) => {
           if (!open) setSelectedMonitorId(null)
@@ -279,6 +318,12 @@ export function ChannelStatus() {
       />
       {canManage ? (
         <>
+          <CacheSettingsDialog
+            monitor={items.find((item) => item.id === cacheMonitorId) ?? null}
+            onOpenChange={(open) => {
+              if (!open) setCacheMonitorId(null)
+            }}
+          />
           <MonitorFormDialog
             open={formOpen}
             monitor={editingMonitor}

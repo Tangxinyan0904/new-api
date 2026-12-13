@@ -162,6 +162,12 @@ func TestChannelStatusMonitorsAreValidatedPerGroup(t *testing.T) {
 	for _, threshold := range []string{"-1", "101"} {
 		assert.Equal(t, "Cache hit threshold must be from 1 to 100, or empty", create(`{"group":"vip","public_name":"VIP","cache_hit_threshold":`+threshold+`}`).MessageKey)
 	}
+	for _, field := range []string{"cache_compensation", "cache_display_cap"} {
+		for _, invalid := range []string{"-0.01", "100.01", "1.234"} {
+			response := create(`{"group":"vip","public_name":"VIP","` + field + `":` + invalid + `}`)
+			require.False(t, response.Success, "%s=%s", field, invalid)
+		}
+	}
 
 	created := create(`{"group":"vip","public_name":"VIP","name_color":"#12ab3c","public_enabled":true,"cache_hit_threshold":80}`)
 	require.True(t, created.Success, created.Message)
@@ -230,6 +236,9 @@ func TestChannelStatusSharesRequestsThatReachTheCacheHitThreshold(t *testing.T) 
 	assert.InDelta(t, 50.0, *listed[0].CacheHitShare, 0.001)
 	assert.Zero(t, listed[1].CacheHitThreshold)
 	assert.Nil(t, listed[1].CacheHitShare, "a monitor without a threshold shows no cache figures")
+	assert.Nil(t, listed[1].CacheDisplayShare)
+	require.NotNil(t, listed[0].CacheDisplayShare)
+	assert.Equal(t, *listed[0].CacheHitShare, *listed[0].CacheDisplayShare, "old monitors have no adjustment or cap below 100%")
 	assert.Zero(t, listed[1].CacheRequestCount)
 
 	// A lower threshold recounts the ended bucket too: its 40% now counts.
@@ -240,4 +249,121 @@ func TestChannelStatusSharesRequestsThatReachTheCacheHitThreshold(t *testing.T) 
 	assert.Equal(t, int64(5), listed[0].CacheHitCount, "100%, 90%, 60%, 40% and 30% reach 30%")
 	require.NotNil(t, listed[0].CacheHitShare)
 	assert.InDelta(t, 100.0*5/6, *listed[0].CacheHitShare, 0.001)
+}
+
+func TestChannelStatusModelSharesAndDisplayAdjustments(t *testing.T) {
+	setupChannelStatusTest(t)
+	now := time.Now().Unix()
+	require.NoError(t, model.LOG_DB.Create(&[]model.Log{
+		{Type: model.LogTypeConsume, Group: "spare", ModelName: "gpt", CreatedAt: now - 1800, PromptTokens: 1000, Other: `{"cache_tokens":799}`},
+		{Type: model.LogTypeConsume, Group: "spare", ModelName: "gpt", CreatedAt: now - 60, PromptTokens: 100, Other: `{"cache_tokens":80}`},
+		{Type: model.LogTypeConsume, Group: "spare", ModelName: "claude", CreatedAt: now - 60, Other: `{"claude":true,"cache_tokens":300}`},
+		{Type: model.LogTypeConsume, Group: "spare", ModelName: "image", CreatedAt: now - 60},
+	}).Error)
+	created := callChannelStatus(t, CreateChannelStatusMonitor, http.MethodPost, common.RoleRootUser, nil,
+		`{"group":"spare","public_name":"Mixed","public_enabled":true,"cache_hit_threshold":80,"cache_compensation":7.25,"cache_display_cap":90.01}`)
+	require.True(t, created.Success, created.Message)
+	var monitor model.ChannelStatusMonitor
+	require.NoError(t, common.Unmarshal(created.Data, &monitor))
+	params := gin.Params{{Key: "id", Value: strconv.Itoa(monitor.Id)}}
+	staff := callChannelStatus(t, GetChannelStatus, http.MethodGet, common.RoleRootUser, nil, "")
+	require.True(t, staff.Success, staff.Message)
+	var status channelStatusTestResponse
+	require.NoError(t, common.Unmarshal(staff.Data, &status))
+	require.Len(t, status.Items, 1)
+	item := status.Items[0]
+	require.NotNil(t, item.CacheCompensation)
+	require.NotNil(t, item.CacheDisplayCap)
+	assert.Equal(t, 7.25, *item.CacheCompensation)
+	assert.Equal(t, 90.01, *item.CacheDisplayCap)
+	require.Len(t, item.CacheHitHistogram, 101)
+	for _, bin := range []int{79, 80, 100} {
+		assert.Equal(t, int64(1), item.CacheHitHistogram[bin])
+	}
+	detail := callChannelStatus(t, GetChannelStatusDetail, http.MethodGet, common.RoleCommonUser, params, "")
+	require.True(t, detail.Success, detail.Message)
+	for _, field := range []string{"cache_hit_histogram", "cache_compensation", "cache_display_cap"} {
+		assert.NotContains(t, string(detail.Data), field)
+	}
+	var data struct {
+		Monitor channelStatusItem    `json:"monitor"`
+		Models  []channelStatusModel `json:"models"`
+	}
+	require.NoError(t, common.Unmarshal(detail.Data, &data))
+	require.NotNil(t, data.Monitor.CacheHitShare)
+	require.NotNil(t, data.Monitor.CacheDisplayShare)
+	assert.InDelta(t, 200.0/3, *data.Monitor.CacheHitShare, 0.001)
+	assert.InDelta(t, 200.0/3+7.25, *data.Monitor.CacheDisplayShare, 0.001)
+	require.Len(t, data.Models, 3)
+	gpt, claude, image := data.Models[0], data.Models[1], data.Models[2]
+	assert.Equal(t, "gpt", gpt.Model)
+	assert.Equal(t, int64(1), gpt.CacheHitCount)
+	assert.Equal(t, int64(2), gpt.CacheRequestCount)
+	require.NotNil(t, gpt.CacheHitShare)
+	require.NotNil(t, gpt.CacheDisplayShare)
+	assert.Equal(t, 50.0, *gpt.CacheHitShare)
+	assert.Equal(t, 57.25, *gpt.CacheDisplayShare)
+	require.NotNil(t, claude.CacheHitShare)
+	require.NotNil(t, claude.CacheDisplayShare)
+	assert.Equal(t, 100.0, *claude.CacheHitShare)
+	assert.Equal(t, 90.01, *claude.CacheDisplayShare)
+	assert.Nil(t, image.CacheHitShare)
+	assert.Nil(t, image.CacheDisplayShare)
+	public := callChannelStatus(t, GetChannelStatusPublicSummary, http.MethodGet, 0, nil, "")
+	require.True(t, public.Success, public.Message)
+	assert.NotContains(t, string(public.Data), "cache_")
+
+	// A client unaware of display settings can change the threshold without
+	// resetting either setting. The new threshold also covers closed buckets.
+	updated := callChannelStatus(t, UpdateChannelStatusMonitor, http.MethodPut, common.RoleRootUser, params,
+		`{"group":"spare","public_name":"Mixed","public_enabled":true,"cache_hit_threshold":79}`)
+	require.True(t, updated.Success, updated.Message)
+	stored, err := model.GetChannelStatusMonitor(monitor.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, 7.25, stored.CacheCompensation)
+	require.NotNil(t, stored.CacheDisplayCap)
+	assert.Equal(t, 90.01, *stored.CacheDisplayCap)
+	updated = callChannelStatus(t, UpdateChannelStatusMonitor, http.MethodPut, common.RoleRootUser, params,
+		`{"group":"spare","public_name":"Mixed","public_enabled":true,"cache_hit_threshold":79,"cache_compensation":0,"cache_display_cap":0}`)
+	require.True(t, updated.Success, updated.Message)
+	detail = callChannelStatus(t, GetChannelStatusDetail, http.MethodGet, common.RoleRootUser, params, "")
+	require.True(t, detail.Success, detail.Message)
+	require.NoError(t, common.Unmarshal(detail.Data, &data))
+	require.Len(t, data.Models, 3)
+	assert.Equal(t, int64(2), data.Models[0].CacheHitCount)
+	require.NotNil(t, data.Monitor.CacheDisplayShare)
+	assert.Zero(t, *data.Monitor.CacheDisplayShare)
+	require.NotNil(t, data.Monitor.CacheCompensation)
+	assert.Zero(t, *data.Monitor.CacheCompensation)
+}
+
+func TestChannelStatusRefreshReplacesOpenBucketsAndExpiresOldHits(t *testing.T) {
+	setupChannelStatusTest(t)
+	const start = int64(1_700_000_100) // start of a five-minute bucket
+	monitor := model.ChannelStatusMonitor{Group: "default", CacheHitThreshold: 50, CacheCompensation: 10}
+	refresh := func(now int64) service.ChannelStatusCacheFigures {
+		snapshot, err := service.BuildChannelStatusSnapshot([]string{monitor.Group}, map[string]int{monitor.Group: monitor.CacheHitThreshold}, now)
+		require.NoError(t, err)
+		item := channelStatusItemOf(monitor, snapshot, true)
+		if group := snapshot.Groups[monitor.Group]; group != nil {
+			assert.Equal(t, item.ChannelStatusCacheFigures, service.ChannelStatusCacheFiguresOf(group.ModelCache["claude"], monitor))
+		}
+		return item.ChannelStatusCacheFigures
+	}
+	addChannelStatusCacheLog(t, "default", start-240, 100, `{"cache_tokens":50}`)
+	addChannelStatusCacheLog(t, "default", start+10, 100, `{"cache_tokens":0}`)
+	first := refresh(start + 60)
+	assert.Equal(t, int64(2), first.CacheRequestCount)
+	assert.Equal(t, int64(1), first.CacheHitCount)
+	addChannelStatusCacheLog(t, "default", start+70, 100, `{"cache_tokens":90}`)
+	second := refresh(start + 120)
+	assert.Equal(t, int64(3), second.CacheRequestCount)
+	assert.Equal(t, int64(2), second.CacheHitCount)
+	// The first request falls out before the remaining two.
+	last := refresh(start + service.ChannelStatusWindowSeconds - service.ChannelStatusBucketSeconds)
+	assert.Equal(t, int64(2), last.CacheRequestCount)
+	assert.Equal(t, int64(1), last.CacheHitCount)
+	empty := refresh(start + service.ChannelStatusWindowSeconds)
+	assert.Zero(t, empty.CacheRequestCount)
+	assert.Nil(t, empty.CacheDisplayShare)
 }

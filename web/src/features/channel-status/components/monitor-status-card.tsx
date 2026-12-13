@@ -17,12 +17,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import dayjs from 'dayjs'
-import { Pencil, Trash2 } from 'lucide-react'
+import {
+  ChevronRight,
+  Clock3,
+  Layers,
+  Pencil,
+  Settings2,
+  Trash2,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { formatNumber, formatPercent } from '@/lib/format'
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardFooter,
+  CardTitle,
+} from '@/components/ui/card'
+import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { formatAverageDuration } from '../lib/status-format'
@@ -31,13 +44,15 @@ import type {
   ChannelStatusItem,
   ChannelStatusTimelinePoint,
 } from '../types'
+import { MonitorBrand } from './monitor-brand'
+import { MonitorRates } from './monitor-rates'
 import { ChannelStatusIndicator } from './status-summary'
 
 function timelineColor(status: ChannelStatus): string {
-  if (status === 'operational') return 'bg-emerald-500 dark:bg-emerald-400'
-  if (status === 'degraded') return 'bg-amber-500 dark:bg-amber-400'
-  if (status === 'failed') return 'bg-red-500 dark:bg-red-400'
-  return 'bg-muted-foreground/20'
+  if (status === 'operational') return 'bg-[#39c79f]'
+  if (status === 'degraded') return 'bg-[#ffb343]'
+  if (status === 'failed') return 'bg-[#fc7586]'
+  return 'bg-slate-200 dark:bg-slate-700'
 }
 
 function useStatusLabel() {
@@ -71,7 +86,7 @@ function TimelinePoint(props: {
       data-slot='timeline-point'
       data-status={props.point.status}
       className={cn(
-        'h-7 min-w-0 rounded-[2px]',
+        'h-3.5 min-w-0 flex-1 rounded-[4px] transition-transform hover:scale-y-125',
         timelineColor(props.point.status)
       )}
       title={label}
@@ -80,120 +95,47 @@ function TimelinePoint(props: {
   )
 }
 
-function Metric(props: { label: string; value: string; title?: string }) {
-  return (
-    <div data-slot='monitor-metric' className='min-w-0' title={props.title}>
-      <span className='text-muted-foreground block truncate text-xs'>
-        {props.label}
-      </span>
-      <span className='mt-1 block truncate font-semibold tabular-nums'>
-        {props.value}
-      </span>
-    </div>
-  )
-}
-
 export function MonitorStatusCard(props: {
   monitor: ChannelStatusItem
   bucketSeconds: number
   onSelect: (monitor: ChannelStatusItem) => void
-  /** Shown to staff who may change monitors. */
   onEdit?: (monitor: ChannelStatusItem) => void
   onDelete?: (monitor: ChannelStatusItem) => void
+  onCacheSettings?: (monitor: ChannelStatusItem) => void
 }) {
   const { t } = useTranslation()
-  const monitor = props.monitor
-  const showsCache = monitor.cache_hit_threshold > 0
-
+  const m = props.monitor
+  const first = m.timeline[0]
+  const last = m.timeline.at(-1)
+  const name = t('View {{name}} details', { name: m.public_name })
   return (
-    <div className='bg-card flex min-h-[14rem] min-w-0 flex-col overflow-hidden rounded-lg border shadow-sm'>
-      <button
+    <Card className='@container relative min-w-0 gap-0 rounded-[23px] border-2 border-[#ffcbd9] py-0 shadow-[2.5px_3px_0_#ffdae4] has-focus-visible:ring-2 has-focus-visible:ring-sky-500'>
+      <Button
+        variant='ghost'
         type='button'
-        className='hover:bg-muted/30 focus-visible:border-ring focus-visible:ring-ring/50 flex min-w-0 flex-1 flex-col gap-4 p-4 text-left transition-colors focus-visible:ring-[3px] focus-visible:outline-none'
-        aria-label={t('View {{name}} details', { name: monitor.public_name })}
-        onClick={() => props.onSelect(monitor)}
+        aria-label={name}
+        onClick={() => props.onSelect(m)}
+        className='h-auto min-w-0 flex-1 flex-col items-stretch justify-start gap-0 rounded-none border-0 p-0 text-start text-sm font-normal whitespace-normal hover:bg-transparent focus-visible:ring-0 dark:hover:bg-transparent'
       >
-        <div className='flex w-full min-w-0 items-start justify-between gap-3'>
-          <div className='min-w-0 flex-1'>
-            <span
-              data-slot='monitor-name'
-              className='block truncate text-base font-semibold'
-              title={monitor.public_name}
-              style={
-                monitor.name_color ? { color: monitor.name_color } : undefined
-              }
-            >
-              {monitor.public_name}
-            </span>
-            {monitor.group !== undefined ? (
-              <div className='mt-1 flex min-w-0 items-center gap-2'>
-                <Badge variant='outline' className='min-w-0 truncate'>
-                  {t('Group')}: {monitor.group}
-                </Badge>
-                {monitor.public_enabled ? null : (
-                  <Badge variant='secondary' className='shrink-0'>
-                    {t('Staff only')}
-                  </Badge>
-                )}
-              </div>
-            ) : null}
-          </div>
-          <ChannelStatusIndicator status={monitor.status} />
-        </div>
-
-        <div
-          className={cn(
-            'grid w-full gap-3',
-            showsCache ? 'grid-cols-2' : 'grid-cols-3'
-          )}
-        >
-          <Metric
-            label={t('Success rate')}
-            value={formatPercent(monitor.success_rate)}
-          />
-          <Metric
-            label={t('Requests')}
-            value={formatNumber(monitor.success_count + monitor.failure_count)}
-          />
-          <Metric
-            label={t('Average duration')}
-            value={formatAverageDuration(monitor.average_duration_ms)}
-          />
-          {showsCache ? (
-            <Metric
-              label={t('Cache ≥ {{threshold}}%', {
-                threshold: monitor.cache_hit_threshold,
-              })}
-              value={formatPercent(monitor.cache_hit_share)}
-              title={t(
-                '{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate',
-                {
-                  hits: formatNumber(monitor.cache_hit_count),
-                  total: formatNumber(monitor.cache_request_count),
-                  threshold: monitor.cache_hit_threshold,
-                }
-              )}
-            />
-          ) : null}
-        </div>
-
-        <div className='mt-auto w-full min-w-0'>
-          <div className='text-muted-foreground mb-2 flex min-w-0 items-center justify-between gap-2 text-xs'>
-            <span className='truncate'>{t('Last hour')}</span>
-            <span className='truncate'>
-              {t('{{minutes}} min per bar', {
-                minutes: props.bucketSeconds / 60,
-              })}
-            </span>
-          </div>
+        <CardHeader className='flex-row items-center gap-2.5 border-none px-4 py-4 @sm:px-5'>
+          <MonitorBrand name={m.public_name} />
+          <CardTitle
+            data-slot='monitor-name'
+            className='min-w-0 flex-1 truncate text-[17px] font-bold'
+            title={m.public_name}
+            style={m.name_color ? { color: m.name_color } : undefined}
+          >
+            {m.public_name}
+          </CardTitle>
+          <ChannelStatusIndicator status={m.status} />
+        </CardHeader>
+        <CardContent className='mx-4 flex flex-1 flex-col border-t border-dashed border-[#ffcbd9] p-0 @sm:mx-5 dark:border-slate-700'>
+          <MonitorRates monitor={m} />
           <div
-            className='grid h-7 w-full gap-px overflow-hidden'
-            style={{
-              gridTemplateColumns: `repeat(${monitor.timeline.length}, minmax(0, 1fr))`,
-            }}
+            className='mt-auto flex gap-1'
             aria-label={t('Status over the last hour')}
           >
-            {monitor.timeline.map((point) => (
+            {m.timeline.map((point) => (
               <TimelinePoint
                 key={point.start_at}
                 point={point}
@@ -201,35 +143,100 @@ export function MonitorStatusCard(props: {
               />
             ))}
           </div>
+          {first && last ? (
+            <div className='mt-1.5 mb-3 flex justify-between text-[11.5px] text-slate-600 tabular-nums dark:text-slate-300'>
+              {[
+                first.start_at,
+                first.start_at + (m.timeline.length * props.bucketSeconds) / 2,
+                last.start_at + props.bucketSeconds,
+              ].map((timestamp) => (
+                <span key={timestamp}>
+                  {dayjs.unix(timestamp).format('HH:mm')}
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </CardContent>
+        <CardFooter
+          className={cn(
+            'min-h-12 flex-wrap gap-x-3 gap-y-1 border-t border-solid border-slate-100 bg-[#f8fbff] px-4 py-2 text-xs text-slate-600 @sm:px-5 dark:border-slate-700 dark:text-slate-300',
+            props.onCacheSettings && 'pe-11 @sm:pe-12'
+          )}
+        >
+          <span data-slot='monitor-metric' className='flex items-center gap-1'>
+            <Layers className='hidden size-3.5 @xs:block' aria-hidden />
+            {t('Requests')}{' '}
+            <b className='text-[13px] text-slate-800 tabular-nums dark:text-slate-100'>
+              {formatNumber(m.success_count + m.failure_count)}
+            </b>
+          </span>
+          {m.cache_hit_threshold > 0 ? (
+            <span
+              data-slot='monitor-metric'
+              className='flex items-center gap-1'
+            >
+              <Clock3 className='hidden size-3.5 @xs:block' aria-hidden />
+              {t('Average duration')}{' '}
+              <b className='text-[13px] text-slate-800 tabular-nums dark:text-slate-100'>
+                {m.average_duration_ms === null
+                  ? '—'
+                  : formatAverageDuration(m.average_duration_ms)}
+              </b>
+            </span>
+          ) : null}
+          <span className='ms-auto inline-flex items-center gap-0.5 font-semibold text-sky-700 dark:text-sky-300'>
+            {t('Model breakdown')}
+            <ChevronRight className='size-3.5' aria-hidden />
+          </span>
+        </CardFooter>
+      </Button>
+      {props.onCacheSettings ? (
+        <div className='relative h-0'>
+          <Button
+            type='button'
+            variant='ghost'
+            size='icon-sm'
+            className='absolute end-2 bottom-2 text-slate-600 dark:text-slate-300'
+            aria-label={`${t('Cache settings')} · ${m.public_name}`}
+            title={t('Cache settings')}
+            onClick={() => props.onCacheSettings?.(m)}
+          >
+            <Settings2 aria-hidden />
+          </Button>
         </div>
-      </button>
-
-      {props.onEdit || props.onDelete ? (
-        <div className='flex items-center justify-end gap-1 border-t px-2 py-1.5'>
+      ) : null}
+      {m.group !== undefined ? (
+        <div className='flex min-w-0 items-center gap-1 border-t px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300'>
+          <span className='min-w-0 flex-1 truncate' title={m.group}>
+            {t('Group')}: {m.group}
+          </span>
+          {!m.public_enabled ? (
+            <span className='shrink-0'>{t('Staff only')}</span>
+          ) : null}
           {props.onEdit ? (
             <Button
-              type='button'
               variant='ghost'
-              size='sm'
-              onClick={() => props.onEdit?.(monitor)}
+              size='icon-sm'
+              aria-label={t('Edit')}
+              title={t('Edit')}
+              onClick={() => props.onEdit?.(m)}
             >
-              <Pencil data-icon='inline-start' aria-hidden='true' />
-              {t('Edit')}
+              <Pencil className='size-3.5' aria-hidden />
             </Button>
           ) : null}
           {props.onDelete ? (
             <Button
-              type='button'
               variant='ghost'
-              size='sm'
-              onClick={() => props.onDelete?.(monitor)}
+              size='icon-sm'
+              aria-label={t('Delete')}
+              title={t('Delete')}
+              onClick={() => props.onDelete?.(m)}
             >
-              <Trash2 data-icon='inline-start' aria-hidden='true' />
-              {t('Delete')}
+              <Trash2 className='size-3.5' aria-hidden />
             </Button>
           ) : null}
         </div>
       ) : null}
-    </div>
+    </Card>
   )
 }

@@ -17,12 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { RotateCcw } from 'lucide-react'
-import { useEffect, useId } from 'react'
+import { useId } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
@@ -41,7 +40,6 @@ import {
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
-  InputGroupText,
 } from '@/components/ui/input-group'
 import {
   Select,
@@ -53,17 +51,18 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { getGroups } from '@/features/users/api'
-import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
-import { channelStatusQueryKeys, saveChannelStatusMonitor } from '../api'
 import {
+  cacheFormValues,
   monitorFormSchema,
   NAME_COLOR_PATTERN,
+  useSaveMonitor,
   type MonitorFormInput,
   type MonitorFormValues,
 } from '../lib/monitor-form'
 import type { ChannelStatusItem } from '../types'
+import { CacheSettingsFields } from './cache-settings-dialog'
 
 function formValues(monitor: ChannelStatusItem | null): MonitorFormInput {
   return {
@@ -71,21 +70,25 @@ function formValues(monitor: ChannelStatusItem | null): MonitorFormInput {
     public_name: monitor?.public_name ?? '',
     name_color: monitor?.name_color ?? '',
     public_enabled: monitor?.public_enabled ?? true,
-    cache_hit_threshold: monitor?.cache_hit_threshold
-      ? String(monitor.cache_hit_threshold)
-      : '',
+    ...cacheFormValues(monitor),
   }
 }
 
-/** Adds a group to the status page, or edits the monitor given. */
-export function MonitorFormDialog(props: {
+interface MonitorFormProps {
   open: boolean
   monitor: ChannelStatusItem | null
   onOpenChange: (open: boolean) => void
-}) {
+}
+
+/** Start a fresh draft on open or monitor change, but keep it across refreshes. */
+export function MonitorFormDialog(props: MonitorFormProps) {
+  if (!props.open) return null
+  return <MonitorEditor key={props.monitor?.id ?? 'new'} {...props} />
+}
+
+function MonitorEditor(props: MonitorFormProps) {
   const { t } = useTranslation()
   const formId = useId()
-  const queryClient = useQueryClient()
   const form = useForm<MonitorFormInput, unknown, MonitorFormValues>({
     resolver: zodResolver(monitorFormSchema),
     defaultValues: formValues(props.monitor),
@@ -101,29 +104,7 @@ export function MonitorFormDialog(props: {
     label: group,
   }))
 
-  useEffect(() => {
-    if (props.open) form.reset(formValues(props.monitor))
-  }, [form, props.monitor, props.open])
-
-  const mutation = useMutation({
-    mutationFn: (values: MonitorFormValues) =>
-      saveChannelStatusMonitor(
-        // An empty threshold is 0: no cache figures.
-        { ...values, cache_hit_threshold: Number(values.cache_hit_threshold) },
-        props.monitor?.id
-      ),
-    onSuccess: async (result) => {
-      if (!result.success) {
-        handleServerError(result)
-        return
-      }
-      toast.success(props.monitor ? t('Monitor updated') : t('Monitor added'))
-      props.onOpenChange(false)
-      await queryClient.invalidateQueries({
-        queryKey: channelStatusQueryKeys.all,
-      })
-    },
-  })
+  const mutation = useSaveMonitor(props.monitor?.id, props.onOpenChange)
 
   return (
     <Dialog
@@ -261,33 +242,14 @@ export function MonitorFormDialog(props: {
               )
             }}
           />
-          <FormField
-            control={form.control}
-            name='cache_hit_threshold'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Cache hit threshold')}</FormLabel>
-                <InputGroup>
-                  <FormControl>
-                    <InputGroupInput
-                      {...field}
-                      inputMode='numeric'
-                      placeholder={t('Off')}
-                    />
-                  </FormControl>
-                  <InputGroupAddon align='inline-end'>
-                    <InputGroupText>%</InputGroupText>
-                  </InputGroupAddon>
-                </InputGroup>
-                <FormDescription>
-                  {t(
-                    'Shows the share of requests in the last hour whose cache hit rate reaches this value. Leave empty to hide it.'
-                  )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+          <div className='space-y-2'>
+            <CacheSettingsFields allowEmpty />
+            <p className='text-muted-foreground text-xs leading-relaxed'>
+              {t(
+                'Shows the share of requests in the last hour whose cache hit rate reaches this value. Leave empty to hide it.'
+              )}
+            </p>
+          </div>
           <FormField
             control={form.control}
             name='public_enabled'

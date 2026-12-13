@@ -2,6 +2,7 @@ package controller
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,8 +48,11 @@ type channelStatusItem struct {
 	PublicName string `json:"public_name"`
 	NameColor  string `json:"name_color"`
 	// Group is only sent to staff.
-	Group         string `json:"group,omitempty"`
-	PublicEnabled bool   `json:"public_enabled"`
+	Group             string                               `json:"group,omitempty"`
+	CacheCompensation *float64                             `json:"cache_compensation,omitempty"`
+	CacheDisplayCap   *float64                             `json:"cache_display_cap,omitempty"`
+	CacheHitHistogram *service.ChannelStatusCacheHistogram `json:"cache_hit_histogram,omitempty"`
+	PublicEnabled     bool                                 `json:"public_enabled"`
 	service.ChannelStatusFigures
 	service.ChannelStatusCacheFigures
 	Timeline []channelStatusTimelinePoint `json:"timeline"`
@@ -57,6 +61,7 @@ type channelStatusItem struct {
 type channelStatusModel struct {
 	Model string `json:"model"`
 	service.ChannelStatusFigures
+	service.ChannelStatusCacheFigures
 }
 
 type channelStatusResponse struct {
@@ -93,11 +98,16 @@ func channelStatusItemOf(monitor model.ChannelStatusMonitor, snapshot *service.C
 		NameColor:                 monitor.NameColor,
 		PublicEnabled:             monitor.PublicEnabled,
 		ChannelStatusFigures:      service.ChannelStatusFiguresOf(stats.Total),
-		ChannelStatusCacheFigures: service.ChannelStatusCacheFiguresOf(stats.Cache, monitor.CacheHitThreshold),
+		ChannelStatusCacheFigures: service.ChannelStatusCacheFiguresOf(&stats.Cache, monitor),
 		Timeline:                  make([]channelStatusTimelinePoint, 0, len(stats.Buckets)),
 	}
 	if staff {
 		item.Group = monitor.Group
+		item.CacheCompensation = &monitor.CacheCompensation
+		item.CacheDisplayCap = new(monitor.EffectiveCacheDisplayCap())
+		if monitor.CacheHitThreshold > 0 {
+			item.CacheHitHistogram = &stats.Cache
+		}
 	}
 	for bucket, tally := range stats.Buckets {
 		item.Timeline = append(item.Timeline, channelStatusTimelinePoint{
@@ -155,7 +165,11 @@ func GetChannelStatusDetail(c *gin.Context) {
 	models := make([]channelStatusModel, 0)
 	if stats := snapshot.Groups[monitor.Group]; stats != nil {
 		for name, tally := range stats.Models {
-			models = append(models, channelStatusModel{Model: name, ChannelStatusFigures: service.ChannelStatusFiguresOf(*tally)})
+			models = append(models, channelStatusModel{
+				Model:                     name,
+				ChannelStatusFigures:      service.ChannelStatusFiguresOf(*tally),
+				ChannelStatusCacheFigures: service.ChannelStatusCacheFiguresOf(stats.ModelCache[name], *monitor),
+			})
 		}
 	}
 	slices.SortFunc(models, func(a, b channelStatusModel) int {
@@ -212,28 +226,45 @@ func GetChannelStatusPublicSummary(c *gin.Context) {
 }
 
 // channelStatusMonitorFromRequest reads and validates a monitor from the body.
-func channelStatusMonitorFromRequest(c *gin.Context) (*model.ChannelStatusMonitor, bool) {
+func channelStatusMonitorFromRequest(c *gin.Context, id int) (*model.ChannelStatusMonitor, bool) {
 	var request struct {
-		Group             string `json:"group"`
-		PublicName        string `json:"public_name"`
-		NameColor         string `json:"name_color"`
-		PublicEnabled     bool   `json:"public_enabled"`
-		CacheHitThreshold int    `json:"cache_hit_threshold"`
+		Group             string   `json:"group"`
+		PublicName        string   `json:"public_name"`
+		NameColor         string   `json:"name_color"`
+		PublicEnabled     bool     `json:"public_enabled"`
+		CacheHitThreshold int      `json:"cache_hit_threshold"`
+		CacheCompensation *float64 `json:"cache_compensation"`
+		CacheDisplayCap   *float64 `json:"cache_display_cap"`
 	}
 	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
 		common.ApiErrorT(c, "Invalid parameters")
 		return nil, false
 	}
 	monitor := &model.ChannelStatusMonitor{
+		Id:                id,
 		Group:             strings.TrimSpace(request.Group),
 		PublicName:        strings.TrimSpace(request.PublicName),
 		NameColor:         strings.ToUpper(strings.TrimSpace(request.NameColor)),
 		PublicEnabled:     request.PublicEnabled,
 		CacheHitThreshold: request.CacheHitThreshold,
+		CacheDisplayCap:   new(100.0),
 	}
 	if monitor.CacheHitThreshold < 0 || monitor.CacheHitThreshold > 100 {
 		common.ApiErrorT(c, "Cache hit threshold must be from 1 to 100, or empty")
 		return nil, false
+	}
+	for _, value := range []*float64{request.CacheCompensation, request.CacheDisplayCap} {
+		if value == nil {
+			continue
+		}
+		if *value < 0 || *value > 100 {
+			common.ApiErrorT(c, "Invalid parameters")
+			return nil, false
+		}
+		if math.Round(*value*100)/100 != *value {
+			common.ApiErrorT(c, "Use at most two decimal places")
+			return nil, false
+		}
 	}
 	if monitor.Group == "" || !ratio_setting.ContainsGroupRatio(monitor.Group) {
 		common.ApiErrorT(c, "This group does not exist")
@@ -257,11 +288,28 @@ func channelStatusMonitorFromRequest(c *gin.Context) (*model.ChannelStatusMonito
 			return nil, false
 		}
 	}
+	// Older clients omit these fields. Keep existing display settings when
+	// editing the monitor, including an explicitly configured zero cap.
+	if id != 0 && (request.CacheCompensation == nil || request.CacheDisplayCap == nil) {
+		existing, err := model.GetChannelStatusMonitor(id, true)
+		if err != nil {
+			common.ApiError(c, err)
+			return nil, false
+		}
+		monitor.CacheCompensation = existing.CacheCompensation
+		monitor.CacheDisplayCap = new(existing.EffectiveCacheDisplayCap())
+	}
+	if request.CacheCompensation != nil {
+		monitor.CacheCompensation = *request.CacheCompensation
+	}
+	if request.CacheDisplayCap != nil {
+		monitor.CacheDisplayCap = request.CacheDisplayCap
+	}
 	return monitor, true
 }
 
 func CreateChannelStatusMonitor(c *gin.Context) {
-	monitor, ok := channelStatusMonitorFromRequest(c)
+	monitor, ok := channelStatusMonitorFromRequest(c, 0)
 	if !ok {
 		return
 	}
@@ -279,11 +327,10 @@ func UpdateChannelStatusMonitor(c *gin.Context) {
 	if !ok {
 		return
 	}
-	monitor, ok := channelStatusMonitorFromRequest(c)
+	monitor, ok := channelStatusMonitorFromRequest(c, id)
 	if !ok {
 		return
 	}
-	monitor.Id = id
 	if err := model.SaveChannelStatusMonitor(monitor); err != nil {
 		common.ApiError(c, err)
 		return

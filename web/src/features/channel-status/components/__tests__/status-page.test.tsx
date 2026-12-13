@@ -67,6 +67,9 @@ const vip: ChannelStatusItem = {
   average_duration_ms: 2500,
   cache_hit_threshold: 80,
   cache_hit_share: 63.5,
+  cache_compensation: 5,
+  cache_display_cap: 90,
+  cache_display_share: 68.5,
   cache_hit_count: 70,
   cache_request_count: 110,
   timeline: timeline({
@@ -101,16 +104,28 @@ const quiet: ChannelStatusItem = {
   })),
 }
 
-function renderPage(staff: boolean) {
+function renderPage(staff: boolean, publicItem: ChannelStatusItem = quiet) {
   authUser = staff ? { id: 1, role: 100 } : { id: 2, role: 1 }
   const items = staff
     ? [vip, quiet]
-    : [{ ...quiet, group: undefined }].map((item) => ({ ...item }))
+    : [
+        {
+          ...publicItem,
+          group: undefined,
+          cache_compensation: undefined,
+          cache_display_cap: undefined,
+        },
+      ]
   const status: ChannelStatusResponse = {
     last_updated_at: WINDOW_START + 3000,
     window_start: WINDOW_START,
     bucket_seconds: 300,
-    counts: { operational: 1, degraded: 0, failed: 0, unknown: 1 },
+    counts: {
+      operational: items.filter((item) => item.status === 'operational').length,
+      degraded: 0,
+      failed: 0,
+      unknown: items.filter((item) => item.status === 'unknown').length,
+    },
     items,
   }
   const get = vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
@@ -130,6 +145,10 @@ function renderPage(staff: boolean) {
                 status: 'operational',
                 success_rate: 100,
                 success_count: 100,
+                cache_hit_share: 89,
+                cache_display_share: 90,
+                cache_request_count: 100,
+                cache_hit_count: 89,
                 failure_count: 0,
                 average_duration_ms: 2000,
               },
@@ -138,6 +157,8 @@ function renderPage(staff: boolean) {
                 status: 'failed',
                 success_rate: 50,
                 success_count: 1,
+                cache_hit_share: null,
+                cache_display_share: null,
                 failure_count: 1,
                 average_duration_ms: 3000,
               },
@@ -183,8 +204,12 @@ describe('ChannelStatus', () => {
       name: 'View VIP lane details',
     })
 
-    const cache = within(card).getByText('Cache ≥ 80%').parentElement
-    expect(cache).toHaveTextContent('63.5%')
+    const cache = within(card)
+      .getByText('Cache pass rate')
+      .closest('[data-slot="monitor-metric"]')
+    expect(cache).toHaveTextContent('≥ 80%')
+    expect(cache).toHaveTextContent('68.5%')
+    expect(cache).toHaveTextContent('Adjusted')
     expect(cache).toHaveAttribute('title', expect.stringContaining('70 of 110'))
   })
 
@@ -194,7 +219,7 @@ describe('ChannelStatus', () => {
       name: 'View Quiet group details',
     })
 
-    expect(within(card).queryByText(/^Cache ≥/)).toBeNull()
+    expect(within(card).queryByText('Cache pass rate')).toBeNull()
     expect(card.querySelectorAll('[data-slot="monitor-metric"]')).toHaveLength(
       3
     )
@@ -222,7 +247,7 @@ describe('ChannelStatus', () => {
     })
 
     expect(within(card).getByRole('status')).toHaveTextContent('No calls')
-    expect(within(card).getAllByText('-')).toHaveLength(2)
+    expect(within(card).getAllByText('—')).toHaveLength(2)
   })
 
   it('opens the per-model breakdown when a card is chosen', async () => {
@@ -235,6 +260,69 @@ describe('ChannelStatus', () => {
 
     const rows = await screen.findAllByText(/^(gpt-5|claude)$/)
     expect(rows.map((row) => row.textContent)).toEqual(['gpt-5', 'claude'])
+    const panel = within(screen.getByRole('dialog'))
+    expect(panel.getByText('90%')).toBeVisible()
+    expect(panel.getByText('—')).toBeVisible()
+    expect(panel.getAllByRole('progressbar')).toHaveLength(1)
+    expect(panel.getByRole('progressbar', { name: /gpt-5/ })).toHaveAttribute(
+      'aria-valuenow',
+      '90'
+    )
+    expect(panel.getByText('68.5%')).toBeVisible()
+    expect(panel.getByText(/63.5%/)).toBeVisible()
+  })
+
+  it('filters by health and lets users return to the full list', async () => {
+    const user = userEvent.setup()
+    renderPage(true)
+    const filter = await screen.findByRole('button', { name: /No calls 1/ })
+    await user.click(filter)
+    expect(filter).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.queryByRole('button', { name: 'View VIP lane details' })
+    ).toBeNull()
+    await user.click(screen.getByRole('button', { name: /All 2/ }))
+    const card = screen.getByRole('button', { name: 'View VIP lane details' })
+    card.focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByText('gpt-5')).toBeVisible()
+  })
+
+  it('opens cache settings separately without drilling into model details', async () => {
+    const user = userEvent.setup()
+    const get = renderPage(true)
+    await user.click(
+      await screen.findByRole('button', { name: 'Cache settings · VIP lane' })
+    )
+    expect(
+      await screen.findByRole('switch', { name: 'Show cache pass rate' })
+    ).toBeChecked()
+    expect(get).not.toHaveBeenCalledWith('/api/channel-monitor/status/17')
+  })
+
+  it('keeps a long display name accessible and shows a zero cap to ordinary users', async () => {
+    const name = 'Codex '.repeat(20).trim()
+    renderPage(false, {
+      ...vip,
+      public_name: name,
+      public_enabled: true,
+      cache_display_share: 0,
+    })
+    const card = await screen.findByRole('button', {
+      name: `View ${name} details`,
+    })
+    expect(within(card).getByText(name)).toHaveClass('truncate')
+    expect(within(card).getByText('0%')).toBeVisible()
+    expect(within(card).getByText('Adjusted')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Cache settings/ })).toBeNull()
+  })
+
+  it('keeps filter controls available if no monitors match', async () => {
+    const user = userEvent.setup()
+    renderPage(true)
+    await user.click(await screen.findByRole('button', { name: /Degraded 0/ }))
+    expect(screen.getByText('No matching monitors')).toBeVisible()
+    expect(screen.getByRole('button', { name: /All 2/ })).toBeEnabled()
   })
 
   it('lets staff see the group and add, edit or delete monitors', async () => {
@@ -255,5 +343,6 @@ describe('ChannelStatus', () => {
     expect(screen.queryByRole('button', { name: 'Add monitor' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
     expect(screen.queryByText(/^Group:/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Cache settings/ })).toBeNull()
   })
 })

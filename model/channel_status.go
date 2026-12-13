@@ -23,10 +23,21 @@ type ChannelStatusMonitor struct {
 	PublicEnabled bool `json:"public_enabled"`
 	// CacheHitThreshold is a cache hit rate in percent (1-100). The monitor
 	// shows the share of requests that reached it; 0 hides that figure.
-	CacheHitThreshold int   `json:"cache_hit_threshold" gorm:"default:0"`
-	CreatedBy         int   `json:"created_by"`
-	CreatedAt         int64 `json:"created_at"`
-	UpdatedAt         int64 `json:"updated_at"`
+	CacheHitThreshold int `json:"cache_hit_threshold" gorm:"default:0"`
+	// Display settings apply to the aggregate percentage only. A NULL cap
+	// on pre-existing rows means 100%; an explicit 0 is a valid cap.
+	CacheCompensation float64  `json:"cache_compensation" gorm:"default:0"`
+	CacheDisplayCap   *float64 `json:"cache_display_cap"`
+	CreatedBy         int      `json:"created_by"`
+	CreatedAt         int64    `json:"created_at"`
+	UpdatedAt         int64    `json:"updated_at"`
+}
+
+func (monitor ChannelStatusMonitor) EffectiveCacheDisplayCap() float64 {
+	if monitor.CacheDisplayCap == nil {
+		return 100
+	}
+	return *monitor.CacheDisplayCap
 }
 
 // ListChannelStatusMonitors returns the monitors in creation order, only the
@@ -71,7 +82,8 @@ func SaveChannelStatusMonitor(monitor *ChannelStatusMonitor) error {
 		return DB.Create(monitor).Error
 	}
 	result := DB.Model(&ChannelStatusMonitor{}).Where("id = ?", monitor.Id).
-		Select("group_name", "public_name", "name_color", "public_enabled", "cache_hit_threshold", "updated_at").
+		Select("group_name", "public_name", "name_color", "public_enabled", "cache_hit_threshold",
+			"cache_compensation", "cache_display_cap", "updated_at").
 		Updates(monitor)
 	if result.Error == nil && result.RowsAffected == 0 {
 		return ErrChannelStatusMonitorNotFound
@@ -109,24 +121,30 @@ func CountChannelStatusSuccesses(groups []string, start, end int64) ([]ChannelSt
 	return rows, err
 }
 
-// ChannelStatusCacheRow is a successful call with what its cache hit rate
-// is computed from.
-type ChannelStatusCacheRow struct {
-	GroupName    string
-	PromptTokens int
-	Other        string
-}
-
-// ListChannelStatusCacheRows returns the consume logs of groups created in
-// [start, end).
-func ListChannelStatusCacheRows(groups []string, start, end int64) ([]ChannelStatusCacheRow, error) {
-	rows := make([]ChannelStatusCacheRow, 0)
-	err := LOG_DB.Model(&Log{}).
-		Select(logGroupCol+" AS group_name, prompt_tokens, other").
+// StreamChannelStatusCacheRates reads one bucket without retaining its
+// raw log metadata. Floor percentages preserve comparisons against all
+// supported integer thresholds, including 100% hits.
+func StreamChannelStatusCacheRates(groups []string, start, end int64, visit func(group, modelName string, percent int)) error {
+	rows, err := LOG_DB.Model(&Log{}).
+		Select(logGroupCol+", COALESCE(model_name, ''), COALESCE(prompt_tokens, 0), COALESCE(other, '')").
 		Where("created_at >= ? AND created_at < ? AND type = ?", start, end, LogTypeConsume).
 		Where(logGroupCol+" IN ?", groups).
-		Scan(&rows).Error
-	return rows, err
+		Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var group, modelName, other string
+	var promptTokens int
+	for rows.Next() {
+		if err := rows.Scan(&group, &modelName, &promptTokens, &other); err != nil {
+			return err
+		}
+		if rate, hasInput := LogCacheHitRate(promptTokens, other); hasInput {
+			visit(group, modelName, int(rate))
+		}
+	}
+	return rows.Err()
 }
 
 // ChannelStatusErrorRow is one failed upstream attempt.
