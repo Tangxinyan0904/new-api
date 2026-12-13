@@ -371,7 +371,7 @@ it.each(['', 'Read this announcement'])(
     const link = screen.getByRole('link', { name: 'Client setup guide' })
     expect(link).toHaveAttribute('href', '/docs?page=agent-setup')
     expect(link.nextElementSibling).toBe(
-      screen.getByRole('button', { name: 'Switch to anime style' })
+      screen.getByRole('button', { name: 'Switch to Elaina style' })
     )
     if (notice) {
       const announcement = screen.getByText(notice)
@@ -391,7 +391,8 @@ it('switches the console style in place and preserves the current filters and th
   const user = userEvent.setup()
   const input = screen.getByPlaceholderText('Filter by name...')
   await user.type(input, 'prod')
-  const button = screen.getByRole('button', { name: 'Switch to anime style' })
+  const button = screen.getByRole('button', { name: 'Switch to Elaina style' })
+  expect(button).toHaveTextContent('Elaina style')
   act(() => button.focus())
   await user.keyboard('{Enter}')
   expect(button).toHaveAccessibleName('Switch to default style')
@@ -400,7 +401,7 @@ it('switches the console style in place and preserves the current filters and th
   expect(localStorage.getItem('newapi:theme:v1:style')).toBe('anime')
 
   await user.click(button)
-  expect(button).toHaveAccessibleName('Switch to anime style')
+  expect(button).toHaveAccessibleName('Switch to Elaina style')
   expect(document.body).not.toHaveAttribute('data-theme-style')
   expect(localStorage.getItem('newapi:theme:v1:style')).toBeNull()
   expect(localStorage.getItem('newapi:theme:v1:mode')).toBe('dark')
@@ -514,7 +515,7 @@ it('marks copy and CC Switch busy together, then confirms only the requested cop
   const user = userEvent.setup()
   const { post } = await renderKeysPage()
   await user.click(
-    screen.getByRole('button', { name: 'Switch to anime style' })
+    screen.getByRole('button', { name: 'Switch to Elaina style' })
   )
   const importLabel = 'One-click import to CC Switch'
   let finish!: () => void
@@ -621,10 +622,13 @@ it('keeps full mobile information without group or quota section headings', asyn
   try {
     await renderKeysPage()
     const guide = screen.getByRole('link', { name: '客户端接入指南' })
-    const style = screen.getByRole('button', { name: '切换到二次元风格' })
+    const style = screen.getByRole('button', { name: '切换到伊蕾娜风格' })
+    expect(style).toHaveTextContent('伊蕾娜风格')
+    expect(style).toHaveAttribute('title', '切换到伊蕾娜风格')
     expect(guide.nextElementSibling).toBe(style)
     await userEvent.click(style)
     expect(style).toHaveAccessibleName('切换到默认风格')
+    expect(style).toHaveTextContent('默认风格')
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
     expect(screen.queryByText('额度 ($)')).not.toBeInTheDocument()
     expect(screen.getByText('($)')).toBeInTheDocument()

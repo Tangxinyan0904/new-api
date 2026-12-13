@@ -238,7 +238,7 @@ function ApiKeyGuideActions() {
   const anime = customization.style === 'anime'
   const action = anime
     ? t('Switch to default style')
-    : t('Switch to anime style')
+    : t('Switch to Elaina style')
   const Icon = anime ? PanelsTopLeft : Sparkles
 
   return (
@@ -264,7 +264,7 @@ function ApiKeyGuideActions() {
         onClick={() => setStyle(anime ? 'default' : 'anime')}
       >
         <Icon aria-hidden='true' />
-        {anime ? t('Default style') : t('Anime style')}
+        {anime ? t('Default style') : t('Elaina style')}
       </Button>
     </div>
   )
