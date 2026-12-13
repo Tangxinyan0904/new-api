@@ -8739,6 +8739,11 @@
     "Successful requests with input qualify when their cache hit rate reaches {{threshold}}%.": "Trong các yêu cầu thành công có đầu vào, yêu cầu có tỷ lệ trúng bộ nhớ đệm từ {{threshold}}% trở lên được tính là đạt.",
     "The cache pass rate is the share of successful requests with input that meet the cache hit threshold.": "Tỷ lệ đạt ngưỡng là phần trăm yêu cầu thành công có đầu vào đạt ngưỡng trúng bộ nhớ đệm đã đặt.",
     "This group and all its models share these settings.": "Nhóm này và mọi mô hình trong nhóm dùng chung các cài đặt sau.",
-    "Total requests": "Tổng yêu cầu"
+    "Total requests": "Tổng yêu cầu",
+    "{{cached}} of {{total}} input tokens served from cache.": "Đã đọc {{cached}} trong tổng số {{total}} token đầu vào từ bộ nhớ đệm.",
+    "Cache hit rate is cached input tokens divided by total input tokens.": "Tỷ lệ trúng bộ nhớ đệm bằng tổng số token đọc từ bộ nhớ đệm chia cho tổng số token đầu vào.",
+    "Logged cache hit rate": "Tỷ lệ thực tế",
+    "Model cache hit rates include the group adjustment.": "Tỷ lệ trúng bộ nhớ đệm của các mô hình đã được điều chỉnh theo nhóm.",
+    "Show cache hit rate": "Hiển thị tỷ lệ trúng bộ nhớ đệm"
   }
 }

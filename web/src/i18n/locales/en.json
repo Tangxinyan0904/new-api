@@ -8739,6 +8739,11 @@
     "Successful requests with input qualify when their cache hit rate reaches {{threshold}}%.": "Successful requests with input qualify when their cache hit rate reaches {{threshold}}%.",
     "The cache pass rate is the share of successful requests with input that meet the cache hit threshold.": "The cache pass rate is the share of successful requests with input that meet the cache hit threshold.",
     "This group and all its models share these settings.": "This group and all its models share these settings.",
-    "Total requests": "Total requests"
+    "Total requests": "Total requests",
+    "{{cached}} of {{total}} input tokens served from cache.": "{{cached}} of {{total}} input tokens served from cache.",
+    "Cache hit rate is cached input tokens divided by total input tokens.": "Cache hit rate is cached input tokens divided by total input tokens.",
+    "Logged cache hit rate": "Logged cache hit rate",
+    "Model cache hit rates include the group adjustment.": "Model cache hit rates include the group adjustment.",
+    "Show cache hit rate": "Show cache hit rate"
   }
 }

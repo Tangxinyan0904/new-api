@@ -76,9 +76,6 @@ func (o *LogOther) MergePublic(values map[string]any) {
 	}
 }
 
-// setContent stores structured content under content_parts, which the web
-// console renders in the viewer's language, and returns the English text kept
-// in the content column for exports and API callers.
 // CacheTokens returns the cached prompt tokens recorded for the request.
 func (o *LogOther) CacheTokens() int {
 	if o == nil {
@@ -113,11 +110,9 @@ func (o *LogOther) InputTokens(promptTokens int) int {
 	return promptTokens + o.CacheTokens() + cacheWriteTokens
 }
 
-// LogCacheHitRate returns the cache hit rate, in percent, of a stored log
-// from its prompt tokens and other field, counted like the usage log cache
-// hit column, and whether the log had input tokens at all. Unreadable fields
-// count as no cache.
-func LogCacheHitRate(promptTokens int, otherJSON string) (float64, bool) {
+// logCacheTokenCounts uses the usage log's input semantics. Keep whole tokens
+// until aggregation, and never let one malformed cache read cover other calls.
+func logCacheTokenCounts(promptTokens int, otherJSON string) (read, input int64) {
 	type cacheFields struct {
 		CacheTokens           *int   `json:"cache_tokens"`
 		CacheWriteTokens      *int   `json:"cache_write_tokens"`
@@ -140,18 +135,18 @@ func LogCacheHitRate(promptTokens int, otherJSON string) (float64, bool) {
 		"cache_creation_tokens_1h": stored.CacheCreationTokens1h,
 	} {
 		if value != nil {
-			other.SetPublic(key, *value)
+			other.SetPublic(key, max(0, *value))
 		}
 	}
 	other.SetPublic("usage_semantic", stored.UsageSemantic)
 	other.SetPublic("claude", stored.Claude)
-	input := other.InputTokens(promptTokens)
-	if input <= 0 {
-		return 0, false
-	}
-	return min(100, max(0, float64(other.CacheTokens())*100/float64(input))), true
+	input = int64(max(0, other.InputTokens(max(0, promptTokens))))
+	return min(input, int64(other.CacheTokens())), input
 }
 
+// setContent stores structured content under content_parts, which the web
+// console renders in the viewer's language, and returns the English text kept
+// in the content column for exports and API callers.
 func (o *LogOther) setContent(parts []*common.Message) string {
 	if len(parts) == 0 {
 		return ""

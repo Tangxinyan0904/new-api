@@ -41,11 +41,10 @@ var (
 	channelStatusClosedCache = map[int64]channelStatusBucketCache{}
 )
 
-// Keep raw histograms so editing thresholds, compensation or caps does
-// not require reading already closed buckets again.
+// Keep raw token sums so edits to compensation or caps can reuse closed buckets.
 type channelStatusBucketCache struct {
 	Groups []string
-	Models map[channelStatusCacheKey]*ChannelStatusCacheHistogram
+	Models map[channelStatusCacheKey]ChannelStatusCacheTokens
 }
 
 type channelStatusCacheKey struct {
@@ -53,9 +52,15 @@ type channelStatusCacheKey struct {
 	Model string
 }
 
-// ChannelStatusCacheHistogram counts successful requests with input tokens
-// by their cache hit percentage rounded down to a whole number.
-type ChannelStatusCacheHistogram [101]int64
+// ChannelStatusCacheTokens is the unadjusted usage of a model or group.
+type ChannelStatusCacheTokens struct {
+	Read  int64
+	Input int64
+}
+
+func (tokens ChannelStatusCacheTokens) plus(other ChannelStatusCacheTokens) ChannelStatusCacheTokens {
+	return ChannelStatusCacheTokens{Read: tokens.Read + other.Read, Input: tokens.Input + other.Input}
+}
 
 // ChannelStatusTally counts the outcome of user requests.
 type ChannelStatusTally struct {
@@ -76,8 +81,8 @@ type ChannelStatusGroupStats struct {
 	Total      ChannelStatusTally
 	Buckets    [channelStatusBucketCount]ChannelStatusTally
 	Models     map[string]*ChannelStatusTally
-	Cache      ChannelStatusCacheHistogram
-	ModelCache map[string]*ChannelStatusCacheHistogram
+	Cache      ChannelStatusCacheTokens
+	ModelCache map[string]ChannelStatusCacheTokens
 }
 
 // ChannelStatusSnapshot holds the last hour of every monitored group. The
@@ -93,35 +98,23 @@ func (snapshot *ChannelStatusSnapshot) group(name string) *ChannelStatusGroupSta
 	if stats == nil {
 		stats = &ChannelStatusGroupStats{
 			Models:     map[string]*ChannelStatusTally{},
-			ModelCache: map[string]*ChannelStatusCacheHistogram{},
+			ModelCache: map[string]ChannelStatusCacheTokens{},
 		}
 		snapshot.Groups[name] = stats
 	}
 	return stats
 }
 
-func (bucket *channelStatusBucketCache) record(group, modelName string, percent int) {
+func (bucket *channelStatusBucketCache) record(group, modelName string, read, input int64) {
 	key := channelStatusCacheKey{Group: group, Model: modelName}
-	histogram := bucket.Models[key]
-	if histogram == nil {
-		histogram = &ChannelStatusCacheHistogram{}
-		bucket.Models[key] = histogram
-	}
-	histogram[percent]++
+	bucket.Models[key] = bucket.Models[key].plus(ChannelStatusCacheTokens{Read: read, Input: input})
 }
 
 func (snapshot *ChannelStatusSnapshot) addCacheBucket(bucket channelStatusBucketCache) {
-	for key, counts := range bucket.Models {
+	for key, tokens := range bucket.Models {
 		stats := snapshot.group(key.Group)
-		histogram := stats.ModelCache[key.Model]
-		if histogram == nil {
-			histogram = &ChannelStatusCacheHistogram{}
-			stats.ModelCache[key.Model] = histogram
-		}
-		for percent, n := range counts {
-			stats.Cache[percent] += n
-			histogram[percent] += n
-		}
+		stats.Cache = stats.Cache.plus(tokens)
+		stats.ModelCache[key.Model] = stats.ModelCache[key.Model].plus(tokens)
 	}
 }
 
@@ -155,22 +148,24 @@ func IsChannelStatusFailure(statusCode int) bool {
 // request is counted once: as a success if it has a consume log, even after
 // failed retries, otherwise as a failure if its last error is a service
 // failure. Requests that failed because of their own input are left out.
-// Successful requests of groups with cache figures enabled are also counted
-// by cache hit percentage. Callers hold channelStatusCacheMu.
-func BuildChannelStatusSnapshot(groups []string, cacheHitThresholds map[string]int, now int64) (*ChannelStatusSnapshot, error) {
+// For groups with cache statistics enabled, sum read and input tokens from
+// successful requests. Callers hold channelStatusCacheMu.
+func BuildChannelStatusSnapshot(monitors []model.ChannelStatusMonitor, now int64) (*ChannelStatusSnapshot, error) {
 	windowEnd := (now/ChannelStatusBucketSeconds + 1) * ChannelStatusBucketSeconds
 	snapshot := &ChannelStatusSnapshot{
 		UpdatedAt:   now,
 		WindowStart: windowEnd - ChannelStatusWindowSeconds,
 		Groups:      map[string]*ChannelStatusGroupStats{},
 	}
-	if len(groups) == 0 {
+	if len(monitors) == 0 {
 		return snapshot, nil
 	}
-	cacheGroups := make([]string, 0, len(cacheHitThresholds))
-	for group, threshold := range cacheHitThresholds {
-		if threshold > 0 {
-			cacheGroups = append(cacheGroups, group)
+	groups := make([]string, 0, len(monitors))
+	cacheGroups := make([]string, 0, len(monitors))
+	for _, monitor := range monitors {
+		groups = append(groups, monitor.Group)
+		if monitor.CacheEnabled() {
+			cacheGroups = append(cacheGroups, monitor.Group)
 		}
 	}
 	slices.Sort(cacheGroups)
@@ -189,8 +184,8 @@ func BuildChannelStatusSnapshot(groups []string, cacheHitThresholds map[string]i
 		}
 		counted, closed := channelStatusClosedCache[start]
 		if !closed || !slices.Equal(counted.Groups, cacheGroups) {
-			counted = channelStatusBucketCache{Groups: cacheGroups, Models: map[channelStatusCacheKey]*ChannelStatusCacheHistogram{}}
-			if err := model.StreamChannelStatusCacheRates(cacheGroups, start, end, counted.record); err != nil {
+			counted = channelStatusBucketCache{Groups: cacheGroups, Models: map[channelStatusCacheKey]ChannelStatusCacheTokens{}}
+			if err := model.StreamChannelStatusCacheTokens(cacheGroups, start, end, counted.record); err != nil {
 				return nil, err
 			}
 			if end+channelStatusClosedDelaySeconds <= now {
@@ -259,13 +254,7 @@ func GetChannelStatusSnapshot() (*ChannelStatusSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	groups := make([]string, 0, len(monitors))
-	cacheHitThresholds := make(map[string]int, len(monitors))
-	for _, monitor := range monitors {
-		groups = append(groups, monitor.Group)
-		cacheHitThresholds[monitor.Group] = monitor.CacheHitThreshold
-	}
-	snapshot, err := BuildChannelStatusSnapshot(groups, cacheHitThresholds, now)
+	snapshot, err := BuildChannelStatusSnapshot(monitors, now)
 	if err != nil {
 		return nil, err
 	}
@@ -292,39 +281,27 @@ type ChannelStatusFigures struct {
 	AverageDurationMs *float64 `json:"average_duration_ms"`
 }
 
-// ChannelStatusCacheFigures shows how many requests reached a monitor's cache
-// hit threshold.
+// ChannelStatusCacheFigures leaves both rates null without input tokens.
 type ChannelStatusCacheFigures struct {
-	// CacheHitThreshold is in percent; 0 means the monitor shows no cache
-	// figures.
-	CacheHitThreshold int `json:"cache_hit_threshold"`
-	// CacheHitShare is the percentage of successful requests with input
-	// tokens that reached the threshold; null when off or without requests.
-	CacheHitShare     *float64 `json:"cache_hit_share"`
-	CacheDisplayShare *float64 `json:"cache_display_share"`
-	CacheHitCount     int64    `json:"cache_hit_count"`
-	CacheRequestCount int64    `json:"cache_request_count"`
+	CacheEnabled     bool     `json:"cache_enabled"`
+	CacheReadTokens  int64    `json:"cache_read_tokens"`
+	CacheInputTokens int64    `json:"cache_input_tokens"`
+	CacheHitRate     *float64 `json:"cache_hit_rate"`
+	CacheDisplayRate *float64 `json:"cache_display_rate"`
 }
 
-// ChannelStatusCacheFiguresOf applies display adjustments only to the final
-// share, leaving the underlying counts and raw percentage unchanged.
-func ChannelStatusCacheFiguresOf(counts *ChannelStatusCacheHistogram, monitor model.ChannelStatusMonitor) ChannelStatusCacheFigures {
-	figures := ChannelStatusCacheFigures{CacheHitThreshold: monitor.CacheHitThreshold}
-	if monitor.CacheHitThreshold <= 0 || counts == nil {
+// ChannelStatusCacheFiguresOf applies compensation and the cap once per group
+// or model. A group's rate must never be an average of adjusted model rates.
+func ChannelStatusCacheFiguresOf(tokens ChannelStatusCacheTokens, monitor model.ChannelStatusMonitor) ChannelStatusCacheFigures {
+	figures := ChannelStatusCacheFigures{CacheEnabled: monitor.CacheEnabled()}
+	if !figures.CacheEnabled || tokens.Input <= 0 {
 		return figures
 	}
-	for percent, n := range counts {
-		figures.CacheRequestCount += n
-		if percent >= monitor.CacheHitThreshold {
-			figures.CacheHitCount += n
-		}
-	}
-	if figures.CacheRequestCount > 0 {
-		share := float64(figures.CacheHitCount) * 100 / float64(figures.CacheRequestCount)
-		display := min(monitor.EffectiveCacheDisplayCap(), share+monitor.CacheCompensation)
-		figures.CacheHitShare = &share
-		figures.CacheDisplayShare = &display
-	}
+	figures.CacheReadTokens = tokens.Read
+	figures.CacheInputTokens = tokens.Input
+	rate := float64(tokens.Read) * 100 / float64(tokens.Input)
+	figures.CacheHitRate = &rate
+	figures.CacheDisplayRate = new(min(monitor.EffectiveCacheDisplayCap(), rate+monitor.CacheCompensation))
 	return figures
 }
 

@@ -48,28 +48,24 @@ export const channelStatusTimelinePointSchema =
     start_at: z.number().int().nonnegative(),
   })
 
-export const channelStatusItemSchema = channelStatusFiguresSchema.extend({
+/** Read and input totals stay unadjusted. A missing denominator gives no rate. */
+const channelCacheFiguresSchema = channelStatusFiguresSchema.extend({
+  cache_read_tokens: z.number().int().nonnegative(),
+  cache_input_tokens: z.number().int().nonnegative(),
+  cache_hit_rate: z.number().min(0).max(100).nullable(),
+  cache_display_rate: z.number().min(0).max(100).nullable(),
+})
+
+export const channelStatusItemSchema = channelCacheFiguresSchema.extend({
   id: z.number().int().positive(),
   public_name: z.string(),
   name_color: z.string(),
   /** Only sent to staff. */
   group: z.string().optional(),
   public_enabled: z.boolean(),
-  /** Cache hit rate, in percent, the monitor counts requests against; 0 is off. */
-  cache_hit_threshold: z.number().int().min(0).max(100),
-  /** Percentage of requests with input that reached the threshold; null when off or without them. */
-  cache_hit_share: z.number().finite().nullable(),
-  cache_hit_count: z.number().int().nonnegative(),
-  /** Successful requests that sent input tokens. */
-  cache_request_count: z.number().int().nonnegative(),
-  /** Display compensation never changes the underlying counts or share. */
-  cache_display_share: z.number().min(0).max(100).nullable().optional(),
+  cache_enabled: z.boolean(),
   cache_compensation: z.number().min(0).max(100).optional(),
   cache_display_cap: z.number().min(0).max(100).optional(),
-  cache_hit_histogram: z
-    .array(z.number().int().nonnegative())
-    .length(101)
-    .optional(),
   timeline: z.array(channelStatusTimelinePointSchema),
 })
 
@@ -81,12 +77,8 @@ export const channelStatusResponseSchema = z.object({
   items: z.array(channelStatusItemSchema),
 })
 
-export const channelModelStatusSchema = channelStatusFiguresSchema.extend({
+export const channelModelStatusSchema = channelCacheFiguresSchema.extend({
   model: z.string(),
-  cache_hit_share: z.number().min(0).max(100).nullable().optional(),
-  cache_display_share: z.number().min(0).max(100).nullable().optional(),
-  cache_hit_count: z.number().int().nonnegative().optional(),
-  cache_request_count: z.number().int().nonnegative().optional(),
 })
 
 export const channelStatusDetailSchema = z.object({
@@ -131,8 +123,7 @@ export interface ChannelStatusMonitorInput {
   public_name: string
   name_color: string
   public_enabled: boolean
-  /** 1-100, or 0 to show no cache figures. */
-  cache_hit_threshold: number
+  cache_enabled: boolean
   cache_compensation?: number
   cache_display_cap?: number
 }

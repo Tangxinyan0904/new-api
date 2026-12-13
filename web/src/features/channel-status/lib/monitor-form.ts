@@ -36,15 +36,8 @@ const displayPercentage = z
     'Enter a value from 0 to 100 with up to two decimal places.'
   )
 
-function isCacheThreshold(value: string) {
-  return /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 100
-}
-
 export const cacheFormSchema = z.object({
-  cache_hit_threshold: z
-    .string()
-    .trim()
-    .refine(isCacheThreshold, 'Enter an integer from 1 to 100.'),
+  cache_enabled: z.boolean(),
   cache_compensation: displayPercentage,
   cache_display_cap: displayPercentage,
 })
@@ -65,14 +58,6 @@ export const monitorFormSchema = cacheFormSchema.extend({
     )
     .transform((value) => value.toUpperCase()),
   public_enabled: z.boolean(),
-  // In the main editor, an empty threshold still turns the cache figures off.
-  cache_hit_threshold: z
-    .string()
-    .trim()
-    .refine(
-      (value) => value === '' || isCacheThreshold(value),
-      'Cache hit threshold must be from 1 to 100, or empty'
-    ),
 })
 
 export type MonitorFormInput = z.input<typeof monitorFormSchema>
@@ -83,9 +68,7 @@ export function cacheFormValues(
   monitor: ChannelStatusItem | null
 ): CacheFormValues {
   return {
-    cache_hit_threshold: monitor?.cache_hit_threshold
-      ? String(monitor.cache_hit_threshold)
-      : '',
+    cache_enabled: monitor?.cache_enabled ?? false,
     cache_compensation: String(monitor?.cache_compensation ?? 0),
     cache_display_cap: String(monitor?.cache_display_cap ?? 100),
   }
@@ -101,7 +84,6 @@ export function useSaveMonitor(
     mutationFn: (values: MonitorFormValues) => {
       const input: ChannelStatusMonitorInput = {
         ...values,
-        cache_hit_threshold: Number(values.cache_hit_threshold),
         cache_compensation: Number(values.cache_compensation),
         cache_display_cap: Number(values.cache_display_cap),
       }
@@ -119,24 +101,4 @@ export function useSaveMonitor(
       })
     },
   })
-}
-
-/** A histogram bin is the count of requests with this whole-percent hit rate. */
-export function cachePassSample(monitor: ChannelStatusItem, threshold: number) {
-  if (threshold === monitor.cache_hit_threshold) {
-    return {
-      raw: monitor.cache_request_count > 0 ? monitor.cache_hit_share : null,
-      total: monitor.cache_request_count,
-      hits: monitor.cache_hit_count,
-    }
-  }
-  const bins = monitor.cache_hit_histogram
-  if (bins?.length !== 101) return null
-  let total = 0
-  let hits = 0
-  for (const [rate, count] of bins.entries()) {
-    total += count
-    if (rate >= threshold) hits += count
-  }
-  return { raw: total > 0 ? (hits * 100) / total : null, total, hits }
 }

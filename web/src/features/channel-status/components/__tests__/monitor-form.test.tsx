@@ -38,10 +38,11 @@ const existing: ChannelStatusItem = {
   success_count: 1,
   failure_count: 0,
   average_duration_ms: 1000,
-  cache_hit_threshold: 0,
-  cache_hit_share: null,
-  cache_hit_count: 0,
-  cache_request_count: 0,
+  cache_enabled: false,
+  cache_hit_rate: null,
+  cache_display_rate: null,
+  cache_read_tokens: 0,
+  cache_input_tokens: 0,
   timeline: [],
 }
 
@@ -97,7 +98,7 @@ describe('MonitorFormDialog', () => {
         public_name: 'default',
         name_color: '',
         public_enabled: true,
-        cache_hit_threshold: 0,
+        cache_enabled: false,
         cache_compensation: 0,
         cache_display_cap: 100,
       },
@@ -122,7 +123,7 @@ describe('MonitorFormDialog', () => {
       cache_display_cap: 0,
       success_count: 13,
     })
-    await user.click(screen.getByRole('switch'))
+    await user.click(screen.getByRole('switch', { name: 'Show to users' }))
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
@@ -133,7 +134,7 @@ describe('MonitorFormDialog', () => {
           public_name: 'Premium',
           name_color: '',
           public_enabled: false,
-          cache_hit_threshold: 0,
+          cache_enabled: false,
           cache_compensation: 2.25,
           cache_display_cap: 0,
         },
@@ -155,11 +156,16 @@ describe('MonitorFormDialog', () => {
     expect(save).not.toHaveBeenCalled()
   })
 
-  it('sends the cache hit threshold as a number', async () => {
+  it('enables token-based cache statistics and saves numeric adjustments', async () => {
     const user = userEvent.setup()
     const { save } = renderDialog(existing)
 
-    await user.type(screen.getByLabelText('Cache hit threshold'), '80')
+    const toggle = screen.getByRole('switch', { name: 'Show cache hit rate' })
+    expect(toggle).not.toBeChecked()
+    expect(screen.queryByLabelText('Cache hit threshold')).toBeNull()
+    expect(screen.getByLabelText('Cache compensation')).toBeDisabled()
+    await user.click(toggle)
+    expect(screen.getByLabelText('Cache compensation')).toBeEnabled()
     await user.clear(screen.getByLabelText('Cache compensation'))
     await user.type(screen.getByLabelText('Cache compensation'), '5.8')
     await user.clear(screen.getByLabelText('Display cap'))
@@ -170,7 +176,7 @@ describe('MonitorFormDialog', () => {
       expect(save).toHaveBeenCalledWith(
         '/api/channel-monitor/17',
         expect.objectContaining({
-          cache_hit_threshold: 80,
+          cache_enabled: true,
           cache_compensation: 5.8,
           cache_display_cap: 96.75,
         }),
@@ -179,41 +185,33 @@ describe('MonitorFormDialog', () => {
     )
   })
 
-  it('turns the cache figure off when the threshold is cleared', async () => {
+  it('saves an unrelated edit after turning off cache statistics with invalid adjustments', async () => {
     const user = userEvent.setup()
-    const { save } = renderDialog({ ...existing, cache_hit_threshold: 80 })
-
-    const threshold = screen.getByLabelText('Cache hit threshold')
-    expect(threshold).toHaveValue('80')
-    await user.clear(threshold)
+    const { save } = renderDialog({
+      ...existing,
+      cache_enabled: true,
+      cache_compensation: 2.25,
+      cache_display_cap: 95,
+    })
+    const toggle = screen.getByRole('switch', { name: 'Show cache hit rate' })
+    expect(toggle).toBeChecked()
+    await user.clear(screen.getByLabelText('Display cap'))
+    await user.click(toggle)
+    await user.type(screen.getByLabelText('Display name'), ' 2')
     await user.click(screen.getByRole('button', { name: 'Save' }))
-
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith(
         '/api/channel-monitor/17',
-        expect.objectContaining({ cache_hit_threshold: 0 }),
+        expect.objectContaining({
+          public_name: 'VIP lane 2',
+          cache_enabled: false,
+          cache_compensation: 2.25,
+          cache_display_cap: 95,
+        }),
         expect.anything()
       )
     )
   })
-
-  it.each(['0', '101', '12.5', 'abc'])(
-    'rejects the cache hit threshold %s without saving',
-    async (value) => {
-      const user = userEvent.setup()
-      const { save } = renderDialog(existing)
-
-      await user.type(screen.getByLabelText('Cache hit threshold'), value)
-      await user.click(screen.getByRole('button', { name: 'Save' }))
-
-      expect(
-        await screen.findByText(
-          'Cache hit threshold must be from 1 to 100, or empty'
-        )
-      ).toBeInTheDocument()
-      expect(save).not.toHaveBeenCalled()
-    }
-  )
 })
 
 describe('CacheSettingsDialog', () => {
@@ -221,27 +219,40 @@ describe('CacheSettingsDialog', () => {
     ...existing,
     name_color: '#123ABC',
     public_enabled: false,
-    cache_hit_threshold: 80,
-    cache_hit_share: 50,
-    cache_request_count: 4,
-    cache_hit_count: 2,
+    cache_enabled: true,
+    cache_hit_rate: 80,
+    cache_read_tokens: 800,
+    cache_input_tokens: 1000,
     cache_compensation: 5,
     cache_display_cap: 90,
-    cache_display_share: 55,
+    cache_display_rate: 85,
   }
 
-  it('previews the raw share, applies a decimal cap and saves only monitor settings', async () => {
+  it('previews the raw token rate, applies a decimal cap and saves only monitor settings', async () => {
     const user = userEvent.setup()
     const { save, onOpenChange } = renderDialog(active, true)
     expect(
       screen.getByRole('dialog', { name: /VIP lane.*Cache settings/ })
     ).toBeVisible()
-    expect(screen.getByText('50%')).toBeInTheDocument()
-    expect(screen.getByText('55%')).toBeInTheDocument()
+    const logged = screen.getByText('80%')
+    const adjusted = screen.getByText('85%')
+    const loggedHue = logged.style.getPropertyValue('--rate-hue')
+    expect(loggedHue).not.toBe('')
+    expect(
+      Number(adjusted.style.getPropertyValue('--rate-hue'))
+    ).toBeGreaterThan(Number(loggedHue))
+    expect(
+      screen.getByText('800 of 1,000 input tokens served from cache.')
+    ).toBeVisible()
+    expect(screen.queryByLabelText('Per-request threshold')).toBeNull()
     const cap = screen.getByLabelText('Display cap')
     await user.clear(cap)
     await user.type(cap, '51.75')
-    expect(screen.getByText('51.75%')).toBeInTheDocument()
+    const capped = screen.getByText('51.75%')
+    expect(capped.style.getPropertyValue('--rate-hue')).not.toBe('')
+    expect(Number(capped.style.getPropertyValue('--rate-hue'))).toBeLessThan(
+      Number(loggedHue)
+    )
     expect(screen.getByText(/Capped at 51.75%/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
@@ -252,7 +263,7 @@ describe('CacheSettingsDialog', () => {
         public_name: 'VIP lane',
         name_color: '#123ABC',
         public_enabled: false,
-        cache_hit_threshold: 80,
+        cache_enabled: true,
         cache_compensation: 5,
         cache_display_cap: 51.75,
       },
@@ -260,70 +271,90 @@ describe('CacheSettingsDialog', () => {
     )
   })
 
-  it('recomputes at the inclusive histogram boundary and keeps the draft on refresh', async () => {
+  it('shows new token totals while preserving a draft adjustment on refresh', async () => {
     const user = userEvent.setup()
-    const bins = Array<number>(101).fill(0)
-    bins[0] = bins[79] = bins[80] = bins[100] = 1
-    const { refresh } = renderDialog(
-      { ...active, cache_hit_histogram: bins },
+    const { refresh } = renderDialog(active, true)
+    const compensation = screen.getByLabelText('Cache compensation')
+    await user.clear(compensation)
+    await user.type(compensation, '3')
+    expect(screen.getByText('83%')).toBeVisible()
+    refresh({
+      ...active,
+      cache_hit_rate: 50,
+      cache_read_tokens: 1000,
+      cache_input_tokens: 2000,
+    })
+    expect(compensation).toHaveValue('3')
+    expect(screen.getByText('53%')).toBeVisible()
+    expect(
+      screen.getByText('1,000 of 2,000 input tokens served from cache.')
+    ).toBeVisible()
+  })
+
+  it('keeps long names within the dialog and token totals readable on mobile', () => {
+    const publicName = 'Codex'.repeat(24)
+    renderDialog(
+      {
+        ...active,
+        public_name: publicName,
+        cache_input_tokens: 1_000_000_000,
+        cache_read_tokens: 800_000_000,
+      },
       true
     )
-    const threshold = screen.getByLabelText('Per-request threshold')
-    await user.clear(threshold)
-    await user.type(threshold, '79')
-    expect(screen.getByText('75%')).toBeInTheDocument()
-    expect(screen.getByText('80%')).toBeInTheDocument()
-    expect(screen.getByText(/3 of 4 eligible/)).toBeInTheDocument()
-    const updated = [...bins]
-    updated[0] = 2
-    refresh({ ...active, cache_hit_histogram: updated })
-    expect(threshold).toHaveValue('79')
-    expect(screen.getByText('65%')).toBeInTheDocument()
-    await user.clear(threshold)
-    await user.type(threshold, '100')
-    expect(screen.getByText('25%')).toBeInTheDocument()
-  })
-
-  it('keeps long monitor names within the dialog and the threshold above both inputs on mobile', () => {
-    const publicName = 'Codex'.repeat(24)
-    renderDialog({ ...active, public_name: publicName }, true)
     expect(screen.getByTitle(publicName)).toHaveClass('truncate')
     expect(screen.getByRole('dialog')).toHaveClass('overflow-y-auto')
-    const thresholdCell = screen
-      .getByLabelText('Per-request threshold')
-      .closest('[data-slot="form-item"]')
-    expect(thresholdCell).toHaveClass('first:col-span-2', 'sm:first:col-span-1')
+    expect(screen.getByText(/800,000,000 of 1,000,000,000/)).toHaveClass(
+      '[overflow-wrap:anywhere]'
+    )
   })
 
-  it('withholds the forecast without a histogram, then discards cancelled edits', async () => {
+  it('discards cancelled edits on reopen', async () => {
     const user = userEvent.setup()
     const { save, refresh, onOpenChange } = renderDialog(active, true)
-    const threshold = screen.getByLabelText('Per-request threshold')
-    await user.clear(threshold)
-    await user.type(threshold, '95')
-    expect(screen.getAllByText('—')).toHaveLength(2)
-    expect(
-      screen.getByText('Save to calculate the rate for this threshold.')
-    ).toBeInTheDocument()
+    await user.clear(screen.getByLabelText('Display cap'))
+    await user.type(screen.getByLabelText('Display cap'), '75')
+    expect(screen.getByText('75%')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
     expect(save).not.toHaveBeenCalled()
     refresh(null)
     refresh(active)
-    expect(screen.getByLabelText('Per-request threshold')).toHaveValue('80')
+    expect(screen.getByLabelText('Display cap')).toHaveValue('90')
+  })
+
+  it('distinguishes a measured zero hit rate from missing tokens', () => {
+    renderDialog(
+      {
+        ...active,
+        cache_hit_rate: 0,
+        cache_read_tokens: 0,
+        cache_display_rate: 5,
+      },
+      true
+    )
+    expect(screen.getByText('0%')).toBeVisible()
+    expect(screen.getByText('5%')).toBeVisible()
+    expect(
+      screen.getByText('0 of 1,000 input tokens served from cache.')
+    ).toBeVisible()
   })
 
   it('keeps both rates unavailable when the group has no eligible requests', () => {
     renderDialog(
       {
         ...existing,
-        cache_hit_threshold: 80,
+        cache_enabled: true,
         cache_compensation: 10,
         cache_display_cap: 0,
       },
       true
     )
-    expect(screen.getAllByText('—')).toHaveLength(2)
+    const missing = screen.getAllByText('—')
+    expect(missing).toHaveLength(2)
+    for (const badge of missing) {
+      expect(badge.style.getPropertyValue('--rate-hue')).toBe('')
+    }
     expect(
       screen.getByText('No eligible requests to display.')
     ).toBeInTheDocument()
@@ -335,22 +366,23 @@ describe('CacheSettingsDialog', () => {
     expect(screen.getByLabelText('Display cap')).toHaveValue('0')
   })
 
-  it('can enable a previously disabled monitor with the keyboard at 80 percent', async () => {
+  it('can enable token-based cache statistics with the keyboard', async () => {
     const user = userEvent.setup()
     const { save } = renderDialog(existing, true)
-    const toggle = screen.getByRole('switch', { name: 'Show cache pass rate' })
+    const toggle = screen.getByRole('switch', { name: 'Show cache hit rate' })
     expect(toggle).not.toBeChecked()
     expect(screen.getByLabelText('Display cap')).toBeDisabled()
     toggle.focus()
     await user.keyboard(' ')
     expect(toggle).toBeChecked()
-    expect(screen.getByLabelText('Per-request threshold')).toHaveValue('80')
+    expect(screen.getByLabelText('Display cap')).toBeEnabled()
+    expect(screen.getAllByText('—')).toHaveLength(2)
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith(
         '/api/channel-monitor/17',
         expect.objectContaining({
-          cache_hit_threshold: 80,
+          cache_enabled: true,
           cache_compensation: 0,
           cache_display_cap: 100,
         }),
@@ -364,14 +396,14 @@ describe('CacheSettingsDialog', () => {
     const { save } = renderDialog(active, true)
     await user.clear(screen.getByLabelText('Cache compensation'))
     await user.click(screen.getByRole('switch'))
-    expect(screen.getByLabelText('Per-request threshold')).toBeDisabled()
+    expect(screen.getByLabelText('Cache compensation')).toBeDisabled()
     expect(screen.queryByText('Group preview')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith(
         '/api/channel-monitor/17',
         expect.objectContaining({
-          cache_hit_threshold: 0,
+          cache_enabled: false,
           cache_compensation: 5,
           cache_display_cap: 90,
         }),
@@ -381,8 +413,6 @@ describe('CacheSettingsDialog', () => {
   })
 
   it.each([
-    ['Per-request threshold', '0'],
-    ['Per-request threshold', '1.5'],
     ['Cache compensation', '-1'],
     ['Cache compensation', '0.123'],
     ['Display cap', '100.01'],

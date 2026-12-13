@@ -35,9 +35,10 @@ import {
   CardFooter,
   CardTitle,
 } from '@/components/ui/card'
-import { formatNumber } from '@/lib/format'
+import { formatNumber, formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import { rateBarClass, rateColorStyle } from '../lib/rate-color'
 import { formatAverageDuration } from '../lib/status-format'
 import type {
   ChannelStatus,
@@ -47,13 +48,6 @@ import type {
 import { MonitorBrand } from './monitor-brand'
 import { MonitorRates } from './monitor-rates'
 import { ChannelStatusIndicator } from './status-summary'
-
-function timelineColor(status: ChannelStatus): string {
-  if (status === 'operational') return 'bg-[#39c79f]'
-  if (status === 'degraded') return 'bg-[#ffb343]'
-  if (status === 'failed') return 'bg-[#fc7586]'
-  return 'bg-slate-200 dark:bg-slate-700'
-}
 
 function useStatusLabel() {
   const { t } = useTranslation()
@@ -74,7 +68,9 @@ function TimelinePoint(props: {
   const range = `${dayjs.unix(props.point.start_at).format('HH:mm')}–${dayjs
     .unix(props.point.start_at + props.bucketSeconds)
     .format('HH:mm')}`
-  const label = `${range} ${statusLabel(props.point.status)} · ${t(
+  const rate = props.point.success_rate
+  const percentage = rate === null ? '' : ` · ${formatPercent(rate)}`
+  const label = `${range} ${statusLabel(props.point.status)}${percentage} · ${t(
     '{{success}} succeeded, {{failure}} failed',
     {
       success: props.point.success_count,
@@ -87,8 +83,11 @@ function TimelinePoint(props: {
       data-status={props.point.status}
       className={cn(
         'h-3.5 min-w-0 flex-1 rounded-[4px] transition-transform hover:scale-y-125',
-        timelineColor(props.point.status)
+        rate === null
+          ? 'bg-slate-200 dark:bg-slate-700'
+          : cn('bg-current', rateBarClass)
       )}
+      style={rateColorStyle(rate)}
       title={label}
       aria-label={label}
     />
@@ -170,7 +169,7 @@ export function MonitorStatusCard(props: {
               {formatNumber(m.success_count + m.failure_count)}
             </b>
           </span>
-          {m.cache_hit_threshold > 0 ? (
+          {m.cache_enabled ? (
             <span
               data-slot='monitor-metric'
               className='flex items-center gap-1'

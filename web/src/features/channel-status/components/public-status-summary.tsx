@@ -27,6 +27,7 @@ import { formatPercent, formatTimestampToDate } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { channelStatusQueryKeys, getPublicChannelStatus } from '../api'
+import { rateColorStyle, rateTextClass } from '../lib/rate-color'
 import type { ChannelStatusCounts, PublicChannelStatusMonitor } from '../types'
 import { ChannelStatusIndicator } from './status-summary'
 
@@ -74,7 +75,12 @@ function MonitorSummary(props: { monitor: PublicChannelStatusMonitor }) {
         </span>
         <span className='text-muted-foreground mt-1 block truncate text-xs tabular-nums'>
           {t('Success rate in the last hour')}:{' '}
-          {formatPercent(props.monitor.success_rate)}
+          <span
+            className={rateTextClass}
+            style={rateColorStyle(props.monitor.success_rate)}
+          >
+            {formatPercent(props.monitor.success_rate)}
+          </span>
         </span>
       </div>
       <ChannelStatusIndicator status={props.monitor.status} />

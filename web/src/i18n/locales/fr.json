@@ -8739,6 +8739,11 @@
     "Successful requests with input qualify when their cache hit rate reaches {{threshold}}%.": "Seules les requêtes réussies avec entrée sont comptées. Le seuil de cache est de {{threshold}} %.",
     "The cache pass rate is the share of successful requests with input that meet the cache hit threshold.": "Parmi les requêtes réussies avec entrée, ce taux indique la part qui atteint le seuil de lecture du cache.",
     "This group and all its models share these settings.": "Ces réglages s’appliquent au groupe et à tous ses modèles.",
-    "Total requests": "Requêtes"
+    "Total requests": "Requêtes",
+    "{{cached}} of {{total}} input tokens served from cache.": "{{cached}} tokens lus en cache sur {{total}} tokens d’entrée.",
+    "Cache hit rate is cached input tokens divided by total input tokens.": "Le taux de cache correspond au nombre de tokens lus en cache divisé par le total des tokens d’entrée.",
+    "Logged cache hit rate": "Taux mesuré",
+    "Model cache hit rates include the group adjustment.": "Les taux de cache des modèles tiennent compte des réglages du groupe.",
+    "Show cache hit rate": "Afficher le taux de cache"
   }
 }

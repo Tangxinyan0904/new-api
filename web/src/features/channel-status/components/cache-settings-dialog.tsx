@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ArrowRight, ChartNoAxesCombined, Info } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useId } from 'react'
 import { useForm, useFormContext, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -38,7 +38,6 @@ import {
   InputGroupInput,
   InputGroupText,
 } from '@/components/ui/input-group'
-import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatPercent } from '@/lib/format'
@@ -46,27 +45,19 @@ import { formatNumber, formatPercent } from '@/lib/format'
 import {
   cacheFormSchema,
   cacheFormValues,
-  cachePassSample,
   useSaveMonitor,
   type CacheFormValues,
 } from '../lib/monitor-form'
+import { rateColorStyle, rateTextClass } from '../lib/rate-color'
+import { formatCacheTokenSummary } from '../lib/status-format'
 import type { ChannelStatusItem } from '../types'
 import { MonitorBrand } from './monitor-brand'
 
-export function CacheSettingsFields(props: {
-  disabled?: boolean
-  allowEmpty?: boolean
-}) {
+export function CacheSettingsFields() {
   const { t } = useTranslation()
-  const { control } = useFormContext<CacheFormValues>()
+  const { control, resetField } = useFormContext<CacheFormValues>()
+  const enabled = useWatch({ control, name: 'cache_enabled' })
   const fields = [
-    {
-      name: 'cache_hit_threshold',
-      label: props.allowEmpty
-        ? t('Cache hit threshold')
-        : t('Per-request threshold'),
-      unit: '%',
-    },
     {
       name: 'cache_compensation',
       label: t('Cache compensation'),
@@ -75,44 +66,70 @@ export function CacheSettingsFields(props: {
     { name: 'cache_display_cap', label: t('Display cap'), unit: '%' },
   ] as const
   return (
-    <div className='grid grid-cols-2 items-start gap-2.5 sm:grid-cols-[1fr_1.18fr_1fr] sm:gap-3'>
-      {fields.map(({ name, label, unit }) => (
-        <FormField
-          key={name}
-          control={control}
-          name={name}
-          render={({ field }) => (
-            <FormItem className='min-w-0 first:col-span-2 sm:first:col-span-1'>
-              <FormLabel className='text-[13px] leading-snug font-semibold'>
-                {label}
-              </FormLabel>
-              <InputGroup className='h-9.5 rounded-xl border-slate-200 dark:border-slate-700'>
-                <FormControl>
-                  <InputGroupInput
-                    {...field}
-                    className='pl-3 font-semibold tabular-nums md:text-[15px]'
-                    inputMode={
-                      name === 'cache_hit_threshold' ? 'numeric' : 'decimal'
-                    }
-                    disabled={props.disabled}
-                    placeholder={
-                      name === 'cache_hit_threshold' && props.allowEmpty
-                        ? t('Off')
-                        : undefined
-                    }
-                  />
-                </FormControl>
-                <InputGroupAddon align='inline-end' className='max-w-[55%]'>
-                  <InputGroupText className='text-xs leading-tight [overflow-wrap:anywhere]'>
-                    {unit}
-                  </InputGroupText>
-                </InputGroupAddon>
-              </InputGroup>
-              {!props.disabled && <FormMessage className='text-xs' />}
-            </FormItem>
-          )}
-        />
-      ))}
+    <div className='space-y-3'>
+      <FormField
+        control={control}
+        name='cache_enabled'
+        render={({ field }) => (
+          <FormItem className='flex items-center justify-between gap-2'>
+            <FormLabel className='text-[15px] font-bold'>
+              {t('Show cache hit rate')}
+            </FormLabel>
+            <FormControl>
+              <Switch
+                checked={field.value}
+                onCheckedChange={(next) => {
+                  if (!next) {
+                    // Disabled inputs must keep the saved values even if the draft was invalid.
+                    resetField('cache_compensation')
+                    resetField('cache_display_cap')
+                  }
+                  field.onChange(next)
+                }}
+              />
+            </FormControl>
+          </FormItem>
+        )}
+      />
+      <div className='grid grid-cols-[1.18fr_1fr] items-start gap-2.5 sm:gap-3'>
+        {fields.map(({ name, label, unit }) => (
+          <FormField
+            key={name}
+            control={control}
+            name={name}
+            render={({ field }) => (
+              <FormItem className='min-w-0'>
+                <FormLabel className='text-[13px] leading-snug font-semibold'>
+                  {label}
+                </FormLabel>
+                <InputGroup className='h-9.5 rounded-xl border-slate-200 dark:border-slate-700'>
+                  <FormControl>
+                    <InputGroupInput
+                      {...field}
+                      className='pl-3 font-semibold tabular-nums md:text-[15px]'
+                      inputMode='decimal'
+                      disabled={!enabled}
+                    />
+                  </FormControl>
+                  <InputGroupAddon align='inline-end' className='max-w-[55%]'>
+                    <InputGroupText className='text-xs leading-tight [overflow-wrap:anywhere]'>
+                      {unit}
+                    </InputGroupText>
+                  </InputGroupAddon>
+                </InputGroup>
+                {enabled && <FormMessage className='text-xs' />}
+              </FormItem>
+            )}
+          />
+        ))}
+      </div>
+      <p className='text-muted-foreground text-xs leading-relaxed'>
+        {enabled
+          ? t(
+              'Cache hit rate is cached input tokens divided by total input tokens.'
+            )
+          : t('Hide cache statistics on the card and in model details.')}
+      </p>
     </div>
   )
 }
@@ -123,32 +140,18 @@ function GroupCachePreview(props: {
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const threshold = Number(props.values.cache_hit_threshold)
   const compensation = Number(props.values.cache_compensation)
   const cap = Number(props.values.cache_display_cap)
-  const sample = cachePassSample(props.monitor, threshold)
-  const raw = sample?.raw ?? null
+  const raw =
+    props.monitor.cache_input_tokens > 0 ? props.monitor.cache_hit_rate : null
   const displayed = raw === null ? null : Math.min(cap, raw + compensation)
-  let summary = t('Save to calculate the rate for this threshold.')
-  if (sample && raw === null) summary = t('No eligible requests to display.')
-  if (sample && raw !== null) {
-    summary = t('{{hits}} of {{total}} eligible requests met the threshold.', {
-      hits: formatNumber(sample.hits, locale),
-      total: formatNumber(sample.total, locale),
-    })
-    if (raw + compensation > cap) {
-      summary = `${summary} ${t('Capped at {{cap}}.', { cap: formatPercent(cap) })}`
-    }
+  let summary = formatCacheTokenSummary(t, props.monitor, locale)
+  if (raw !== null && raw + compensation > cap) {
+    summary = `${summary} ${t('Capped at {{cap}}.', { cap: formatPercent(cap) })}`
   }
 
   return (
     <div className='text-[12.5px] leading-relaxed text-slate-600 dark:text-slate-300'>
-      <p>
-        {t(
-          'Successful requests with input qualify when their cache hit rate reaches {{threshold}}%.',
-          { threshold: formatNumber(threshold, locale) }
-        )}
-      </p>
       <section
         aria-live='polite'
         className='mt-4 mb-3.5 rounded-2xl border border-blue-100 bg-linear-to-br from-sky-50/40 to-blue-50 p-3 sm:px-4 sm:py-3.5 dark:border-blue-900 dark:from-sky-900/25 dark:to-blue-950/40'
@@ -162,8 +165,8 @@ function GroupCachePreview(props: {
         </div>
         <div className='flex items-center justify-between gap-1 py-4 [overflow-wrap:anywhere] tabular-nums sm:gap-2 [&_strong]:block [&_strong]:text-lg [&_strong]:leading-snug [&_strong]:tracking-tight sm:[&_strong]:text-[23px]'>
           <div>
-            {t('Logged pass rate')}
-            <strong className='text-slate-800 dark:text-slate-100'>
+            {t('Logged cache hit rate')}
+            <strong className={rateTextClass} style={rateColorStyle(raw)}>
               {raw === null ? '—' : formatPercent(raw)}
             </strong>
           </div>
@@ -185,12 +188,12 @@ function GroupCachePreview(props: {
           />
           <div>
             {t('Displayed rate')}
-            <strong className='text-[#147acb] dark:text-sky-300'>
+            <strong className={rateTextClass} style={rateColorStyle(displayed)}>
               {displayed === null ? '—' : formatPercent(displayed)}
             </strong>
           </div>
         </div>
-        <div className='border-t border-dashed border-blue-200 pt-2.5 dark:border-sky-800'>
+        <div className='border-t border-dashed border-blue-200 pt-2.5 [overflow-wrap:anywhere] dark:border-sky-800'>
           {summary}
         </div>
       </section>
@@ -226,15 +229,10 @@ function CacheEditor(props: {
   const { t } = useTranslation()
   const monitor = props.monitor
   const formId = useId()
-  const switchId = useId()
-  const [enabled, setEnabled] = useState(monitor.cache_hit_threshold > 0)
   const form = useForm<CacheFormValues>({
     resolver: zodResolver(cacheFormSchema),
     mode: 'onChange',
-    defaultValues: {
-      ...cacheFormValues(monitor),
-      cache_hit_threshold: String(monitor.cache_hit_threshold || 80),
-    },
+    defaultValues: cacheFormValues(monitor),
   })
   const preview = cacheFormSchema.safeParse(useWatch({ control: form.control }))
   const mutation = useSaveMonitor(monitor.id, props.onOpenChange)
@@ -284,11 +282,7 @@ function CacheEditor(props: {
             type='submit'
             className='h-9 px-5'
             form={formId}
-            disabled={
-              !monitor.group ||
-              mutation.isPending ||
-              (enabled && !preview.success)
-            }
+            disabled={!monitor.group || mutation.isPending || !preview.success}
           >
             {t('Save')}
           </Button>
@@ -299,32 +293,10 @@ function CacheEditor(props: {
         <form
           id={formId}
           className='space-y-3'
-          onSubmit={
-            enabled
-              ? form.handleSubmit(save)
-              : (event) => {
-                  event.preventDefault()
-                  save({ ...cacheFormValues(monitor), cache_hit_threshold: '' })
-                }
-          }
+          onSubmit={form.handleSubmit(save)}
         >
-          <div className='mb-4 flex items-center justify-between gap-2'>
-            <Label htmlFor={switchId} className='text-[15px] font-bold'>
-              {t('Show cache pass rate')}
-            </Label>
-            <Switch
-              id={switchId}
-              checked={enabled}
-              onCheckedChange={setEnabled}
-            />
-          </div>
-          <CacheSettingsFields disabled={!enabled} />
-          {!enabled && (
-            <p className='text-muted-foreground text-xs'>
-              {t('Hide cache statistics on the card and in model details.')}
-            </p>
-          )}
-          {enabled && preview.success && (
+          <CacheSettingsFields />
+          {preview.success && preview.data.cache_enabled && (
             <GroupCachePreview monitor={monitor} values={preview.data} />
           )}
         </form>
