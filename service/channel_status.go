@@ -19,7 +19,7 @@ const (
 	channelStatusBucketCount   = ChannelStatusWindowSeconds / ChannelStatusBucketSeconds
 
 	channelStatusOperationalRate = 90.0
-	channelStatusDegradedRate    = 80.0
+	channelStatusDegradedRate    = 50.0
 	channelStatusCacheTTL        = time.Minute
 	// channelStatusClosedDelaySeconds is how long after a bucket ends its
 	// cache hits are kept, allowing for clock skew between nodes.
@@ -328,8 +328,8 @@ func ChannelStatusCacheFiguresOf(counts *ChannelStatusCacheHistogram, monitor mo
 	return figures
 }
 
-// ChannelStatusFiguresOf rates a tally: 90% or more of requests succeeding is
-// operational, 80% or more degraded, anything lower failed.
+// ChannelStatusFiguresOf marks a success rate of at least 90% as operational,
+// 50% to under 90% as degraded, and below 50% as failed.
 func ChannelStatusFiguresOf(tally ChannelStatusTally) ChannelStatusFigures {
 	figures := ChannelStatusFigures{Status: ChannelStatusUnknown, SuccessCount: tally.Success, FailureCount: tally.Failure}
 	total := tally.Success + tally.Failure

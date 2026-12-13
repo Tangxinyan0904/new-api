@@ -101,11 +101,12 @@ func TestChannelStatusCountsEachRequestOnceFromTheGroupLogs(t *testing.T) {
 	assert.Equal(t, service.ChannelStatusOperational, vip.Status)
 	require.NotNil(t, vip.AverageDurationMs)
 	assert.InDelta(t, 2000, *vip.AverageDurationMs, 0.001)
-	assert.Equal(t, service.ChannelStatusFailed, internal.Status, "1 of 2 requests failed")
-	assert.Equal(t, channelStatusCounts{Operational: 1, Failed: 1}, staff.Counts)
+	assert.Equal(t, service.ChannelStatusDegraded, internal.Status, "1 of 2 requests failed")
+	assert.Equal(t, channelStatusCounts{Operational: 1, Degraded: 1}, staff.Counts)
 
 	require.Len(t, vip.Timeline, 12)
 	failureBucket := (now - 10 - staff.WindowStart) / staff.BucketSeconds
+	assert.Equal(t, service.ChannelStatusDegraded, internal.Timeline[failureBucket].Status)
 	assert.Equal(t, int64(1), vip.Timeline[failureBucket].FailureCount)
 	assert.Equal(t, staff.WindowStart+failureBucket*staff.BucketSeconds, vip.Timeline[failureBucket].StartAt)
 
@@ -142,8 +143,8 @@ func TestChannelStatusRatesTheShareOfSuccessfulRequests(t *testing.T) {
 		{9244, 756, service.ChannelStatusOperational},
 		{90, 10, service.ChannelStatusOperational},
 		{8999, 1001, service.ChannelStatusDegraded},
-		{80, 20, service.ChannelStatusDegraded},
-		{79, 21, service.ChannelStatusFailed},
+		{50, 50, service.ChannelStatusDegraded},
+		{4999, 5001, service.ChannelStatusFailed},
 	}
 	for _, tt := range tests {
 		figures := service.ChannelStatusFiguresOf(service.ChannelStatusTally{Success: tt.success, Failure: tt.failure})
