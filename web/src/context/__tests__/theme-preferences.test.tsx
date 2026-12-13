@@ -20,6 +20,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ThemeQuickSwitcher } from '@/components/theme-quick-switcher'
 import {
   ThemeCustomizationProvider,
   useThemeCustomization,
@@ -29,6 +30,7 @@ import { initializeFrontendCache } from '@/lib/frontend-cache'
 
 const savedPreferences = {
   'newapi:theme:v1:mode': 'dark',
+  'newapi:theme:v1:style': 'anime',
   'newapi:theme:v1:preset': 'rose-garden',
   'newapi:theme:v1:font': 'serif',
   'newapi:theme:v1:radius': 'lg',
@@ -43,6 +45,7 @@ function ThemeControls() {
   return (
     <>
       <output aria-label='Theme mode'>{theme.theme}</output>
+      <ThemeQuickSwitcher variant='header' />
       <button type='button' onClick={() => customization.setFont('sans')}>
         Sans font
       </button>
@@ -62,6 +65,7 @@ function ThemeControls() {
         type='button'
         onClick={() => {
           theme.setTheme('dark')
+          customization.setStyle('anime')
           customization.setPreset('rose-garden')
           customization.setFont('serif')
           customization.setRadius('lg')
@@ -125,6 +129,7 @@ describe('theme preference persistence', () => {
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
     expect(document.documentElement).toHaveClass('light')
+    expect(document.body).not.toHaveAttribute('data-theme-style')
     expect(document.body).not.toHaveAttribute('data-theme-preset')
     expect(document.body).toHaveAttribute('data-theme-font', 'system')
     expect(document.body).not.toHaveAttribute('data-theme-radius')
@@ -142,6 +147,7 @@ describe('theme preference persistence', () => {
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('dark')
     expect(document.documentElement).toHaveClass('dark')
+    expect(document.body).toHaveAttribute('data-theme-style', 'anime')
     expect(document.body).toHaveAttribute('data-theme-preset', 'rose-garden')
     expect(document.body).toHaveAttribute('data-theme-font', 'serif')
     expect(document.body).toHaveAttribute('data-theme-radius', 'lg')
@@ -155,6 +161,32 @@ describe('theme preference persistence', () => {
     }
     expect(document.cookie).toBe('')
   })
+
+  it.each(['default', 'anime'])(
+    'changes day and night without changing the %s style',
+    async (style) => {
+      if (style === 'anime') {
+        localStorage.setItem('newapi:theme:v1:style', style)
+      }
+      const user = userEvent.setup()
+      render(<ThemeFixture />)
+
+      const day = screen.getByRole('button', { name: 'Daytime' })
+      const night = screen.getByRole('button', { name: 'Nighttime' })
+      expect(day).toHaveAttribute('aria-pressed', 'true')
+      await user.click(night)
+      expect(night).toHaveAttribute('aria-pressed', 'true')
+      expect(day).toHaveAttribute('aria-pressed', 'false')
+      expect(document.documentElement).toHaveClass('dark')
+      expect(document.body.dataset.themeStyle ?? 'default').toBe(style)
+
+      await user.click(day)
+      expect(night).toHaveAttribute('aria-pressed', 'false')
+      expect(day).toHaveAttribute('aria-pressed', 'true')
+      expect(document.documentElement).toHaveClass('light')
+      expect(document.body.dataset.themeStyle ?? 'default').toBe(style)
+    }
+  )
 
   it('keeps a reset after remounting even when the legacy ocean cookie remains', async () => {
     for (const [key, value] of Object.entries(savedPreferences)) {
@@ -176,6 +208,7 @@ describe('theme preference persistence', () => {
     expect(document.body).not.toHaveAttribute('data-theme-radius')
     expect(document.body).not.toHaveAttribute('data-theme-scale')
     expect(document.body).toHaveAttribute('data-theme-content-layout', 'full')
+    expect(document.body).not.toHaveAttribute('data-theme-style')
     for (const key of Object.keys(savedPreferences)) {
       expect(localStorage.getItem(key)).toBeNull()
     }
@@ -194,6 +227,7 @@ describe('theme preference persistence', () => {
 
       expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
       expect(document.body).not.toHaveAttribute('data-theme-preset')
+      expect(document.body).not.toHaveAttribute('data-theme-style')
       expect(document.body).toHaveAttribute('data-theme-font', 'system')
       expect(document.body).not.toHaveAttribute('data-theme-radius')
       expect(document.body).not.toHaveAttribute('data-theme-scale')
@@ -209,6 +243,7 @@ describe('theme preference persistence', () => {
     render(<ThemeFixture />)
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
+    expect(document.body).not.toHaveAttribute('data-theme-style')
     expect(document.body).not.toHaveAttribute('data-theme-preset')
   })
 
@@ -225,11 +260,13 @@ describe('theme preference persistence', () => {
     await user.click(screen.getByRole('button', { name: 'Customize' }))
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('dark')
+    expect(document.body).toHaveAttribute('data-theme-style', 'anime')
     expect(document.body).toHaveAttribute('data-theme-preset', 'rose-garden')
 
     await user.click(screen.getByRole('button', { name: 'Reset' }))
 
     expect(screen.getByLabelText('Theme mode')).toHaveTextContent('system')
+    expect(document.body).not.toHaveAttribute('data-theme-style')
     expect(document.body).not.toHaveAttribute('data-theme-preset')
   })
 

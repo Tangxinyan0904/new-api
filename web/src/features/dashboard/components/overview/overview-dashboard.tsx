@@ -628,7 +628,7 @@ export function OverviewDashboard() {
   }
 
   return (
-    <SectionPageLayout>
+    <SectionPageLayout className='overview-page'>
       <SectionPageLayout.Title>{t('Overview')}</SectionPageLayout.Title>
       <SectionPageLayout.Actions>
         {setupStatusReady && setupComplete && (

@@ -30,6 +30,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { STATUS_QUERY_KEY, type StatusData } from '@/lib/status-query'
 
+import { ApiKeysApiAddresses } from '../api-keys-api-addresses'
 import { ApiKeysPrimaryButtons } from '../api-keys-primary-buttons'
 import { ApiKeysProvider } from '../api-keys-provider'
 
@@ -58,6 +59,30 @@ function renderAddresses(status: StatusData) {
     </QueryClientProvider>
   )
 }
+
+it('keeps a long address list scrollable above the key toolbar and lets the last route be copied', async () => {
+  const user = userEvent.setup()
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+  client.setQueryData(STATUS_QUERY_KEY, {
+    api_info_enabled: true,
+    api_info: ['Asia', 'Europe', 'US', 'Australia'].map((route) => ({
+      route,
+      url: `https://${route.toLowerCase()}.example.com`,
+    })),
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <ApiKeysApiAddresses />
+    </QueryClientProvider>
+  )
+
+  const panel = screen.getByRole('region', { name: 'API Addresses' })
+  expect(panel).toHaveClass('overflow-y-auto', 'shrink-0')
+  const buttons = within(panel).getAllByRole('button', { name: 'Copy URL' })
+  expect(buttons).toHaveLength(4)
+  await user.click(buttons[3])
+  expect(writeText).toHaveBeenCalledWith('https://australia.example.com')
+})
 
 it('shows every configured address and copies only the chosen visible URL', async () => {
   const user = userEvent.setup()

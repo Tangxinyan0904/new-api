@@ -21,6 +21,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
 } from 'react'
@@ -34,11 +35,13 @@ import {
   THEME_PRESET_VALUES,
   THEME_RADIUS_VALUES,
   THEME_SCALE_VALUES,
+  THEME_STYLE_VALUES,
   type ThemeCustomization,
   type ThemeFont,
   type ThemePreset,
   type ThemeRadius,
   type ThemeScale,
+  type ThemeStyle,
 } from '@/lib/theme-customization'
 import {
   readThemePreference,
@@ -60,6 +63,7 @@ function applyAttribute(name: string, value: string | null) {
 type ThemeCustomizationContextType = {
   defaults: ThemeCustomization
   customization: ThemeCustomization
+  setStyle: (style: ThemeStyle) => void
   setPreset: (preset: ThemePreset) => void
   setFont: (font: ThemeFont) => void
   setRadius: (radius: ThemeRadius) => void
@@ -75,6 +79,7 @@ type ThemeCustomizationContextType = {
 const FALLBACK_CONTEXT: ThemeCustomizationContextType = {
   defaults: DEFAULT_THEME_CUSTOMIZATION,
   customization: DEFAULT_THEME_CUSTOMIZATION,
+  setStyle: () => {},
   setPreset: () => {},
   setFont: () => {},
   setRadius: () => {},
@@ -89,6 +94,13 @@ const ThemeCustomizationContext =
 export function ThemeCustomizationProvider(props: {
   children: React.ReactNode
 }) {
+  const [style, _setStyle] = useState<ThemeStyle>(() =>
+    readThemePreference(
+      THEME_STORAGE_KEYS.style,
+      THEME_STYLE_VALUES,
+      DEFAULT_THEME_CUSTOMIZATION.style
+    )
+  )
   const [preset, _setPreset] = useState<ThemePreset>(() =>
     readThemePreference<ThemePreset>(
       THEME_STORAGE_KEYS.preset,
@@ -127,6 +139,14 @@ export function ThemeCustomizationProvider(props: {
 
   // Mirror state to the <body> via data-* attributes so theme-presets.css can
   // override CSS variables at the right cascade layer.
+  useLayoutEffect(() => {
+    applyAttribute(
+      'data-theme-style',
+      style === DEFAULT_THEME_CUSTOMIZATION.style ? null : style
+    )
+    return () => applyAttribute('data-theme-style', null)
+  }, [style])
+
   useEffect(() => {
     applyAttribute('data-theme-preset', preset === 'default' ? null : preset)
   }, [preset])
@@ -154,6 +174,14 @@ export function ThemeCustomizationProvider(props: {
   useEffect(() => {
     applyAttribute('data-theme-content-layout', contentLayout)
   }, [contentLayout])
+
+  const setStyle = useCallback((value: ThemeStyle) => {
+    _setStyle(value)
+    writeThemePreference(
+      THEME_STORAGE_KEYS.style,
+      value === DEFAULT_THEME_CUSTOMIZATION.style ? null : value
+    )
+  }, [])
 
   const setPreset = useCallback((value: ThemePreset) => {
     _setPreset(value)
@@ -196,17 +224,19 @@ export function ThemeCustomizationProvider(props: {
   }, [])
 
   const resetCustomization = useCallback(() => {
+    setStyle(DEFAULT_THEME_CUSTOMIZATION.style)
     setPreset(DEFAULT_THEME_CUSTOMIZATION.preset)
     setFont(DEFAULT_THEME_CUSTOMIZATION.font)
     setRadius(DEFAULT_THEME_CUSTOMIZATION.radius)
     setScale(DEFAULT_THEME_CUSTOMIZATION.scale)
     setContentLayout(DEFAULT_THEME_CUSTOMIZATION.contentLayout)
-  }, [setPreset, setFont, setRadius, setScale, setContentLayout])
+  }, [setStyle, setPreset, setFont, setRadius, setScale, setContentLayout])
 
   const value = useMemo<ThemeCustomizationContextType>(
     () => ({
       defaults: DEFAULT_THEME_CUSTOMIZATION,
-      customization: { preset, font, radius, scale, contentLayout },
+      customization: { style, preset, font, radius, scale, contentLayout },
+      setStyle,
       setPreset,
       setFont,
       setRadius,
@@ -215,11 +245,13 @@ export function ThemeCustomizationProvider(props: {
       resetCustomization,
     }),
     [
+      style,
       preset,
       font,
       radius,
       scale,
       contentLayout,
+      setStyle,
       setPreset,
       setFont,
       setRadius,

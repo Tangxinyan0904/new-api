@@ -30,15 +30,15 @@ export function ApiKeys() {
   const { t } = useTranslation()
   return (
     <ApiKeysProvider>
-      <SectionPageLayout fixedContent>
+      <SectionPageLayout className='api-keys-page' fixedContent>
         <SectionPageLayout.Title>{t('API Keys')}</SectionPageLayout.Title>
         <SectionPageLayout.Actions>
           <ApiKeysPrimaryButtons />
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
-          <div className='flex h-full min-h-0 flex-col gap-4 overflow-y-auto md:overflow-hidden'>
+          <div className='flex h-full min-h-0 flex-col gap-4 overflow-y-auto'>
             <ApiKeysApiAddresses />
-            <div className='min-h-80 flex-1 md:min-h-0'>
+            <div className='flex-none min-[641px]:min-h-80 min-[641px]:flex-1'>
               <ApiKeysTable />
             </div>
           </div>

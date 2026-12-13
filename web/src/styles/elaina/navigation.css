@@ -1,0 +1,281 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+body[data-theme-style='anime'] [data-slot='sidebar-wrapper'] > header {
+  background: var(--journal-bar);
+  border-bottom: 1px solid var(--input);
+  box-shadow:
+    0 2px 0 var(--background),
+    0 3px 0 var(--journal-hairline);
+  color: var(--journal-ink);
+
+  a:has(img) {
+    gap: 0.35rem;
+    padding-inline: 0;
+    color: var(--journal-heading);
+    font: 700 1.1rem/1.1 var(--journal-number);
+    letter-spacing: -0.025em;
+    > div {
+      width: 1.55rem;
+      height: 1.55rem;
+    }
+  }
+  nav {
+    font-family: var(--journal-serif);
+  }
+  nav [aria-current='page'] {
+    color: var(--journal-gold);
+  }
+  [data-variant='outline']:has(kbd) {
+    border: none;
+    padding-inline: 0;
+    background: transparent;
+    color: var(--muted-foreground);
+    box-shadow: none;
+    scale: 1;
+    translate: none;
+  }
+  .header-theme-switch {
+    border-color: var(--input);
+    background: var(--muted);
+    font-family: var(--journal-serif);
+
+    button {
+      height: 1.625rem;
+      font-weight: 600;
+    }
+    [aria-pressed='true'] {
+      background: var(--background);
+      color: var(--journal-gold);
+      box-shadow:
+        0 1px 4px #55351d20,
+        0 0 0 1px var(--journal-hairline);
+      .dark & {
+        background: #41446f;
+        color: #ffe1a0;
+      }
+    }
+  }
+
+  @media (width < 40rem) {
+    > div {
+      gap: 0.125rem;
+    }
+    > div > div:last-child {
+      gap: 0.125rem;
+    }
+    > div > div:last-child > button {
+      width: 1.875rem;
+    }
+  }
+  @media (width < 23.5rem) {
+    a:has(img) {
+      font-size: 0.875rem;
+      gap: 0.1875rem;
+      > div {
+        width: 1.25rem;
+        height: 1.25rem;
+      }
+    }
+    .header-theme-switch button {
+      width: 1.5rem;
+    }
+    > div > div:last-child {
+      gap: 0;
+    }
+    > div > div:last-child > button {
+      width: 1.75rem;
+    }
+  }
+  @media (40rem <= width < 64rem) or (width >= 80rem) {
+    [data-variant='outline']:has(kbd) {
+      background: var(--background);
+      border: 1px solid var(--input);
+      padding-inline: 1.5rem 3rem;
+      border-radius: 0.75rem;
+      font-size: 0.8125rem;
+      &:hover {
+        background: var(--accent);
+      }
+    }
+  }
+  @media (width >= 40rem) {
+    a:has(img) {
+      gap: 0.55rem;
+      font-size: 1.375rem;
+      > div {
+        width: 1.95rem;
+        height: 1.95rem;
+      }
+    }
+  }
+  @media (width >= 80rem) {
+    > div {
+      padding-inline: 1.125rem;
+    }
+    a:has(img)::after {
+      content: '';
+      width: 5.375rem;
+      height: 0.875rem;
+      margin-inline-start: 0.75rem;
+      background: url('../../assets/elaina/mark.svg') center/contain no-repeat;
+      filter: brightness(var(--journal-ornament));
+    }
+  }
+}
+
+/* The mobile drawer is portaled outside the desktop wrapper. */
+body[data-theme-style='anime'] [data-slot='sidebar'] {
+  --sidebar-width: clamp(11.25rem, 14vw, 13rem);
+  [data-slot='sidebar-container'] {
+    padding: 0;
+  }
+  [data-slot='sidebar-inner'],
+  &[data-mobile] {
+    isolation: isolate;
+    overflow: hidden;
+    background: var(--journal-panel);
+    border-color: var(--border);
+    border-radius: 0;
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset: auto 0 0;
+      z-index: -1;
+      height: clamp(11rem, 30vh, 20rem);
+      pointer-events: none;
+      background: var(--journal-landscape) 72% center/cover no-repeat;
+      mask-image: linear-gradient(
+        0deg,
+        black,
+        #000a 22%,
+        #0002 49%,
+        transparent
+      );
+      opacity: 0.88;
+    }
+  }
+  [data-slot='sidebar-inner'] {
+    position: relative;
+  }
+  [data-slot='sidebar-content'] {
+    padding: 0.5rem 0.6875rem 1rem;
+  }
+  [data-slot='sidebar-group'] {
+    padding: 0.1875rem 0 0.375rem;
+  }
+  [data-slot='sidebar-menu'] {
+    gap: 0.1875rem;
+  }
+  [data-sidebar='group-label'] {
+    height: 2.0625rem;
+    padding-inline: 0.75rem;
+    color: var(--journal-gold);
+    gap: 0.55rem;
+    font: 650 0.775rem/1 var(--journal-serif);
+    letter-spacing: 0.1em;
+
+    &::before {
+      content: '';
+      width: 1rem;
+      height: 1rem;
+      background: url('../../assets/elaina/star.svg') center/contain no-repeat;
+      filter: brightness(var(--journal-ornament));
+    }
+    &::after {
+      content: '';
+      height: 1px;
+      flex: 1;
+      background: linear-gradient(90deg, var(--journal-frame), transparent);
+    }
+  }
+  [data-sidebar='menu-button'] {
+    border-radius: 0.625rem;
+    height: clamp(2.125rem, 4vh, 2.625rem);
+    padding-inline: clamp(0.75rem, 1.2vw, 1.2rem);
+    font-size: 0.9rem;
+    color: var(--journal-ink);
+    background: transparent;
+    translate: none;
+    text-shadow:
+      0 1px 2px var(--background),
+      0 -1px 2px var(--background);
+    &:hover {
+      color: var(--journal-blue);
+      background: var(--accent);
+      box-shadow: none;
+    }
+    &[data-active] {
+      position: relative;
+      background: var(--journal-ribbon);
+      color: var(--journal-on-ribbon);
+      border: 1px solid var(--journal-frame);
+      border-radius: 0.625rem 1rem 1rem 0.625rem;
+      box-shadow: var(--journal-shadow);
+      text-shadow: none;
+      &::before {
+        content: '';
+        position: absolute;
+        inset: 3px;
+        border: 1px solid #fff0c980;
+        border-radius: 0.4375rem 0.8125rem 0.8125rem 0.4375rem;
+        pointer-events: none;
+      }
+      &:has(> span:last-child:nth-child(2))::after {
+        content: '✦' / '';
+        color: #ffdf9b;
+        font:
+          0.9375rem/1 Georgia,
+          serif;
+      }
+    }
+  }
+  &[data-state='collapsed'] {
+    [data-sidebar='menu-button'] {
+      margin-inline: auto;
+      justify-content: center;
+      gap: 0;
+      /* Keep the label available to assistive technology without letting
+         it move the icon off center in the collapsed rail. */
+      > svg:first-child ~ * {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+    }
+    [data-slot='sidebar-content'] {
+      padding-inline: 0.125rem;
+    }
+    [data-slot='sidebar-inner']::before,
+    [data-sidebar='group-label'],
+    [data-sidebar='menu-button'][data-active]::after {
+      display: none;
+    }
+  }
+  @media (height <= 53.75rem) {
+    [data-sidebar='group-label'] {
+      height: 1.8rem;
+    }
+    [data-slot='sidebar-menu'] {
+      gap: 1px;
+    }
+  }
+}

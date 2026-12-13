@@ -43,6 +43,7 @@ import { I18nextProvider } from 'react-i18next'
 import { Toaster, toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { ThemeCustomizationProvider } from '@/context/theme-customization-provider'
 import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
 import {
@@ -353,7 +354,9 @@ async function renderKeysPage(
   render(
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
+        <ThemeCustomizationProvider>
+          <RouterProvider router={router} />
+        </ThemeCustomizationProvider>
       </QueryClientProvider>
     </I18nextProvider>
   )
@@ -367,6 +370,9 @@ it.each(['', 'Read this announcement'])(
     const { post } = await renderKeysPage(1, {}, notice)
     const link = screen.getByRole('link', { name: 'Client setup guide' })
     expect(link).toHaveAttribute('href', '/docs?page=agent-setup')
+    expect(link.nextElementSibling).toBe(
+      screen.getByRole('button', { name: 'Switch to anime style' })
+    )
     if (notice) {
       const announcement = screen.getByText(notice)
       expect(
@@ -378,31 +384,73 @@ it.each(['', 'Read this announcement'])(
   }
 )
 
-it('combines creation and last use while keeping expiry, models and IP restrictions separate', async () => {
-  // Time, models and IP restrictions are hidden by default to make room for
-  // concurrency and the editable group column; this test shows them to check
-  // the layout.
-  localStorage.setItem(
-    'api-keys:column-visibility',
-    JSON.stringify({ model_limits: true, allow_ips: true, activity_time: true })
-  )
-  await renderKeysPage()
-  for (const name of ['Name', 'API Key', 'Group', 'Models', 'IP Restriction']) {
-    expect(screen.getByRole('columnheader', { name })).toBeInTheDocument()
-  }
-  expect(screen.getByRole('columnheader', { name: 'Time' })).toBeInTheDocument()
-  expect(
-    screen.getByRole('columnheader', { name: 'Expires' })
-  ).toBeInTheDocument()
-  const timeCell = screen.getByRole('cell', { name: /Created.*Last Used/ })
-  expect(within(timeCell).getByText('Last Used')).toBeInTheDocument()
-  const quotaHeader = screen.getByRole('columnheader', { name: 'Quota ($)' })
-  const quotaTrigger = screen.getByRole('button', {
-    name: /Remaining 80; Remaining percentage 40%; Used amount 120/,
-  })
-  expect(quotaHeader).not.toHaveClass('pr-8')
-  expect(quotaTrigger.closest('td')).not.toHaveClass('pr-8')
+it('switches the console style in place and preserves the current filters and theme preferences', async () => {
+  localStorage.setItem('newapi:theme:v1:mode', 'dark')
+  localStorage.setItem('newapi:theme:v1:preset', 'ocean-breeze')
+  const { post, put } = await renderKeysPage()
+  const user = userEvent.setup()
+  const input = screen.getByPlaceholderText('Filter by name...')
+  await user.type(input, 'prod')
+  const button = screen.getByRole('button', { name: 'Switch to anime style' })
+  act(() => button.focus())
+  await user.keyboard('{Enter}')
+  expect(button).toHaveAccessibleName('Switch to default style')
+  expect(button).toHaveFocus()
+  expect(document.body).toHaveAttribute('data-theme-style', 'anime')
+  expect(localStorage.getItem('newapi:theme:v1:style')).toBe('anime')
+
+  await user.click(button)
+  expect(button).toHaveAccessibleName('Switch to anime style')
+  expect(document.body).not.toHaveAttribute('data-theme-style')
+  expect(localStorage.getItem('newapi:theme:v1:style')).toBeNull()
+  expect(localStorage.getItem('newapi:theme:v1:mode')).toBe('dark')
+  expect(localStorage.getItem('newapi:theme:v1:preset')).toBe('ocean-breeze')
+  expect(screen.getByPlaceholderText('Filter by name...')).toHaveValue('prod')
+  expect(post).not.toHaveBeenCalled()
+  expect(put).not.toHaveBeenCalled()
 })
+
+it.each(['default', 'anime'])(
+  'keeps optional columns and expiry visible with the %s style',
+  async (style) => {
+    if (style === 'anime') localStorage.setItem('newapi:theme:v1:style', style)
+    // Time, models and IP restrictions are hidden by default to make room for
+    // concurrency and the editable group column; this test shows them to check
+    // the layout.
+    localStorage.setItem(
+      'api-keys:column-visibility',
+      JSON.stringify({
+        model_limits: true,
+        allow_ips: true,
+        activity_time: true,
+      })
+    )
+    await renderKeysPage()
+    for (const name of [
+      'Name',
+      'API Key',
+      'Group',
+      'Models',
+      'IP Restriction',
+    ]) {
+      expect(screen.getByRole('columnheader', { name })).toBeInTheDocument()
+    }
+    expect(
+      screen.getByRole('columnheader', { name: 'Time' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('columnheader', { name: 'Expires' })
+    ).toBeInTheDocument()
+    const timeCell = screen.getByRole('cell', { name: /Created.*Last Used/ })
+    expect(within(timeCell).getByText('Last Used')).toBeInTheDocument()
+    const quotaHeader = screen.getByRole('columnheader', { name: 'Quota ($)' })
+    const quotaTrigger = screen.getByRole('button', {
+      name: /Remaining 80; Remaining percentage 40%; Used amount 120/,
+    })
+    expect(quotaHeader).not.toHaveClass('pr-8')
+    expect(quotaTrigger.closest('td')).not.toHaveClass('pr-8')
+  }
+)
 
 it('shows concurrency and RPM in place of the time column by default', async () => {
   await renderKeysPage()
@@ -508,6 +556,11 @@ it('keeps full mobile information without group or quota section headings', asyn
   await i18n.changeLanguage('zh')
   try {
     await renderKeysPage()
+    const guide = screen.getByRole('link', { name: '客户端接入指南' })
+    const style = screen.getByRole('button', { name: '切换到二次元风格' })
+    expect(guide.nextElementSibling).toBe(style)
+    await userEvent.click(style)
+    expect(style).toHaveAccessibleName('切换到默认风格')
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
     expect(screen.queryByText('额度 ($)')).not.toBeInTheDocument()
     expect(screen.getByText('($)')).toBeInTheDocument()

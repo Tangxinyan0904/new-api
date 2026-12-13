@@ -80,6 +80,7 @@ export const THEME_PRESETS = [
 ] as const
 
 export type ThemePreset = (typeof THEME_PRESETS)[number]['value']
+export type ThemeStyle = 'default' | 'anime'
 export type ThemeRadius = 'default' | 'none' | 'sm' | 'md' | 'lg' | 'xl'
 export type ThemeScale = 'default' | 'sm' | 'lg' | 'xl'
 export type ContentLayout = 'full' | 'centered'
@@ -104,6 +105,7 @@ export type ThemeFont = 'default' | 'sans' | 'serif'
 export type ResolvedThemeFont = 'system' | Exclude<ThemeFont, 'default'>
 
 export type ThemeCustomization = {
+  style: ThemeStyle
   preset: ThemePreset
   font: ThemeFont
   radius: ThemeRadius
@@ -112,12 +114,18 @@ export type ThemeCustomization = {
 }
 
 export const DEFAULT_THEME_CUSTOMIZATION: ThemeCustomization = {
+  style: 'default',
   preset: 'default',
   font: 'default',
   radius: 'default',
   scale: 'default',
   contentLayout: 'full',
 }
+
+export const THEME_STYLE_VALUES: ReadonlySet<ThemeStyle> = new Set([
+  'default',
+  'anime',
+])
 
 export const THEME_PRESET_VALUES = new Set(
   THEME_PRESETS.map((p) => p.value)

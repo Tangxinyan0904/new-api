@@ -1,0 +1,446 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+body[data-theme-style='anime']
+  [data-slot='sidebar-inset']:has(.image-studio-page, .wallet-page)::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: clamp(15rem, 41vh, 26.25rem);
+  z-index: -1;
+  pointer-events: none;
+  background: var(--journal-landscape) center 67% / cover no-repeat;
+  mask-image: linear-gradient(transparent, #000 96%);
+  opacity: 0.64;
+}
+
+body[data-theme-style='anime']
+  [data-slot='sidebar-inset']:has(.wallet-page)::after {
+  opacity: 0.28;
+}
+
+body[data-theme-style='anime'] :is(.image-studio-page, .wallet-page) {
+  [data-slot='card'] {
+    border: 1px solid var(--journal-frame);
+    background: var(--journal-paper);
+    box-shadow:
+      var(--journal-frame-shadow),
+      0 3px 0 var(--journal-hairline);
+    border-radius: 1.25rem;
+    isolation: isolate;
+    > div[aria-hidden='true'].pointer-events-none {
+      display: none;
+    }
+  }
+  [data-slot='card-header'] {
+    padding: 0.875rem;
+    margin: 0.25rem 0.25rem 0;
+    border: 0;
+    border-bottom: 1px dashed var(--input);
+    background: linear-gradient(90deg, var(--muted), transparent 85%);
+    color: var(--journal-ink);
+    span[aria-hidden='true'] {
+      width: 2.0625rem;
+      height: 2.0625rem;
+      margin-right: 0.1875rem;
+      border-radius: 50%;
+      color: var(--journal-rose);
+      background: var(--journal-rose-wash);
+      box-shadow:
+        0 0 0 1px var(--journal-rose-line),
+        0 0 0 3px var(--background),
+        0 0 0 4px var(--journal-hairline);
+      svg {
+        width: 1.125rem;
+        height: 1.125rem;
+      }
+    }
+  }
+  [data-slot='card-title'] {
+    color: var(--journal-heading);
+    font: 700 clamp(1.05rem, 1.4vw, 1.1875rem)/1.5 var(--journal-serif);
+    letter-spacing: 0.045em;
+  }
+  [data-slot='card-description'] {
+    color: var(--muted-foreground);
+  }
+  [data-slot='card-content'] {
+    padding: clamp(1rem, 1.75vw, 1.5rem);
+    color: var(--journal-ink);
+  }
+  [data-slot='label'] {
+    color: var(--journal-ink);
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  @media (width >= 48rem) {
+    [data-slot='card-header'] {
+      padding-inline: 1.375rem;
+    }
+  }
+}
+
+body[data-theme-style='anime'] .image-studio-page {
+  [data-slot='section-page-content'] > div {
+    max-width: 77rem;
+  }
+  [data-slot='card-header'] {
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0 0.875rem 0 auto;
+      width: min(25%, 7rem);
+      pointer-events: none;
+      background: url('../../assets/elaina/mark.svg') center/contain no-repeat;
+      filter: brightness(var(--journal-ornament));
+    }
+    > div {
+      padding-inline-end: 25%;
+    }
+  }
+  .image-results-card {
+    [data-slot='card-header'] span[aria-hidden='true'] {
+      color: var(--journal-blue);
+      background: var(--journal-blue-wash);
+      box-shadow:
+        0 0 0 1px var(--journal-blue-line),
+        0 0 0 3px var(--background),
+        0 0 0 4px var(--journal-hairline);
+    }
+    &:has([data-slot='empty']) {
+      align-self: stretch;
+      [data-slot='card-content'] {
+        display: grid;
+        align-items: center;
+      }
+    }
+    [data-slot='empty'] {
+      min-height: 0;
+      padding: 0;
+    }
+    [data-slot='empty-header'] {
+      max-width: none;
+      width: 100%;
+      gap: 0.875rem;
+    }
+    [data-slot='empty-icon'] {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 1.5;
+      background: var(--journal-studio) center/cover no-repeat;
+      box-shadow:
+        0 0 0 1px var(--journal-frame),
+        0 0 0 4px var(--background),
+        0 0 0 5px var(--journal-hairline);
+      border-radius: 0.8125rem;
+      svg {
+        display: none;
+      }
+    }
+    [data-slot='empty-title'] {
+      display: flex;
+      align-items: center;
+      gap: 0.625rem;
+      font: 650 0.95rem/1.7 var(--journal-serif);
+      letter-spacing: 0.04em;
+      color: var(--journal-ink);
+      &::before,
+      &::after {
+        content: '';
+        width: clamp(2rem, 5vw, 3.5rem);
+        height: 0.75rem;
+        background: url('../../assets/elaina/mark.svg') center/contain no-repeat;
+      }
+    }
+  }
+  form {
+    [data-slot='textarea'] {
+      line-height: 1.75rem;
+      padding: 0.25rem 0.875rem 0.625rem;
+      min-height: 8.625rem;
+      background-image: repeating-linear-gradient(
+        transparent 0 calc(1.75rem - 1px),
+        var(--journal-hairline) calc(1.75rem - 1px) 1.75rem
+      );
+    }
+    [data-slot='input-group'],
+    [data-slot='native-select'] {
+      background-color: var(--background);
+      min-height: 2.4375rem;
+      border-radius: 0.75rem;
+      border-color: var(--input);
+    }
+    [data-slot='input-group'] input {
+      background: none;
+      border: none;
+      box-shadow: none;
+    }
+    button[type='submit'] {
+      font: 650 1rem/1.4 var(--journal-serif);
+      letter-spacing: 0.06em;
+    }
+  }
+  @media (width < 40rem) {
+    form {
+      > div {
+        margin-bottom: 0.875rem;
+      }
+      .grid:has(#studio-model) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      [data-slot='textarea'] {
+        min-height: 5.75rem;
+      }
+      /* The native select still owns focus, keyboard input and the picker.
+         Use the selected line and URL as a two-line face on small screens. */
+      @media (forced-colors: none) {
+        .studio-address {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          [data-slot='native-select-wrapper'],
+          .studio-address-display {
+            grid-area: 2 / 1;
+            margin-block: 0;
+          }
+          [data-slot='native-select-wrapper'] {
+            border-radius: 0.75rem;
+            border: 1px solid var(--input);
+            background-color: var(--background);
+            &:focus-within {
+              outline: 2px solid var(--ring);
+              outline-offset: 2px;
+            }
+          }
+          select {
+            width: 100%;
+            height: 100%;
+            opacity: 0;
+          }
+          .studio-address-display {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            z-index: 1;
+            padding: 0.375rem 1.875rem 0.375rem 0.75rem;
+            pointer-events: none;
+            font-size: 0.8rem;
+            overflow-wrap: anywhere;
+            .font-mono {
+              color: var(--journal-blue);
+            }
+          }
+        }
+      }
+    }
+    .image-results-card [data-slot='empty-title'] {
+      font-size: 0.85rem;
+    }
+  }
+}
+
+body[data-theme-style='anime'] .wallet-page {
+  [data-slot='wallet-stats'] {
+    gap: 0.375rem;
+    border: none;
+    & > div {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      isolation: isolate;
+      position: relative;
+      padding: 0.625rem 0.25rem;
+      border-radius: 0.875rem;
+      background: var(--journal-paper);
+      border: 1px solid var(--journal-frame);
+      box-shadow: var(--journal-frame-shadow);
+      overflow: hidden;
+      &::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -2;
+        background: url('../../assets/elaina/compass.svg') center/cover
+          no-repeat;
+        opacity: 0.12;
+      }
+      &::after {
+        content: '';
+        order: -1;
+        width: 3.5rem;
+        aspect-ratio: 1;
+        background: url('../../assets/elaina/coin.webp') 0 0/300% 100% no-repeat;
+      }
+      &:nth-child(2)::after {
+        background-position: 50% 0;
+      }
+      &:nth-child(3)::after {
+        background-position: 100% 0;
+      }
+      > div:first-child {
+        max-width: 100%;
+      }
+      > div:last-child {
+        color: var(--muted-foreground);
+      }
+    }
+    .font-mono {
+      font: 700 clamp(0.85rem, 4.2vw, 1.125rem)/1.28 var(--journal-number);
+      letter-spacing: -0.025em;
+    }
+    .text-muted-foreground {
+      font: 650 0.75rem/1.45 var(--journal-serif);
+      color: var(--journal-ink);
+    }
+    @media (width < 40rem) {
+      & > div > div:first-child > span {
+        display: none;
+      }
+    }
+    @media (width >= 40rem) {
+      gap: 1rem;
+      & > div {
+        border-radius: 1.125rem;
+        padding: clamp(0.875rem, 1.55vw, 1.25rem);
+        align-items: start;
+        &::before {
+          left: 48%;
+          background-size: auto 135%;
+        }
+        &::after {
+          position: absolute;
+          top: 50%;
+          right: 2%;
+          transform: translateY(-50%);
+          z-index: -1;
+          width: min(8.25rem, 37%);
+        }
+        > div {
+          max-width: 70%;
+        }
+      }
+      .font-mono {
+        font-size: clamp(1.1875rem, 2vw, 1.8125rem);
+      }
+      .text-muted-foreground {
+        font-size: 0.875rem;
+      }
+    }
+  }
+
+  #wallet-add-funds {
+    [data-slot='card-header']::before {
+      content: '';
+      position: absolute;
+      inset: 0 25%;
+      pointer-events: none;
+      background: var(--journal-landscape) 56% 50% / cover;
+      mask-image: linear-gradient(
+        90deg,
+        transparent,
+        black 30%,
+        black 72%,
+        transparent
+      );
+      opacity: 0.5;
+      z-index: -1;
+    }
+    .grid:has(> button[aria-pressed]) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.875rem 0.625rem;
+      @container (width >= 30rem) {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+    button[aria-pressed] {
+      min-height: 3.5rem;
+      padding: 0.625rem 0.8125rem;
+      border: 1px solid var(--input);
+      border-radius: 0.75rem;
+      color: var(--journal-ink);
+      background: linear-gradient(
+        130deg,
+        var(--background),
+        var(--journal-panel) 45%,
+        var(--muted)
+      );
+      > div:first-child {
+        font: 700 clamp(1.125rem, 1.6vw, 1.375rem)/1.1 var(--journal-number);
+      }
+      &::after {
+        content: '';
+        pointer-events: none;
+        position: absolute;
+        inset: 0.375rem 0.375rem auto auto;
+        width: min(26%, 3rem);
+        aspect-ratio: 1.5;
+        background: url('../../assets/elaina/corner.svg') center/contain
+          no-repeat;
+        transform: scaleX(-1);
+        opacity: 0.72;
+      }
+      &[aria-pressed='true'],
+      &:hover {
+        background: var(--journal-blue-wash);
+        border-color: var(--journal-blue);
+        color: var(--journal-blue);
+      }
+    }
+    button[aria-pressed='true'] {
+      box-shadow:
+        inset 0 0 0 2px var(--background),
+        inset 0 0 0 3px var(--journal-blue-line);
+    }
+    .grid:has(> button[aria-label][data-variant='outline']:only-child),
+    .grid:has(
+      > button[aria-label][data-variant='outline']:nth-child(2):last-child
+    ) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    button[aria-label][data-variant='outline'] {
+      justify-content: center;
+    }
+  }
+  @media (width < 40rem) {
+    #wallet-add-funds [data-slot='card-header']::before {
+      display: none;
+    }
+    #wallet-add-funds [data-slot='card-description'] {
+      display: none;
+    }
+    [data-slot='card-header'] > div {
+      flex-direction: row;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    [data-slot='card-header'] > div > div:first-child {
+      flex: 1 1 8.25rem;
+      gap: 0.5rem;
+    }
+    [data-slot='card-header'] > div > div:last-child:not(:first-child) {
+      width: auto;
+      margin: 0;
+    }
+    [data-slot='card-header'] button {
+      min-height: 2rem;
+      font-size: 0.75rem;
+      padding: 0.25rem 0.5625rem;
+    }
+  }
+}
