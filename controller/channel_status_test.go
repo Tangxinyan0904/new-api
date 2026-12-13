@@ -139,8 +139,9 @@ func TestChannelStatusRatesTheShareOfSuccessfulRequests(t *testing.T) {
 		status           string
 	}{
 		{0, 0, service.ChannelStatusUnknown},
-		{95, 5, service.ChannelStatusOperational},
-		{94, 6, service.ChannelStatusDegraded},
+		{9244, 756, service.ChannelStatusOperational},
+		{90, 10, service.ChannelStatusOperational},
+		{8999, 1001, service.ChannelStatusDegraded},
 		{80, 20, service.ChannelStatusDegraded},
 		{79, 21, service.ChannelStatusFailed},
 	}
