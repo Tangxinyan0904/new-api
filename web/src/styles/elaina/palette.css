@@ -213,31 +213,6 @@ body[data-theme-style='anime'] [data-slot='sidebar-wrapper'] {
   }
 
   [data-slot='sidebar-inset'] {
-    [data-slot='button'][data-variant='default'] {
-      color: var(--journal-on-ribbon);
-      background: var(--journal-ribbon);
-      border: 1px solid var(--journal-frame);
-      box-shadow:
-        inset 0 0 0 2px #ffffff18,
-        inset 0 0 0 3px #ffe7ac61,
-        var(--journal-shadow);
-      &:hover {
-        filter: brightness(1.08);
-      }
-    }
-
-    [data-variant='outline'].border-dashed,
-    [data-variant='apiKeyAction'].border-dashed {
-      color: var(--journal-blue);
-      background-color: var(--journal-blue-wash);
-      border: 1px dashed var(--journal-blue-line);
-      box-shadow: none;
-      &:hover {
-        background-color: var(--accent);
-        color: var(--foreground);
-      }
-    }
-
     :is(
       [data-slot='input'],
       [data-slot='textarea'],

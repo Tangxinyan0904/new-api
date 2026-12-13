@@ -510,6 +510,70 @@ it.each([
   }
 )
 
+it('marks copy and CC Switch busy together, then confirms only the requested copy', async () => {
+  const user = userEvent.setup()
+  const { post } = await renderKeysPage()
+  await user.click(
+    screen.getByRole('button', { name: 'Switch to anime style' })
+  )
+  const importLabel = 'One-click import to CC Switch'
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  post.mockImplementationOnce(async () => {
+    await pending
+    return { data: { success: true, data: { key: 'test-only' } } }
+  })
+  const clipboard = vi
+    .spyOn(navigator.clipboard, 'writeText')
+    .mockResolvedValue()
+
+  await user.click(screen.getByRole('button', { name: 'Copy' }))
+  const loading = await screen.findByRole('button', { name: 'Loading...' })
+  expect(loading).toHaveAttribute('data-copy-state', 'loading')
+  for (const button of [
+    loading,
+    screen.getByRole('button', { name: importLabel }),
+  ]) {
+    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('aria-busy', 'true')
+  }
+  expect(clipboard).not.toHaveBeenCalled()
+  await act(async () => finish())
+
+  const copy = await screen.findByRole('button', { name: 'Copied!' })
+  const importButton = screen.getByRole('button', { name: importLabel })
+  expect(copy).toHaveAttribute('data-copy-state', 'copied')
+  expect(importButton).not.toHaveAttribute('data-copy-state')
+  expect(clipboard).toHaveBeenCalledTimes(1)
+  for (const button of [copy, importButton]) {
+    expect(button).toBeEnabled()
+    expect(button).not.toHaveAttribute('aria-busy', 'true')
+  }
+})
+
+it('restores copy and import without showing success when the key is unavailable', async () => {
+  const user = userEvent.setup()
+  const { post } = await renderKeysPage()
+  post.mockResolvedValue({
+    data: { success: false, message: 'Verification required' },
+  })
+  const clipboard = vi
+    .spyOn(navigator.clipboard, 'writeText')
+    .mockResolvedValue()
+
+  await user.click(screen.getByRole('button', { name: 'Copy' }))
+  await screen.findByText('Verification required')
+  const copy = screen.getByRole('button', { name: 'Copy' })
+  expect(copy).toBeEnabled()
+  expect(copy).toHaveAttribute('data-copy-state', 'ready')
+  expect(
+    screen.getByRole('button', { name: 'One-click import to CC Switch' })
+  ).toBeEnabled()
+  expect(clipboard).not.toHaveBeenCalled()
+})
+
 it('keeps expired status when the server refuses reactivation', async () => {
   const { put, post } = await renderKeysPage(3)
   put.mockResolvedValue({ data: { success: false, message: 'Token expired' } })

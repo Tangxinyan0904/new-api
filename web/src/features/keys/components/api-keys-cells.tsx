@@ -114,17 +114,22 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
     if (ok) markKeyCopied(apiKey.id)
   }, [resolvedFullKey, resolveRealKey, apiKey.id, markKeyCopied])
 
+  const loadingLabel = t('Loading...')
+  const copiedLabel = t('Copied!')
+  let copyState = 'ready'
   let copyIcon = <Copy className='size-3.5' />
   let copyLabel = t('Copy')
   let copyTooltip = t('Copy API key')
   if (isLoading) {
+    copyState = 'loading'
     copyIcon = <Loader2 className='size-3.5 animate-spin' />
-    copyLabel = t('Loading...')
-    copyTooltip = t('Loading...')
+    copyLabel = loadingLabel
+    copyTooltip = loadingLabel
   } else if (isCopied) {
+    copyState = 'copied'
     copyIcon = <Check className='size-3.5 text-green-600' />
-    copyLabel = t('Copied!')
-    copyTooltip = t('Copied!')
+    copyLabel = copiedLabel
+    copyTooltip = copiedLabel
   }
 
   return (
@@ -164,15 +169,21 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
             <Button
               variant='apiKeyAction'
               size='xs'
+              data-copy-state={copyState}
+              data-loading-label={loadingLabel}
+              data-copied-label={copiedLabel}
+              aria-busy={isLoading || undefined}
               className='h-7 w-24 shrink-0 px-2 hover:translate-y-0 hover:scale-100'
               onClick={handleCopy}
               disabled={isLoading}
             />
           }
         >
-          {copyIcon}
-          <span className='min-w-0 truncate' aria-live='polite'>
-            {copyLabel}
+          <span className='contents'>
+            {copyIcon}
+            <span className='min-w-0 truncate' aria-live='polite'>
+              {copyLabel}
+            </span>
           </span>
         </TooltipTrigger>
         <TooltipContent>{copyTooltip}</TooltipContent>

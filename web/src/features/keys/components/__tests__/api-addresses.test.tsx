@@ -82,6 +82,16 @@ it('keeps a long address list scrollable above the key toolbar and lets the last
   expect(buttons).toHaveLength(4)
   await user.click(buttons[3])
   expect(writeText).toHaveBeenCalledWith('https://australia.example.com')
+  expect(buttons[3]).toHaveAttribute('data-copy-state', 'copied')
+  expect(buttons[3]).toHaveAccessibleName('Copied')
+  const versioned = within(panel).getAllByRole('button', {
+    name: 'Copy with /v1',
+  })
+  expect(versioned[3]).toHaveAttribute('data-copy-state', 'ready')
+  await user.click(versioned[3])
+  expect(writeText).toHaveBeenLastCalledWith('https://australia.example.com/v1')
+  expect(versioned[3]).toHaveAttribute('data-copy-state', 'copied')
+  expect(buttons[0]).toHaveAttribute('data-copy-state', 'ready')
 })
 
 it('shows every configured address and copies only the chosen visible URL', async () => {

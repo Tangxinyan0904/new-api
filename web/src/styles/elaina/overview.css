@@ -373,10 +373,6 @@ body[data-theme-style='anime'] [data-slot='sidebar-inset'] {
       time {
         color: var(--muted-foreground);
       }
-      a,
-      button:not(.group) {
-        color: var(--journal-blue);
-      }
       p {
         color: var(--journal-ink);
         font-weight: 600;

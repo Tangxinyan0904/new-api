@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 @import './palette.css';
+@import './actions.css';
 @import './navigation.css';
 @import './overview.css';
 @import './keys.css';

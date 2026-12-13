@@ -182,7 +182,10 @@ export function DataTableRowActions<TData>({
   }
 
   return (
-    <div className='-ml-1.5 flex flex-col items-stretch gap-0'>
+    <div
+      data-slot='api-key-row-actions'
+      className='-ml-1.5 flex flex-col items-stretch gap-0'
+    >
       <div className='flex items-center gap-1 self-end min-[641px]:self-start'>
         <Tooltip>
           <TooltipTrigger
@@ -305,6 +308,7 @@ export function DataTableRowActions<TData>({
       <Button
         variant='apiKeyAction'
         size='xs'
+        aria-busy={isRealKeyLoading || undefined}
         className='w-full justify-center px-2 whitespace-nowrap hover:translate-y-0 hover:scale-100'
         onClick={handleOpenCCSwitch}
         disabled={isRealKeyLoading}
