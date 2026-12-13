@@ -44,9 +44,10 @@ type channelStatusTimelinePoint struct {
 }
 
 type channelStatusItem struct {
-	Id         int    `json:"id"`
-	PublicName string `json:"public_name"`
-	NameColor  string `json:"name_color"`
+	Id            int    `json:"id"`
+	PublicName    string `json:"public_name"`
+	NameColor     string `json:"name_color"`
+	GroupCategory string `json:"group_category"`
 	// Group is only sent to staff.
 	Group             string   `json:"group,omitempty"`
 	CacheCompensation *float64 `json:"cache_compensation,omitempty"`
@@ -92,6 +93,22 @@ func channelStatusStaff(c *gin.Context) bool {
 	return authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelRead)
 }
 
+// Match apiKeyGroupCategory in web/src/lib/group-pricing.ts even when users
+// see only a monitor's public alias.
+func channelStatusGroupCategory(group string) string {
+	name := strings.ToLower(group)
+	switch {
+	case strings.Contains(name, "claude"):
+		return "Claude"
+	case strings.Contains(name, "gpt"), strings.Contains(name, "codex"):
+		return "GPT"
+	case strings.Contains(name, "gemini"):
+		return "Gemini"
+	default:
+		return "Chinese models and others"
+	}
+}
+
 func channelStatusItemOf(monitor model.ChannelStatusMonitor, snapshot *service.ChannelStatusSnapshot, staff bool) channelStatusItem {
 	stats := snapshot.Groups[monitor.Group]
 	if stats == nil {
@@ -101,6 +118,7 @@ func channelStatusItemOf(monitor model.ChannelStatusMonitor, snapshot *service.C
 		Id:                        monitor.Id,
 		PublicName:                monitor.PublicName,
 		NameColor:                 monitor.NameColor,
+		GroupCategory:             channelStatusGroupCategory(monitor.Group),
 		PublicEnabled:             monitor.PublicEnabled,
 		ChannelStatusFigures:      service.ChannelStatusFiguresOf(stats.Total),
 		ChannelStatusCacheFigures: service.ChannelStatusCacheFiguresOf(stats.Cache, monitor),

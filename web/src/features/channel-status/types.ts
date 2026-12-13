@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
+import { apiKeyGroupCategories } from '@/lib/group-pricing'
+
 export const channelStatusSchema = z.enum([
   'operational',
   'degraded',
@@ -62,6 +64,7 @@ export const channelStatusItemSchema = channelCacheFiguresSchema.extend({
   name_color: z.string(),
   /** Only sent to staff. */
   group: z.string().optional(),
+  group_category: z.enum(apiKeyGroupCategories).optional(),
   public_enabled: z.boolean(),
   cache_enabled: z.boolean(),
   cache_compensation: z.number().min(0).max(100).optional(),

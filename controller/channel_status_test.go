@@ -132,6 +132,48 @@ func TestChannelStatusCountsEachRequestOnceFromTheGroupLogs(t *testing.T) {
 	public := callChannelStatus(t, GetChannelStatusPublicSummary, http.MethodGet, 0, nil, "")
 	assert.Contains(t, string(public.Data), `"public_name":"VIP"`)
 	assert.NotContains(t, string(public.Data), "Internal")
+	assert.NotContains(t, string(public.Data), `"group_category"`)
+}
+
+func TestChannelStatusShowsGroupCategoryWithoutExposingAliasedGroups(t *testing.T) {
+	setupChannelStatusTest(t)
+	groups := []struct{ name, category string }{
+		{"private-CoDeX", "GPT"},
+		{"internal-gPt-gemini", "GPT"},
+		{"internal-Claude-GPT", "Claude"},
+		{"internal-GEMINI", "Gemini"},
+		{"internal-deepseek", "Chinese models and others"},
+	}
+	for i, group := range groups {
+		require.NoError(t, model.SaveChannelStatusMonitor(&model.ChannelStatusMonitor{
+			Group: group.name, PublicName: "Route " + strconv.Itoa(i), PublicEnabled: true,
+		}))
+	}
+
+	type item struct {
+		Id       int    `json:"id"`
+		Category string `json:"group_category"`
+	}
+	list := callChannelStatus(t, GetChannelStatus, http.MethodGet, common.RoleCommonUser, nil, "")
+	require.True(t, list.Success, list.Message)
+	var data struct {
+		Items []item `json:"items"`
+	}
+	require.NoError(t, common.Unmarshal(list.Data, &data))
+	require.Len(t, data.Items, len(groups))
+	for i, group := range groups {
+		assert.Equal(t, group.category, data.Items[i].Category, group.name)
+		assert.NotContains(t, string(list.Data), group.name)
+	}
+	detail := callChannelStatus(t, GetChannelStatusDetail, http.MethodGet, common.RoleCommonUser,
+		gin.Params{{Key: "id", Value: strconv.Itoa(data.Items[0].Id)}}, "")
+	require.True(t, detail.Success, detail.Message)
+	var detailData struct {
+		Monitor item `json:"monitor"`
+	}
+	require.NoError(t, common.Unmarshal(detail.Data, &detailData))
+	assert.Equal(t, "GPT", detailData.Monitor.Category)
+	assert.NotContains(t, string(detail.Data), groups[0].name)
 }
 
 func TestChannelStatusRatesTheShareOfSuccessfulRequests(t *testing.T) {

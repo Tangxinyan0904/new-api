@@ -16,10 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, ChevronsUpDown, Layers, LayoutGrid } from 'lucide-react'
+import { Check, ChevronsUpDown } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  GroupCategoryFilter,
+  type GroupCategoryFilterValue,
+} from '@/components/group-category-filter'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -30,19 +34,13 @@ import {
   CommandItem,
   CommandList,
 } from '@/components/ui/command'
-import { Label } from '@/components/ui/label'
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { useMediaQuery } from '@/hooks'
-import {
-  apiKeyGroupCategories,
-  categorizeApiKeyGroups,
-} from '@/lib/group-pricing'
-import { getLobeIcon } from '@/lib/lobe-icon'
+import { categorizeApiKeyGroups } from '@/lib/group-pricing'
 import { cn } from '@/lib/utils'
 
 import {
@@ -50,15 +48,6 @@ import {
   AutoGroupFlowBorder,
   GroupRatioBadge,
 } from './auto-group-visuals'
-
-const categoryFilters = ['All', ...apiKeyGroupCategories] as const
-const categoryIcons = {
-  All: <LayoutGrid className='size-4' />,
-  GPT: getLobeIcon('OpenAI', 16),
-  Claude: getLobeIcon('Claude.Color', 16),
-  Gemini: getLobeIcon('Gemini.Color', 16),
-  'Chinese models and others': <Layers className='size-4' />,
-}
 
 export type ApiKeyGroupOption = {
   value: string
@@ -90,7 +79,7 @@ export function ApiKeyGroupCombobox({
   const [open, setOpen] = useState(false)
   const [searchValue, setSearchValue] = useState('')
   const [categoryFilter, setCategoryFilter] =
-    useState<(typeof categoryFilters)[number]>('All')
+    useState<GroupCategoryFilterValue>('All')
   const searchInput = useRef<HTMLInputElement>(null)
   const shouldReduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const selectedOption = options.find((option) => option.value === value)
@@ -215,34 +204,10 @@ export function ApiKeyGroupCombobox({
         onTouchMove={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <RadioGroup
+        <GroupCategoryFilter
           value={categoryFilter}
-          onValueChange={(value) => {
-            const next = categoryFilters.find((category) => category === value)
-            if (next) setCategoryFilter(next)
-          }}
-          aria-label={t('Filter by group category')}
-          className='grid min-w-0 shrink-0 grid-cols-2 gap-1.5 border-b p-2 @min-[32rem]:grid-cols-5'
-        >
-          {categoryFilters.map((category) => (
-            <Label
-              key={category}
-              className={cn(
-                'border-border hover:bg-accent has-data-checked:border-primary/50 has-data-checked:bg-primary/5 min-h-8 cursor-pointer gap-1.5 rounded-full border px-2 py-1 text-xs leading-tight',
-                category === 'All' && 'col-span-2 @min-[32rem]:col-span-1'
-              )}
-            >
-              <span
-                aria-hidden='true'
-                className='flex size-4 shrink-0 items-center justify-center'
-              >
-                {categoryIcons[category]}
-              </span>
-              <span className='min-w-0 flex-1'>{t(category)}</span>
-              <RadioGroupItem value={category} />
-            </Label>
-          ))}
-        </RadioGroup>
+          onChange={setCategoryFilter}
+        />
         <Command shouldFilter={false} className='min-h-0'>
           <CommandInput
             ref={searchInput}

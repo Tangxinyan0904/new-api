@@ -62,6 +62,7 @@ const vip: ChannelStatusItem = {
   public_name: 'VIP lane',
   name_color: '#123ABC',
   group: 'vip',
+  group_category: 'Chinese models and others',
   public_enabled: false,
   status: 'operational',
   success_rate: 99.2,
@@ -87,7 +88,8 @@ const quiet: ChannelStatusItem = {
   id: 18,
   public_name: 'Quiet group',
   name_color: '',
-  group: 'quiet',
+  group: 'Gemini-fast',
+  group_category: 'Gemini',
   public_enabled: true,
   status: 'unknown',
   success_rate: null,
@@ -330,21 +332,86 @@ describe('ChannelStatus', () => {
     expect(panel.getByText(/63.5%/)).toBeVisible()
   })
 
-  it('filters by health and lets users return to the full list', async () => {
+  it('filters by model category even with no calls and returns to all monitors', async () => {
     const user = userEvent.setup()
     renderPage(true)
-    const filter = await screen.findByRole('button', { name: /No calls 1/ })
+    const group = await screen.findByRole('radiogroup', {
+      name: 'Filter by group category',
+    })
+    expect(group).toHaveClass('grid-cols-6', 'sm:flex')
+    const filters = within(group)
+    const choices = filters.getAllByRole('radio')
+    expect(choices).toHaveLength(5)
+    for (const [index, label] of [
+      'All 2',
+      'GPT 0',
+      'Claude 0',
+      'Gemini 1',
+      'Chinese models and others 1',
+    ].entries()) {
+      expect(choices[index]).toHaveAccessibleName(label)
+    }
+    expect(choices[0]).toBeChecked()
+    expect(choices[3].closest('label')).toHaveClass('col-span-3')
+    expect(choices[4].closest('label')).toHaveClass('col-span-3')
+    expect(screen.queryByRole('button', { name: /No calls 1/ })).toBeNull()
+    const filter = filters.getByRole('radio', { name: 'Gemini 1' })
     await user.click(filter)
-    expect(filter).toHaveAttribute('aria-pressed', 'true')
+    expect(filter).toBeChecked()
+    expect(choices[0]).not.toBeChecked()
+    expect(
+      screen.getByRole('button', { name: 'View Quiet group details' })
+    ).toBeVisible()
     expect(
       screen.queryByRole('button', { name: 'View VIP lane details' })
     ).toBeNull()
-    await user.click(screen.getByRole('button', { name: /All 2/ }))
+    await user.click(screen.getByRole('radio', { name: 'All 2' }))
     const card = screen.getByRole('button', { name: 'View VIP lane details' })
     card.focus()
     await user.keyboard('{Enter}')
     expect(await screen.findByText('gpt-5')).toBeVisible()
   })
+
+  it('uses the server category for a public alias without revealing the internal group', async () => {
+    const user = userEvent.setup()
+    const get = renderPage(false, {
+      ...quiet,
+      public_name: 'Premium',
+      group_category: 'GPT',
+    })
+    const gpt = await screen.findByRole('radio', { name: 'GPT 1' })
+    await user.click(gpt)
+    expect(gpt).toBeChecked()
+    expect(
+      screen.getByRole('button', { name: 'View Premium details' })
+    ).toBeVisible()
+    expect(screen.queryByText(/Gemini-fast/)).toBeNull()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByRole('radio', { name: 'Claude 0' })).toBeChecked()
+    expect(
+      screen.queryByRole('button', { name: 'View Premium details' })
+    ).toBeNull()
+    expect(get).not.toHaveBeenCalledWith('/api/channel-monitor/status/18')
+  })
+
+  it.each([
+    ['CoDeX-fast', 'GPT'],
+    ['ClAuDe-gpt', 'Claude'],
+    ['Pro-GeMiNi', 'Gemini'],
+    ['DeepSeek', 'Chinese models and others'],
+  ])(
+    'uses the key selector rules for %s when the server has no category',
+    async (name, category) => {
+      renderPage(false, {
+        ...quiet,
+        public_name: name,
+        group_category: undefined,
+      })
+      expect(
+        await screen.findByRole('radio', { name: `${category} 1` })
+      ).toBeVisible()
+    }
+  )
 
   it('opens cache settings separately without drilling into model details', async () => {
     const user = userEvent.setup()
@@ -381,9 +448,9 @@ describe('ChannelStatus', () => {
   it('keeps filter controls available if no monitors match', async () => {
     const user = userEvent.setup()
     renderPage(true)
-    await user.click(await screen.findByRole('button', { name: /Degraded 0/ }))
+    await user.click(await screen.findByRole('radio', { name: 'Claude 0' }))
     expect(screen.getByText('No matching monitors')).toBeVisible()
-    expect(screen.getByRole('button', { name: /All 2/ })).toBeEnabled()
+    expect(screen.getByRole('radio', { name: 'All 2' })).toBeEnabled()
   })
 
   it('lets staff see the group and add, edit or delete monitors', async () => {
