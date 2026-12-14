@@ -17,18 +17,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link, createFileRoute, redirect } from '@tanstack/react-router'
-import { Loader2, MessageCircleWarning } from 'lucide-react'
+import { ExternalLink, Loader2, MessageCircleWarning } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { useActiveChatKey } from '@/features/chat/hooks/use-active-chat-key'
 import { useChatPresets } from '@/features/chat/hooks/use-chat-presets'
 import {
   chatLinkRequiresApiKey,
   resolveChatUrl,
 } from '@/features/chat/lib/chat-links'
+import { isHttpUrl } from '@/lib/content-format'
 
 export const Route = createFileRoute('/_authenticated/chat/$chatId')({
   loader: async ({ params }) => {
@@ -138,7 +139,7 @@ function ChatRouteComponent() {
     )
   }
 
-  if (!requiresActiveKey && !iframeSrc) {
+  if (!isHttpUrl(iframeSrc) || !isHttpUrl(preset.url)) {
     return (
       <div className='flex h-full flex-col items-center justify-center p-6'>
         <Alert variant='destructive' className='max-w-xl'>
@@ -153,13 +154,33 @@ function ChatRouteComponent() {
     )
   }
 
+  // Clients that need local storage or media devices can run in their own
+  // tab. Never copy the resolved key-bearing URL into that tab's address.
+  const externalUrl = requiresActiveKey ? new URL(preset.url).origin : iframeSrc
+
   return (
-    <iframe
-      src={iframeSrc}
-      key={iframeSrc}
-      className='h-full w-full border-0'
-      allow='camera; microphone'
-      title={`Chat preset: ${preset.name}`}
-    />
+    <div className='flex h-full min-h-0 flex-col'>
+      <div className='flex justify-end px-2 py-1'>
+        <a
+          className={buttonVariants({ size: 'sm', variant: 'ghost' })}
+          href={externalUrl}
+          target='_blank'
+          rel='noopener noreferrer'
+        >
+          <ExternalLink aria-hidden='true' />
+          {requiresActiveKey
+            ? t('Open chat site without API key')
+            : t('Open in new tab')}
+        </a>
+      </div>
+      <iframe
+        src={iframeSrc}
+        key={iframeSrc}
+        className='min-h-0 w-full flex-1 border-0'
+        sandbox='allow-scripts allow-forms allow-popups allow-downloads'
+        referrerPolicy='no-referrer'
+        title={`Chat preset: ${preset.name}`}
+      />
+    </div>
   )
 }
