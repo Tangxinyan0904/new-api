@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -29,6 +30,9 @@ func setupChannelStatusTest(t *testing.T) {
 	t.Helper()
 	db := setupModelListControllerTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.ChannelStatusMonitor{}, &model.Log{}))
+	usable := setting.UserUsableGroups2JSONString()
+	t.Cleanup(func() { require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(usable)) })
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","vip":"VIP"}`))
 	previous := ratio_setting.GroupRatio2JSONString()
 	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previous)) })
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":2,"spare":1}`))
@@ -92,7 +96,7 @@ func TestChannelStatusCountsEachRequestOnceFromTheGroupLogs(t *testing.T) {
 	var staff channelStatusTestResponse
 	require.NoError(t, common.Unmarshal(staffResponse.Data, &staff))
 	require.Len(t, staff.Items, 2)
-	vip, internal := staff.Items[0], staff.Items[1]
+	internal, vip := staff.Items[0], staff.Items[1]
 	assert.Equal(t, "vip", vip.Group)
 	assert.Equal(t, int64(20), vip.SuccessCount)
 	assert.Equal(t, int64(1), vip.FailureCount)
@@ -276,28 +280,29 @@ func TestChannelStatusUsesInputTokensAcrossAllSuccessfulRequests(t *testing.T) {
 	}
 
 	listed := items()
-	assert.True(t, listed[0].CacheEnabled)
-	assert.Equal(t, int64(2300), listed[0].CacheReadTokens)
-	assert.Equal(t, int64(3700), listed[0].CacheInputTokens)
-	require.NotNil(t, listed[0].CacheHitRate)
-	assert.InDelta(t, 2300.0*100/3700, *listed[0].CacheHitRate, 0.000001)
-	require.NotNil(t, listed[0].CacheDisplayRate)
-	assert.Equal(t, *listed[0].CacheHitRate, *listed[0].CacheDisplayRate)
-	assert.False(t, listed[1].CacheEnabled)
-	assert.Nil(t, listed[1].CacheHitRate)
-	assert.Nil(t, listed[1].CacheDisplayRate)
-	assert.Zero(t, listed[1].CacheInputTokens)
-	assert.Zero(t, listed[1].CacheReadTokens)
+	standard, premium := listed[0], listed[1]
+	assert.True(t, premium.CacheEnabled)
+	assert.Equal(t, int64(2300), premium.CacheReadTokens)
+	assert.Equal(t, int64(3700), premium.CacheInputTokens)
+	require.NotNil(t, premium.CacheHitRate)
+	assert.InDelta(t, 2300.0*100/3700, *premium.CacheHitRate, 0.000001)
+	require.NotNil(t, premium.CacheDisplayRate)
+	assert.Equal(t, *premium.CacheHitRate, *premium.CacheDisplayRate)
+	assert.False(t, standard.CacheEnabled)
+	assert.Nil(t, standard.CacheHitRate)
+	assert.Nil(t, standard.CacheDisplayRate)
+	assert.Zero(t, standard.CacheInputTokens)
+	assert.Zero(t, standard.CacheReadTokens)
 
 	// An older console can change a positive threshold without changing the rate.
 	updated := callChannelStatus(t, UpdateChannelStatusMonitor, http.MethodPut, common.RoleRootUser,
 		gin.Params{{Key: "id", Value: strconv.Itoa(vip.Id)}}, `{"group":"vip","public_name":"VIP","public_enabled":true,"cache_hit_threshold":30}`)
 	require.True(t, updated.Success, updated.Message)
-	assert.Equal(t, listed[0].ChannelStatusCacheFigures, items()[0].ChannelStatusCacheFigures)
+	assert.Equal(t, premium.ChannelStatusMetrics, items()[1].ChannelStatusMetrics)
 	updated = callChannelStatus(t, UpdateChannelStatusMonitor, http.MethodPut, common.RoleRootUser,
 		gin.Params{{Key: "id", Value: strconv.Itoa(vip.Id)}}, `{"group":"vip","public_name":"VIP","public_enabled":true,"cache_enabled":false,"cache_hit_threshold":30}`)
 	require.True(t, updated.Success, updated.Message)
-	assert.Equal(t, service.ChannelStatusCacheFigures{}, items()[0].ChannelStatusCacheFigures)
+	assert.Equal(t, service.ChannelStatusMetrics{}, items()[1].ChannelStatusMetrics)
 }
 
 func TestChannelStatusBoundsCacheReadsPerRequest(t *testing.T) {
@@ -315,12 +320,12 @@ func TestChannelStatusBoundsCacheReadsPerRequest(t *testing.T) {
 	require.NoError(t, err)
 	group := snapshot.Groups[monitor.Group]
 	require.NotNil(t, group)
-	figures := service.ChannelStatusCacheFiguresOf(group.Cache, monitor)
+	figures := service.ChannelStatusMetricsOf(group.Usage, monitor)
 	assert.Equal(t, int64(100), figures.CacheReadTokens)
 	assert.Equal(t, int64(400), figures.CacheInputTokens)
 	require.NotNil(t, figures.CacheHitRate)
 	assert.Equal(t, 25.0, *figures.CacheHitRate)
-	uncached := service.ChannelStatusCacheFiguresOf(group.ModelCache["uncached"], monitor)
+	uncached := service.ChannelStatusMetricsOf(group.ModelUsage["uncached"], monitor)
 	require.NotNil(t, uncached.CacheHitRate)
 	assert.Zero(t, *uncached.CacheHitRate)
 }
@@ -365,7 +370,7 @@ func TestChannelStatusModelTokenRatesAndDisplayAdjustments(t *testing.T) {
 		Models  []channelStatusModel `json:"models"`
 	}
 	require.NoError(t, common.Unmarshal(detail.Data, &data))
-	assert.Equal(t, item.ChannelStatusCacheFigures, data.Monitor.ChannelStatusCacheFigures)
+	assert.Equal(t, item.ChannelStatusMetrics, data.Monitor.ChannelStatusMetrics)
 	require.NotNil(t, data.Monitor.CacheHitRate)
 	require.NotNil(t, data.Monitor.CacheDisplayRate)
 	assert.Equal(t, 80.0, *data.Monitor.CacheHitRate)
@@ -416,14 +421,14 @@ func TestChannelStatusRefreshReplacesOpenBucketsAndExpiresOldHits(t *testing.T) 
 	setupChannelStatusTest(t)
 	const start = int64(1_700_000_100) // start of a five-minute bucket
 	monitor := model.ChannelStatusMonitor{Group: "default", CacheHitThreshold: 50, CacheCompensation: 10}
-	refresh := func(now int64) service.ChannelStatusCacheFigures {
+	refresh := func(now int64) service.ChannelStatusMetrics {
 		snapshot, err := service.BuildChannelStatusSnapshot([]model.ChannelStatusMonitor{monitor}, now)
 		require.NoError(t, err)
 		item := channelStatusItemOf(monitor, snapshot, true)
 		if group := snapshot.Groups[monitor.Group]; group != nil {
-			assert.Equal(t, item.ChannelStatusCacheFigures, service.ChannelStatusCacheFiguresOf(group.ModelCache["claude"], monitor))
+			assert.Equal(t, item.ChannelStatusMetrics, service.ChannelStatusMetricsOf(group.ModelUsage["claude"], monitor))
 		}
-		return item.ChannelStatusCacheFigures
+		return item.ChannelStatusMetrics
 	}
 	addChannelStatusCacheLog(t, "default", start-240, 100, `{"cache_tokens":50}`)
 	addChannelStatusCacheLog(t, "default", start+10, 100, `{"cache_tokens":0}`)
@@ -442,4 +447,182 @@ func TestChannelStatusRefreshReplacesOpenBucketsAndExpiresOldHits(t *testing.T) 
 	assert.Zero(t, empty.CacheInputTokens)
 	assert.Nil(t, empty.CacheHitRate)
 	assert.Nil(t, empty.CacheDisplayRate)
+}
+
+func TestChannelStatusFirstTokenUsesValidStreamsEvenWithCacheOff(t *testing.T) {
+	setupChannelStatusTest(t)
+	now := time.Now().Unix()
+	logs := []model.Log{
+		{Group: "vip", ModelName: "alpha", IsStream: true, Other: `{"frt":1200,"cache_tokens":30}`, CreatedAt: now - 1800},
+		{Group: "vip", ModelName: "alpha", IsStream: true, Other: `{"frt":2000}`},
+		{Group: "vip", ModelName: "beta", IsStream: true, Other: `{"frt":800}`},
+		{Group: "vip", ModelName: "alpha", IsStream: false, Other: `{"frt":7000}`},
+		{Group: "vip", ModelName: "other", IsStream: true, Other: `{"frt":-1000}`},
+		{Group: "vip", ModelName: "other", IsStream: true, Other: `{"frt":0}`},
+		{Group: "vip", ModelName: "other", IsStream: true, Other: `{"frt":"bad","cache_tokens":50}`},
+		{Group: "vip", ModelName: "other", IsStream: true, Other: `{}`},
+		{Group: "vip", ModelName: "other", IsStream: true, Other: `{"frt":9000,"status_code":502}`, Type: model.LogTypeError},
+		{Group: "vip", ModelName: "alpha", IsStream: true, Other: `{"frt":5000}`, CreatedAt: now - 4000},
+	}
+	for i := range logs {
+		if logs[i].Type == 0 {
+			logs[i].Type = model.LogTypeConsume
+		}
+		if logs[i].CreatedAt == 0 {
+			logs[i].CreatedAt = now - 10
+		}
+		logs[i].PromptTokens = 100
+		logs[i].UseTime = 20
+	}
+	require.NoError(t, model.LOG_DB.Create(&logs).Error)
+	created := callChannelStatus(t, CreateChannelStatusMonitor, http.MethodPost, common.RoleRootUser, nil,
+		`{"group":"vip","public_name":"Premium","public_enabled":true,"cache_enabled":false,"first_token_compensation_ms":500,"first_token_floor_ms":1000}`)
+	require.True(t, created.Success, created.Message)
+	var monitor model.ChannelStatusMonitor
+	require.NoError(t, common.Unmarshal(created.Data, &monitor))
+	params := gin.Params{{Key: "id", Value: strconv.Itoa(monitor.Id)}}
+	type timing struct {
+		Average *float64 `json:"average_first_token_ms"`
+		Display *float64 `json:"display_first_token_ms"`
+		Samples int64    `json:"first_token_samples"`
+	}
+	detail := callChannelStatus(t, GetChannelStatusDetail, http.MethodGet, common.RoleCommonUser, params, "")
+	require.True(t, detail.Success, detail.Message)
+	var got struct {
+		Monitor timing `json:"monitor"`
+		Models  []struct {
+			timing
+			Model string `json:"model"`
+		} `json:"models"`
+	}
+	require.NoError(t, common.Unmarshal(detail.Data, &got))
+	require.Equal(t, int64(3), got.Monitor.Samples)
+	require.NotNil(t, got.Monitor.Average)
+	require.NotNil(t, got.Monitor.Display)
+	assert.InDelta(t, 4000.0/3, *got.Monitor.Average, 0.001)
+	assert.Equal(t, 1000.0, *got.Monitor.Display)
+	assert.NotContains(t, string(detail.Data), "first_token_compensation_ms")
+	assert.NotContains(t, string(detail.Data), "first_token_floor_ms")
+	perModel := map[string]timing{}
+	for _, m := range got.Models {
+		perModel[m.Model] = m.timing
+	}
+	require.Len(t, perModel, 3)
+	require.NotNil(t, perModel["alpha"].Display)
+	assert.Equal(t, 1100.0, *perModel["alpha"].Display)
+	require.NotNil(t, perModel["beta"].Display)
+	assert.Equal(t, 800.0, *perModel["beta"].Display, "a fast model must not be slowed to the floor")
+	assert.Nil(t, perModel["other"].Average)
+	assert.Nil(t, perModel["other"].Display)
+
+	for _, invalid := range []string{`"first_token_compensation_ms":-1`, `"first_token_floor_ms":-1`, `"first_token_floor_ms":1.2`} {
+		rejected := callChannelStatus(t, UpdateChannelStatusMonitor, http.MethodPut, common.RoleRootUser, params,
+			`{"group":"vip","public_name":"Premium",`+invalid+`}`)
+		assert.False(t, rejected.Success, invalid)
+	}
+	// Older clients must leave timing settings intact when enabling cache.
+	saved := callChannelStatus(t, UpdateChannelStatusMonitor, http.MethodPut, common.RoleRootUser, params,
+		`{"group":"vip","public_name":"Premium","public_enabled":true,"cache_enabled":true}`)
+	require.True(t, saved.Success, saved.Message)
+	list := callChannelStatus(t, GetChannelStatus, http.MethodGet, common.RoleRootUser, nil, "")
+	require.True(t, list.Success, list.Message)
+	assert.Contains(t, string(list.Data), `"first_token_compensation_ms":500`)
+	assert.Contains(t, string(list.Data), `"first_token_floor_ms":1000`)
+	assert.Contains(t, string(list.Data), `"display_first_token_ms":1000`)
+	assert.Contains(t, string(list.Data), `"cache_read_tokens":80`)
+	assert.Contains(t, string(list.Data), `"cache_input_tokens":800`)
+	saved = callChannelStatus(t, UpdateChannelStatusMonitor, http.MethodPut, common.RoleRootUser, params,
+		`{"group":"vip","public_name":"Premium","public_enabled":true,"cache_enabled":true,"first_token_compensation_ms":0,"first_token_floor_ms":0}`)
+	require.True(t, saved.Success, saved.Message)
+	detail = callChannelStatus(t, GetChannelStatusDetail, http.MethodGet, common.RoleCommonUser, params, "")
+	require.NoError(t, common.Unmarshal(detail.Data, &got))
+	assert.Equal(t, got.Monitor.Average, got.Monitor.Display)
+}
+
+func TestChannelStatusSortsByVisiblePricesWithoutRevealingGroups(t *testing.T) {
+	setupChannelStatusTest(t)
+	for _, g := range []string{"vip", "default", "spare"} {
+		require.NoError(t, model.SaveChannelStatusMonitor(&model.ChannelStatusMonitor{Group: g, PublicName: "Route " + strconv.Itoa(len(g)), PublicEnabled: g != "spare"}))
+	}
+	previous := ratio_setting.GroupGroupRatio2JSONString()
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(previous)) })
+	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"vip":{"vip":0.15}}`))
+	list := callChannelStatus(t, GetChannelStatus, http.MethodGet, common.RoleCommonUser, nil, "")
+	require.True(t, list.Success, list.Message)
+	var result struct {
+		Items []struct {
+			Name     string   `json:"public_name"`
+			Group    string   `json:"group"`
+			Ratio    *float64 `json:"group_ratio"`
+			Original *float64 `json:"original_group_ratio"`
+		} `json:"items"`
+	}
+	require.NoError(t, common.Unmarshal(list.Data, &result))
+	require.Len(t, result.Items, 2)
+	require.NotNil(t, result.Items[0].Ratio)
+	assert.Equal(t, "Route 7", result.Items[0].Name)
+	assert.Equal(t, 1.0, *result.Items[0].Ratio)
+	assert.Empty(t, result.Items[0].Group)
+	assert.Nil(t, result.Items[0].Original)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	ctx.Set("id", 1)
+	ctx.Set("role", common.RoleCommonUser)
+	ctx.Set("user_group", "vip")
+	GetChannelStatus(ctx)
+	var viewer ticketResponse
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &viewer))
+	require.NoError(t, common.Unmarshal(viewer.Data, &result))
+	require.Len(t, result.Items, 2)
+	assert.Equal(t, "Route 3", result.Items[0].Name)
+	require.NotNil(t, result.Items[0].Ratio)
+	require.NotNil(t, result.Items[0].Original)
+	assert.Equal(t, 0.15, *result.Items[0].Ratio)
+	assert.Equal(t, 2.0, *result.Items[0].Original)
+	assert.NotContains(t, string(viewer.Data), `"vip"`)
+}
+
+func TestChannelStatusManualOrderIsAtomicAndCanReturnToPriceOrder(t *testing.T) {
+	setupChannelStatusTest(t)
+	for _, g := range []string{"vip", "default", "spare"} {
+		require.NoError(t, model.SaveChannelStatusMonitor(&model.ChannelStatusMonitor{Group: g, PublicName: g, PublicEnabled: g != "spare"}))
+	}
+	order := func(body string) ticketResponse {
+		return callChannelStatus(t, UpdateChannelStatusOrder, http.MethodPut, common.RoleRootUser, nil, body)
+	}
+	names := func(role int) []string {
+		got := callChannelStatus(t, GetChannelStatus, http.MethodGet, role, nil, "")
+		require.True(t, got.Success, got.Message)
+		var data channelStatusTestResponse
+		require.NoError(t, common.Unmarshal(got.Data, &data))
+		var result []string
+		for _, item := range data.Items {
+			result = append(result, item.PublicName)
+		}
+		return result
+	}
+	assert.Equal(t, []string{"default", "spare", "vip"}, names(common.RoleRootUser))
+	require.True(t, order(`{"ids":[3,1,2]}`).Success)
+	assert.Equal(t, []string{"vip", "default"}, names(common.RoleCommonUser))
+	for _, body := range []string{`{}`, `{"ids":null}`, `{"ids":[1,1,3]}`, `{"ids":[1,2]}`, `{"ids":[1,2,99]}`} {
+		assert.False(t, order(body).Success, body)
+	}
+	edited := callChannelStatus(t, UpdateChannelStatusMonitor, http.MethodPut, common.RoleRootUser, gin.Params{{Key: "id", Value: "1"}},
+		`{"group":"vip","public_name":"VIP 2","public_enabled":true,"first_token_floor_ms":150}`)
+	require.True(t, edited.Success, edited.Message)
+	assert.Equal(t, []string{"spare", "VIP 2", "default"}, names(common.RoleRootUser))
+	public := callChannelStatus(t, GetChannelStatusPublicSummary, http.MethodGet, 0, nil, "")
+	require.True(t, public.Success)
+	var summary struct {
+		Monitors []struct {
+			Name string `json:"public_name"`
+		} `json:"monitors"`
+	}
+	require.NoError(t, common.Unmarshal(public.Data, &summary))
+	require.Len(t, summary.Monitors, 2)
+	assert.Equal(t, "VIP 2", summary.Monitors[0].Name)
+	assert.Equal(t, "default", summary.Monitors[1].Name)
+	require.True(t, order(`{"ids":[]}`).Success)
+	assert.Equal(t, []string{"default", "VIP 2"}, names(common.RoleCommonUser))
 }

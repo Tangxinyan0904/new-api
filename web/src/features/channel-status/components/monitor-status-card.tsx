@@ -17,16 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import dayjs from 'dayjs'
-import {
-  ChevronRight,
-  Clock3,
-  Layers,
-  Pencil,
-  Settings2,
-  Trash2,
-} from 'lucide-react'
+import { ChevronRight, Pencil, Settings2, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { GroupMultiplierBadge } from '@/components/group-badge'
+import { GroupPriceRatio } from '@/components/group-price-ratio'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -35,11 +30,10 @@ import {
   CardFooter,
   CardTitle,
 } from '@/components/ui/card'
-import { formatNumber, formatPercent } from '@/lib/format'
+import { formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { rateBarClass, rateColorStyle } from '../lib/rate-color'
-import { formatAverageDuration } from '../lib/status-format'
 import type {
   ChannelStatus,
   ChannelStatusItem,
@@ -82,7 +76,7 @@ function TimelinePoint(props: {
       data-slot='timeline-point'
       data-status={props.point.status}
       className={cn(
-        'h-3.5 min-w-0 flex-1 rounded-[4px] transition-transform hover:scale-y-125',
+        'h-2.5 min-w-0 flex-1 rounded-[3px] transition-transform hover:scale-y-125',
         rate === null
           ? 'bg-slate-200 dark:bg-slate-700'
           : cn('bg-current', rateBarClass)
@@ -100,7 +94,7 @@ export function MonitorStatusCard(props: {
   onSelect: (monitor: ChannelStatusItem) => void
   onEdit?: (monitor: ChannelStatusItem) => void
   onDelete?: (monitor: ChannelStatusItem) => void
-  onCacheSettings?: (monitor: ChannelStatusItem) => void
+  onMetricSettings?: (monitor: ChannelStatusItem) => void
 }) {
   const { t } = useTranslation()
   const m = props.monitor
@@ -116,19 +110,42 @@ export function MonitorStatusCard(props: {
         onClick={() => props.onSelect(m)}
         className='h-auto min-w-0 flex-1 flex-col items-stretch justify-start gap-0 rounded-none border-0 p-0 text-start text-sm font-normal whitespace-normal hover:bg-transparent focus-visible:ring-0 dark:hover:bg-transparent'
       >
-        <CardHeader className='flex-row items-center gap-2.5 border-none px-4 py-4 @sm:px-5'>
+        <CardHeader className='flex-row items-center gap-2.5 border-none px-3.5 py-2.5 [&>span:first-child]:size-8 [&>span:first-child]:rounded-xl [&>span:first-child_svg]:size-5!'>
           <MonitorBrand name={m.public_name} />
-          <CardTitle
-            data-slot='monitor-name'
-            className='min-w-0 flex-1 truncate text-[17px] font-bold'
-            title={m.public_name}
-            style={m.name_color ? { color: m.name_color } : undefined}
-          >
-            {m.public_name}
-          </CardTitle>
+          <div className='flex min-w-0 flex-1 flex-col gap-0.5'>
+            <CardTitle
+              data-slot='monitor-name'
+              className='min-w-0 truncate text-[16px] leading-5 font-bold'
+              title={m.public_name}
+              style={m.name_color ? { color: m.name_color } : undefined}
+            >
+              {m.public_name}
+            </CardTitle>
+            {(m.group || m.group_ratio != null) && (
+              <div className='text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs leading-4'>
+                {m.group && (
+                  <span className='min-w-0 truncate' title={m.group}>
+                    {t('Group')}: {m.group}
+                  </span>
+                )}
+                {m.group_ratio != null && (
+                  <GroupPriceRatio
+                    ratio={m.group_ratio}
+                    originalRatio={m.original_group_ratio}
+                    className='inline-flex flex-row flex-wrap items-center gap-x-1.5'
+                  >
+                    <GroupMultiplierBadge
+                      ratio={m.group_ratio}
+                      className='h-[17px] min-w-0 px-1.5 text-[11px]'
+                    />
+                  </GroupPriceRatio>
+                )}
+              </div>
+            )}
+          </div>
           <ChannelStatusIndicator status={m.status} />
         </CardHeader>
-        <CardContent className='mx-4 flex flex-1 flex-col border-t border-dashed border-[#ffcbd9] p-0 @sm:mx-5 dark:border-slate-700'>
+        <CardContent className='@container mx-3.5 flex flex-1 flex-col border-t border-dashed border-[#ffcbd9] p-0 dark:border-slate-700'>
           <MonitorRates monitor={m} />
           <div
             className='mt-auto flex gap-1'
@@ -143,7 +160,7 @@ export function MonitorStatusCard(props: {
             ))}
           </div>
           {first && last ? (
-            <div className='mt-1.5 mb-3 flex justify-between text-[11.5px] text-slate-600 tabular-nums dark:text-slate-300'>
+            <div className='mt-1 mb-1.5 flex justify-between text-[11px] text-slate-600 tabular-nums dark:text-slate-300'>
               {[
                 first.start_at,
                 first.start_at + (m.timeline.length * props.bucketSeconds) / 2,
@@ -158,62 +175,36 @@ export function MonitorStatusCard(props: {
         </CardContent>
         <CardFooter
           className={cn(
-            'min-h-12 flex-wrap gap-x-3 gap-y-1 border-t border-solid border-slate-100 bg-[#f8fbff] px-4 py-2 text-xs text-slate-600 @sm:px-5 dark:border-slate-700 dark:text-slate-300',
-            props.onCacheSettings && 'pe-11 @sm:pe-12'
+            'min-h-8 gap-1.5 border-t border-solid border-slate-100 bg-[#f8fbff] px-3.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-900',
+            props.onEdit && 'pe-28'
           )}
         >
-          <span data-slot='monitor-metric' className='flex items-center gap-1'>
-            <Layers className='hidden size-3.5 @xs:block' aria-hidden />
-            {t('Requests')}{' '}
-            <b className='text-[13px] text-slate-800 tabular-nums dark:text-slate-100'>
-              {formatNumber(m.success_count + m.failure_count)}
-            </b>
-          </span>
-          {m.cache_enabled ? (
-            <span
-              data-slot='monitor-metric'
-              className='flex items-center gap-1'
-            >
-              <Clock3 className='hidden size-3.5 @xs:block' aria-hidden />
-              {t('Average duration')}{' '}
-              <b className='text-[13px] text-slate-800 tabular-nums dark:text-slate-100'>
-                {m.average_duration_ms === null
-                  ? '—'
-                  : formatAverageDuration(m.average_duration_ms)}
-              </b>
-            </span>
-          ) : null}
-          <span className='ms-auto inline-flex items-center gap-0.5 font-semibold text-sky-700 dark:text-sky-300'>
+          <span className='inline-flex items-center gap-0.5 font-semibold text-sky-700 dark:text-sky-300'>
             {t('Model breakdown')}
             <ChevronRight className='size-3.5' aria-hidden />
           </span>
+          {m.group && !m.public_enabled && (
+            <span className='text-muted-foreground text-[11px]'>
+              {t('Staff only')}
+            </span>
+          )}
         </CardFooter>
       </Button>
-      {props.onCacheSettings ? (
-        <div className='relative h-0'>
+      {props.onMetricSettings && (
+        <div className='text-muted-foreground absolute end-2 bottom-0 flex h-8 items-center gap-0.5'>
           <Button
             type='button'
             variant='ghost'
             size='icon-sm'
-            className='absolute end-2 bottom-2 text-slate-600 dark:text-slate-300'
-            aria-label={`${t('Cache settings')} · ${m.public_name}`}
-            title={t('Cache settings')}
-            onClick={() => props.onCacheSettings?.(m)}
+            aria-label={`${t('Metric settings')} · ${m.public_name}`}
+            title={t('Metric settings')}
+            onClick={() => props.onMetricSettings?.(m)}
           >
             <Settings2 aria-hidden />
           </Button>
-        </div>
-      ) : null}
-      {m.group !== undefined ? (
-        <div className='flex min-w-0 items-center gap-1 border-t px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300'>
-          <span className='min-w-0 flex-1 truncate' title={m.group}>
-            {t('Group')}: {m.group}
-          </span>
-          {!m.public_enabled ? (
-            <span className='shrink-0'>{t('Staff only')}</span>
-          ) : null}
-          {props.onEdit ? (
+          {props.onEdit && (
             <Button
+              type='button'
               variant='ghost'
               size='icon-sm'
               aria-label={t('Edit')}
@@ -222,9 +213,10 @@ export function MonitorStatusCard(props: {
             >
               <Pencil className='size-3.5' aria-hidden />
             </Button>
-          ) : null}
-          {props.onDelete ? (
+          )}
+          {props.onDelete && (
             <Button
+              type='button'
               variant='ghost'
               size='icon-sm'
               aria-label={t('Delete')}
@@ -233,9 +225,9 @@ export function MonitorStatusCard(props: {
             >
               <Trash2 className='size-3.5' aria-hidden />
             </Button>
-          ) : null}
+          )}
         </div>
-      ) : null}
+      )}
     </Card>
   )
 }

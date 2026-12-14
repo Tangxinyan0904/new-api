@@ -8752,6 +8752,21 @@
     "Cache hit rate is cached input tokens divided by total input tokens.": "Tỷ lệ trúng bộ nhớ đệm bằng tổng số token đọc từ bộ nhớ đệm chia cho tổng số token đầu vào.",
     "Logged cache hit rate": "Tỷ lệ thực tế",
     "Model cache hit rates include the group adjustment.": "Tỷ lệ trúng bộ nhớ đệm của các mô hình đã được điều chỉnh theo nhóm.",
-    "Show cache hit rate": "Hiển thị tỷ lệ trúng bộ nhớ đệm"
+    "Show cache hit rate": "Hiển thị tỷ lệ trúng bộ nhớ đệm",
+    "Average first token": "TB token đầu",
+    "Card order": "Sắp xếp thẻ",
+    "Displayed time": "Thời gian hiển thị",
+    "Drag cards or use the arrows. The saved order applies to all categories.": "Kéo thẻ hoặc dùng các mũi tên để sắp xếp. Thứ tự đã lưu áp dụng cho mọi danh mục.",
+    "Enter a non-negative time in seconds with up to three decimal places.": "Nhập số giây không âm với tối đa ba chữ số thập phân.",
+    "First-token compensation": "Bù trừ token đầu",
+    "Lowest multiplier first": "Hệ số tăng dần",
+    "Measured first token": "Thời gian thực đo",
+    "Metric settings": "Cài đặt chỉ số",
+    "Minimum first-token time": "Thời gian tối thiểu",
+    "No first-token samples in the last hour.": "Không có mẫu thời gian token đầu trong giờ qua.",
+    "Sort by price": "Theo giá",
+    "Streaming samples": "Mẫu truyền phát",
+    "Subtract from the average of successful streams. Times already below the minimum stay unchanged.": "Trừ vào thời gian trung bình đến token đầu của các luồng thành công, tối đa đến mức tối thiểu. Giữ nguyên nếu thực tế nhanh hơn.",
+    "The monitor list changed. Refresh and try again.": "Danh sách giám sát đã thay đổi. Hãy tải lại và thử lại."
   }
 }

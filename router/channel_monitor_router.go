@@ -20,6 +20,7 @@ func registerChannelMonitorRoutes(apiRouter *gin.RouterGroup) {
 	channelMonitorRoute := apiRouter.Group("/channel-monitor")
 	channelMonitorRoute.Use(middleware.AdminAuth())
 	handlePermissionRoute(channelMonitorRoute, http.MethodPost, "/", authz.ChannelWrite, controller.CreateChannelStatusMonitor)
+	handlePermissionRoute(channelMonitorRoute, http.MethodPut, "/order", authz.ChannelWrite, controller.UpdateChannelStatusOrder)
 	handlePermissionRoute(channelMonitorRoute, http.MethodPut, "/:id", authz.ChannelWrite, controller.UpdateChannelStatusMonitor)
 	handlePermissionRoute(channelMonitorRoute, http.MethodDelete, "/:id", authz.ChannelWrite, controller.DeleteChannelStatusMonitor)
 }

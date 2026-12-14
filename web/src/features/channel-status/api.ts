@@ -88,6 +88,18 @@ export async function saveChannelStatusMonitor(
   return response.data
 }
 
+/** An empty list returns to the live multiplier order. */
+export async function saveChannelStatusOrder(
+  ids: number[]
+): Promise<ChannelStatusMutationResponse> {
+  const response = await api.put(
+    '/api/channel-monitor/order',
+    { ids },
+    mutationConfig
+  )
+  return response.data
+}
+
 export async function deleteChannelStatusMonitor(
   id: number
 ): Promise<ChannelStatusMutationResponse> {

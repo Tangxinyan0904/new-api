@@ -1,6 +1,7 @@
 package model
 
 import (
+	"database/sql"
 	"errors"
 
 	"github.com/QuantumNous/new-api/common"
@@ -10,6 +11,7 @@ import (
 var (
 	ErrChannelStatusMonitorNotFound = common.NewMessage("Channel monitor not found")
 	ErrChannelStatusGroupTaken      = common.NewMessage("This group already has a monitor")
+	ErrChannelStatusOrderChanged    = common.NewMessage("The monitor list changed. Refresh and try again.")
 )
 
 // ChannelStatusMonitor shows one group on the channel status page. Its status
@@ -24,13 +26,17 @@ type ChannelStatusMonitor struct {
 	// Reuse the legacy threshold column as an on/off flag. Its value never
 	// filters requests or affects the token-weighted rate.
 	CacheHitThreshold int `json:"cache_hit_threshold" gorm:"default:0"`
-	// Display settings apply to the aggregate percentage only. A NULL cap
+	// Display settings apply only after aggregation. A NULL cache cap
 	// on pre-existing rows means 100%; an explicit 0 is a valid cap.
-	CacheCompensation float64  `json:"cache_compensation" gorm:"default:0"`
-	CacheDisplayCap   *float64 `json:"cache_display_cap"`
-	CreatedBy         int      `json:"created_by"`
-	CreatedAt         int64    `json:"created_at"`
-	UpdatedAt         int64    `json:"updated_at"`
+	CacheCompensation        float64  `json:"cache_compensation" gorm:"default:0"`
+	CacheDisplayCap          *float64 `json:"cache_display_cap"`
+	FirstTokenCompensationMs int64    `json:"first_token_compensation_ms" gorm:"default:0"`
+	FirstTokenFloorMs        int64    `json:"first_token_floor_ms" gorm:"default:0"`
+	// Zero follows the price order. Positive positions are set only by a reorder.
+	SortOrder int   `json:"-" gorm:"default:0"`
+	CreatedBy int   `json:"created_by"`
+	CreatedAt int64 `json:"created_at"`
+	UpdatedAt int64 `json:"updated_at"`
 }
 
 func (monitor ChannelStatusMonitor) CacheEnabled() bool {
@@ -87,12 +93,46 @@ func SaveChannelStatusMonitor(monitor *ChannelStatusMonitor) error {
 	}
 	result := DB.Model(&ChannelStatusMonitor{}).Where("id = ?", monitor.Id).
 		Select("group_name", "public_name", "name_color", "public_enabled", "cache_hit_threshold",
-			"cache_compensation", "cache_display_cap", "updated_at").
+			"cache_compensation", "cache_display_cap", "first_token_compensation_ms", "first_token_floor_ms", "updated_at").
 		Updates(monitor)
 	if result.Error == nil && result.RowsAffected == 0 {
 		return ErrChannelStatusMonitorNotFound
 	}
 	return result.Error
+}
+
+// SetChannelStatusOrder replaces the full order atomically. A stale editor
+// must not drop monitors added by another admin. An empty list restores pricing.
+func SetChannelStatusOrder(ids []int) error {
+	positions := make(map[int]int, len(ids))
+	for i, id := range ids {
+		if id <= 0 || positions[id] != 0 {
+			return ErrChannelStatusOrderChanged
+		}
+		positions[id] = i + 1
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var monitors []ChannelStatusMonitor
+		if err := lockForUpdate(tx).Select("id", "sort_order").Order("id ASC").Find(&monitors).Error; err != nil {
+			return err
+		}
+		if len(ids) > 0 && len(monitors) != len(ids) {
+			return ErrChannelStatusOrderChanged
+		}
+		for _, monitor := range monitors {
+			position := positions[monitor.Id]
+			if len(ids) > 0 && position == 0 {
+				return ErrChannelStatusOrderChanged
+			}
+			if position == monitor.SortOrder {
+				continue
+			}
+			if err := tx.Model(&ChannelStatusMonitor{}).Where("id = ?", monitor.Id).UpdateColumn("sort_order", position).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func DeleteChannelStatusMonitor(id int) error {
@@ -125,25 +165,36 @@ func CountChannelStatusSuccesses(groups []string, start, end int64) ([]ChannelSt
 	return rows, err
 }
 
-// StreamChannelStatusCacheTokens reads one bucket without retaining its raw log metadata.
-func StreamChannelStatusCacheTokens(groups []string, start, end int64, visit func(group, modelName string, read, input int64)) error {
-	rows, err := LOG_DB.Model(&Log{}).
-		Select(logGroupCol+", COALESCE(model_name, ''), COALESCE(prompt_tokens, 0), COALESCE(other, '')").
+// StreamChannelStatusUsage reads cache tokens and first-token latency in one
+// pass. Groups without cache statistics only need their streaming calls.
+func StreamChannelStatusUsage(groups, cacheGroups []string, start, end int64, visit func(group, modelName string, read, input int64, firstTokenMs float64)) error {
+	query := LOG_DB.Model(&Log{}).
+		Select(logGroupCol+", COALESCE(model_name, ''), COALESCE(prompt_tokens, 0), is_stream, COALESCE(other, '')").
 		Where("created_at >= ? AND created_at < ? AND type = ?", start, end, LogTypeConsume).
-		Where(logGroupCol+" IN ?", groups).
-		Rows()
+		Where(logGroupCol+" IN ?", groups)
+	if len(cacheGroups) == 0 {
+		query = query.Where("is_stream = ?", true)
+	} else if len(cacheGroups) < len(groups) {
+		query = query.Where("(is_stream = ? OR "+logGroupCol+" IN ?)", true, cacheGroups)
+	}
+	rows, err := query.Rows()
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	var group, modelName, other string
 	var promptTokens int
+	var stream sql.NullBool
 	for rows.Next() {
-		if err := rows.Scan(&group, &modelName, &promptTokens, &other); err != nil {
+		if err := rows.Scan(&group, &modelName, &promptTokens, &stream, &other); err != nil {
 			return err
 		}
-		if read, input := logCacheTokenCounts(promptTokens, other); input > 0 {
-			visit(group, modelName, read, input)
+		read, input, first := logChannelUsage(promptTokens, other)
+		if !stream.Bool {
+			first = 0
+		}
+		if input > 0 || first > 0 {
+			visit(group, modelName, read, input, first)
 		}
 	}
 	return rows.Err()

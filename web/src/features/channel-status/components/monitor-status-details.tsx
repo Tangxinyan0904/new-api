@@ -47,12 +47,12 @@ import { cn } from '@/lib/utils'
 import { channelStatusQueryKeys, getChannelStatusDetail } from '../api'
 import { rateBarClass, rateTextClass, rateColorStyle } from '../lib/rate-color'
 import {
-  formatAverageDuration,
+  formatFirstTokenTime,
   formatCacheTokenSummary,
 } from '../lib/status-format'
 import type { ChannelModelStatus, ChannelStatusItem } from '../types'
 import { MonitorBrand } from './monitor-brand'
-import { MonitorRates } from './monitor-rates'
+import { FirstTokenMetric, MonitorRates } from './monitor-rates'
 import { ChannelStatusIndicator } from './status-summary'
 
 function LoggedCacheUsage({
@@ -114,10 +114,7 @@ function ModelRow(props: { model: ChannelModelStatus; showCache: boolean }) {
             {formatNumber(m.success_count)} / {formatNumber(m.failure_count)}
           </b>
         </span>
-        <span>
-          {t('Average duration')}{' '}
-          <b>{formatAverageDuration(m.average_duration_ms)}</b>
-        </span>
+        <FirstTokenMetric timing={m} detail />
       </div>
       {props.showCache ? (
         <div className='space-y-1'>
@@ -172,7 +169,7 @@ function DetailsLoading() {
 
 export function MonitorStatusDetails(props: {
   monitorId: number | null
-  onCacheSettings?: (monitor: ChannelStatusItem) => void
+  onMetricSettings?: (monitor: ChannelStatusItem) => void
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
@@ -246,27 +243,25 @@ export function MonitorStatusDetails(props: {
                 ) : null}
                 <div className='grid grid-cols-2 gap-2 border-t border-dashed py-3 text-xs text-slate-600 tabular-nums sm:flex sm:flex-wrap sm:justify-between sm:text-[13px] dark:text-slate-300 [&_b]:font-semibold [&_b]:text-slate-800 dark:[&_b]:text-slate-100'>
                   <span>
-                    {t('Total requests')}{' '}
-                    <b>
-                      {formatNumber(
-                        monitor.success_count + monitor.failure_count
-                      )}
-                    </b>
-                  </span>
-                  <span>
                     {t('Success')} <b>{formatNumber(monitor.success_count)}</b>
                   </span>
                   <span>
                     {t('Failed')} <b>{formatNumber(monitor.failure_count)}</b>
                   </span>
-                  {monitor.cache_enabled ? (
-                    <span>
-                      {t('Average duration')}{' '}
-                      <b>
-                        {formatAverageDuration(monitor.average_duration_ms)}
-                      </b>
-                    </span>
-                  ) : null}
+                  {monitor.average_first_token_ms != null && (
+                    <>
+                      <span>
+                        {t('Streaming samples')}{' '}
+                        <b>{formatNumber(monitor.first_token_samples)}</b>
+                      </span>
+                      <span>
+                        {t('Measured first token')}{' '}
+                        <b>
+                          {formatFirstTokenTime(monitor.average_first_token_ms)}
+                        </b>
+                      </span>
+                    </>
+                  )}
                 </div>
               </section>
               <div className='mt-4 flex flex-wrap items-center justify-between gap-2'>
@@ -276,16 +271,16 @@ export function MonitorStatusDetails(props: {
                     {formatNumber(detailQuery.data.models.length)}
                   </span>
                 </h3>
-                {props.onCacheSettings && monitor.group !== undefined ? (
+                {props.onMetricSettings && monitor.group !== undefined ? (
                   <Button
                     type='button'
                     size='sm'
                     variant='ghost'
                     className='text-sky-700 dark:text-sky-300'
-                    onClick={() => props.onCacheSettings?.(monitor)}
+                    onClick={() => props.onMetricSettings?.(monitor)}
                   >
                     <Settings2 aria-hidden />
-                    {t('Cache settings')}
+                    {t('Metric settings')}
                   </Button>
                 ) : null}
               </div>

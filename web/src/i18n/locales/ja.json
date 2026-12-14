@@ -8752,6 +8752,21 @@
     "Cache hit rate is cached input tokens divided by total input tokens.": "キャッシュヒット率は、キャッシュから読み込んだトークンの合計を総入力トークン数で割った値です。",
     "Logged cache hit rate": "実測ヒット率",
     "Model cache hit rates include the group adjustment.": "各モデルのキャッシュヒット率にはグループの補正が反映されています。",
-    "Show cache hit rate": "キャッシュヒット率を表示"
+    "Show cache hit rate": "キャッシュヒット率を表示",
+    "Average first token": "平均初動時間",
+    "Card order": "カードの並び順",
+    "Displayed time": "表示時間",
+    "Drag cards or use the arrows. The saved order applies to all categories.": "ドラッグまたは矢印で並べ替えます。保存した順序は全カテゴリに適用されます。",
+    "Enter a non-negative time in seconds with up to three decimal places.": "秒数は 0 以上、小数点以下 3 桁以内で入力してください。",
+    "First-token compensation": "初動時間の補正",
+    "Lowest multiplier first": "倍率の低い順",
+    "Measured first token": "初動時間の実測値",
+    "Metric settings": "指標の設定",
+    "Minimum first-token time": "初動時間の下限",
+    "No first-token samples in the last hour.": "直近 1 時間に最初のトークンまでの有効な測定値がありません。",
+    "Sort by price": "価格順",
+    "Streaming samples": "ストリーム標本数",
+    "Subtract from the average of successful streams. Times already below the minimum stay unchanged.": "成功したストリームの平均初動時間から下限まで差し引きます。実測値がすでに下限未満ならそのまま表示します。",
+    "The monitor list changed. Refresh and try again.": "監視リストが変更されました。再読み込みしてやり直してください。"
   }
 }

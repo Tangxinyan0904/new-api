@@ -8752,6 +8752,21 @@
     "Cache hit rate is cached input tokens divided by total input tokens.": "Le taux de cache correspond au nombre de tokens lus en cache divisé par le total des tokens d’entrée.",
     "Logged cache hit rate": "Taux mesuré",
     "Model cache hit rates include the group adjustment.": "Les taux de cache des modèles tiennent compte des réglages du groupe.",
-    "Show cache hit rate": "Afficher le taux de cache"
+    "Show cache hit rate": "Afficher le taux de cache",
+    "Average first token": "Délai moyen",
+    "Card order": "Ordre des cartes",
+    "Displayed time": "Délai affiché",
+    "Drag cards or use the arrows. The saved order applies to all categories.": "Glissez les cartes ou utilisez les flèches. L’ordre enregistré s’applique à toutes les catégories.",
+    "Enter a non-negative time in seconds with up to three decimal places.": "Saisissez une durée positive ou nulle en secondes, avec trois décimales maximum.",
+    "First-token compensation": "Réduction du délai initial",
+    "Lowest multiplier first": "Multiplicateur croissant",
+    "Measured first token": "Délai initial mesuré",
+    "Metric settings": "Réglage des indicateurs",
+    "Minimum first-token time": "Délai initial minimum",
+    "No first-token samples in the last hour.": "Aucune mesure du premier token sur la dernière heure.",
+    "Sort by price": "Trier par prix",
+    "Streaming samples": "Flux mesurés",
+    "Subtract from the average of successful streams. Times already below the minimum stay unchanged.": "Réduit le délai moyen avant le premier token des flux réussis, sans passer sous le minimum. Les mesures déjà plus rapides restent inchangées.",
+    "The monitor list changed. Refresh and try again.": "La liste des moniteurs a changé. Actualisez et réessayez."
   }
 }

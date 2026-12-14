@@ -114,14 +114,17 @@ func (o *LogOther) InputTokens(promptTokens int) int {
 	return promptTokens + o.CacheTokens() + cacheWriteTokens
 }
 
-// logCacheTokenCounts uses the usage log's input semantics. Keep whole tokens
+// logChannelUsage uses the usage log's input semantics. Keep whole tokens
 // until aggregation, and never let one malformed cache read cover other calls.
-func logCacheTokenCounts(promptTokens int, otherJSON string) (read, input int64) {
+func logChannelUsage(promptTokens int, otherJSON string) (read, input int64, firstTokenMs float64) {
 	promptTokens = max(0, promptTokens)
 	if otherJSON == "" {
-		return 0, int64(promptTokens)
+		return 0, int64(promptTokens), 0
 	}
-	type cacheFields struct {
+	type usageFields struct {
+		// Some historical logs lack a numeric frt. Invalid latency must not
+		// discard the cache counters on the same request.
+		FirstTokenMs          any    `json:"frt"`
 		CacheTokens           int    `json:"cache_tokens"`
 		CacheWriteTokens      *int   `json:"cache_write_tokens"`
 		CacheCreationTokens   int    `json:"cache_creation_tokens"`
@@ -130,15 +133,16 @@ func logCacheTokenCounts(promptTokens int, otherJSON string) (read, input int64)
 		UsageSemantic         string `json:"usage_semantic"`
 		Claude                bool   `json:"claude"`
 	}
-	var stored cacheFields
+	var stored usageFields
 	if common.UnmarshalJsonStr(otherJSON, &stored) != nil {
-		return 0, int64(promptTokens)
+		return 0, int64(promptTokens), 0
 	}
+	firstTokenMs, _ = stored.FirstTokenMs.(float64)
 	cached := max(0, stored.CacheTokens)
 	// Most logs already report total input. Avoid rebuilding their metadata
 	// for every row in the monitored time window.
 	if !promptExcludesCachedInput(stored.UsageSemantic, stored.Claude) {
-		return int64(min(cached, promptTokens)), int64(promptTokens)
+		return int64(min(cached, promptTokens)), int64(promptTokens), firstTokenMs
 	}
 	other := LogOther{public: map[string]any{
 		"usage_semantic":        stored.UsageSemantic,
@@ -156,7 +160,7 @@ func logCacheTokenCounts(promptTokens int, otherJSON string) (read, input int64)
 		other.public["cache_creation_tokens_1h"] = max(0, *stored.CacheCreationTokens1h)
 	}
 	input = int64(max(0, other.InputTokens(promptTokens)))
-	return min(input, int64(cached)), input
+	return min(input, int64(cached)), input, firstTokenMs
 }
 
 // setContent stores structured content under content_parts, which the web

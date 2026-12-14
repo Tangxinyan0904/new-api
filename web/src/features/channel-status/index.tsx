@@ -21,6 +21,7 @@ import {
   Activity,
   CircleAlert,
   Loader2,
+  ListOrdered,
   Info,
   Plus,
   RefreshCw,
@@ -58,21 +59,25 @@ import {
   deleteChannelStatusMonitor,
   getChannelStatus,
 } from './api'
-import { CacheSettingsDialog } from './components/cache-settings-dialog'
+import { MetricSettingsDialog } from './components/metric-settings-dialog'
 import { MonitorFormDialog } from './components/monitor-form-dialog'
+import { MonitorOrderDialog } from './components/monitor-order-dialog'
 import { MonitorStatusCard } from './components/monitor-status-card'
 import { MonitorStatusDetails } from './components/monitor-status-details'
 import { StatusSummary } from './components/status-summary'
 import { useChannelStatusRefresh } from './hooks/use-channel-status-refresh'
 import type { ChannelStatusItem } from './types'
 
+const monitorGrid =
+  'grid min-w-0 grid-cols-1 gap-3.5 pe-1 pb-1.5 @min-[43rem]/status:grid-cols-2 @min-[65rem]/status:grid-cols-3 @min-[88rem]/status:grid-cols-4'
+
 function ChannelStatusLoading() {
   return (
     <div className='@container/status space-y-4'>
-      <Skeleton className='h-24 w-full' />
-      <div className='grid gap-5 @min-[46rem]/status:grid-cols-2 @min-[69rem]/status:grid-cols-3'>
-        {Array.from({ length: 3 }, (_, index) => (
-          <Skeleton key={index} className='h-[15.5rem] w-full' />
+      <Skeleton className='h-8 w-full' />
+      <div className={monitorGrid}>
+        {Array.from({ length: 4 }, (_, index) => (
+          <Skeleton key={index} className='h-[12.5rem] w-full' />
         ))}
       </div>
     </div>
@@ -157,8 +162,9 @@ export function ChannelStatus() {
     null
   )
   const [filter, setFilter] = useState<GroupCategoryFilterValue>('All')
-  const [cacheMonitorId, setCacheMonitorId] = useState<number | null>(null)
+  const [metricMonitorId, setMetricMonitorId] = useState<number | null>(null)
   const [formOpen, setFormOpen] = useState(false)
+  const [orderOpen, setOrderOpen] = useState(false)
   const [editingMonitor, setEditingMonitor] =
     useState<ChannelStatusItem | null>(null)
   const [deletingMonitor, setDeletingMonitor] =
@@ -191,8 +197,8 @@ export function ChannelStatus() {
     setSelectedMonitorId(monitor.id)
   }, [])
 
-  const openCacheSettings = (monitor: ChannelStatusItem) => {
-    setCacheMonitorId(monitor.id)
+  const openMetricSettings = (monitor: ChannelStatusItem) => {
+    setMetricMonitorId(monitor.id)
   }
 
   const openForm = (monitor: ChannelStatusItem | null) => {
@@ -235,10 +241,28 @@ export function ChannelStatus() {
             isFetching={statusQuery.isFetching}
             onRefresh={refreshAll}
           />
+          {canManage &&
+            (items.length > 1 || statusQuery.data?.custom_order) && (
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                onClick={() => setOrderOpen(true)}
+              >
+                <ListOrdered data-icon='inline-start' aria-hidden />
+                {t('Card order')}
+              </Button>
+            )}
           {canManage ? (
-            <Button type='button' size='sm' onClick={() => openForm(null)}>
+            <Button
+              type='button'
+              size='sm'
+              title={t('Add monitor')}
+              className='max-sm:size-8 max-sm:px-0'
+              onClick={() => openForm(null)}
+            >
               <Plus data-icon='inline-start' aria-hidden='true' />
-              {t('Add monitor')}
+              <span className='max-sm:sr-only'>{t('Add monitor')}</span>
             </Button>
           ) : null}
         </SectionPageLayout.Actions>
@@ -292,15 +316,15 @@ export function ChannelStatus() {
                   </EmptyHeader>
                 </Empty>
               ) : (
-                <div className='grid min-w-0 grid-cols-1 gap-5 pe-1 pb-1.5 @min-[46rem]/status:grid-cols-2 @min-[69rem]/status:grid-cols-3'>
+                <div className={monitorGrid}>
                   {visible.map((monitor) => (
                     <MonitorStatusCard
                       key={monitor.id}
                       monitor={monitor}
                       bucketSeconds={statusQuery.data.bucket_seconds}
                       onSelect={handleMonitorSelect}
-                      onCacheSettings={
-                        canManage ? openCacheSettings : undefined
+                      onMetricSettings={
+                        canManage ? openMetricSettings : undefined
                       }
                       onEdit={canManage ? openForm : undefined}
                       onDelete={canManage ? setDeletingMonitor : undefined}
@@ -324,9 +348,16 @@ export function ChannelStatus() {
         </SectionPageLayout.Content>
       </SectionPageLayout>
 
+      {canManage && orderOpen && (
+        <MonitorOrderDialog
+          items={items}
+          customOrder={statusQuery.data?.custom_order ?? false}
+          onOpenChange={setOrderOpen}
+        />
+      )}
       <MonitorStatusDetails
         monitorId={selectedMonitorId}
-        onCacheSettings={canManage ? openCacheSettings : undefined}
+        onMetricSettings={canManage ? openMetricSettings : undefined}
         open={selectedMonitorId !== null}
         onOpenChange={(open) => {
           if (!open) setSelectedMonitorId(null)
@@ -334,10 +365,10 @@ export function ChannelStatus() {
       />
       {canManage ? (
         <>
-          <CacheSettingsDialog
-            monitor={items.find((item) => item.id === cacheMonitorId) ?? null}
+          <MetricSettingsDialog
+            monitor={items.find((item) => item.id === metricMonitorId) ?? null}
             onOpenChange={(open) => {
-              if (!open) setCacheMonitorId(null)
+              if (!open) setMetricMonitorId(null)
             }}
           />
           <MonitorFormDialog

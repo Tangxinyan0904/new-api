@@ -24,7 +24,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 
 import type { ChannelStatusItem } from '../../types'
-import { CacheSettingsDialog } from '../cache-settings-dialog'
+import { MetricSettingsDialog } from '../metric-settings-dialog'
 import { MonitorFormDialog } from '../monitor-form-dialog'
 
 const existing: ChannelStatusItem = {
@@ -38,6 +38,9 @@ const existing: ChannelStatusItem = {
   success_count: 1,
   failure_count: 0,
   average_duration_ms: 1000,
+  average_first_token_ms: 1800,
+  display_first_token_ms: 1800,
+  first_token_samples: 3,
   cache_enabled: false,
   cache_hit_rate: null,
   cache_display_rate: null,
@@ -46,7 +49,7 @@ const existing: ChannelStatusItem = {
   timeline: [],
 }
 
-function renderDialog(monitor: ChannelStatusItem | null, cacheOnly = false) {
+function renderDialog(monitor: ChannelStatusItem | null, metricsOnly = false) {
   vi.spyOn(api, 'get').mockResolvedValue({
     data: { success: true, data: ['default', 'vip'] },
   })
@@ -59,8 +62,8 @@ function renderDialog(monitor: ChannelStatusItem | null, cacheOnly = false) {
   })
   const dialog = (current: ChannelStatusItem | null) => (
     <QueryClientProvider client={client}>
-      {cacheOnly ? (
-        <CacheSettingsDialog monitor={current} onOpenChange={onOpenChange} />
+      {metricsOnly ? (
+        <MetricSettingsDialog monitor={current} onOpenChange={onOpenChange} />
       ) : (
         <MonitorFormDialog open monitor={current} onOpenChange={onOpenChange} />
       )}
@@ -101,6 +104,8 @@ describe('MonitorFormDialog', () => {
         cache_enabled: false,
         cache_compensation: 0,
         cache_display_cap: 100,
+        first_token_compensation_ms: 0,
+        first_token_floor_ms: 0,
       },
       expect.anything()
     )
@@ -137,6 +142,8 @@ describe('MonitorFormDialog', () => {
           cache_enabled: false,
           cache_compensation: 2.25,
           cache_display_cap: 0,
+          first_token_compensation_ms: 0,
+          first_token_floor_ms: 0,
         },
         expect.anything()
       )
@@ -214,7 +221,7 @@ describe('MonitorFormDialog', () => {
   })
 })
 
-describe('CacheSettingsDialog', () => {
+describe('MetricSettingsDialog', () => {
   const active = {
     ...existing,
     name_color: '#123ABC',
@@ -232,7 +239,7 @@ describe('CacheSettingsDialog', () => {
     const user = userEvent.setup()
     const { save, onOpenChange } = renderDialog(active, true)
     expect(
-      screen.getByRole('dialog', { name: /VIP lane.*Cache settings/ })
+      screen.getByRole('dialog', { name: /VIP lane.*Metric settings/ })
     ).toBeVisible()
     const logged = screen.getByText('80%')
     const adjusted = screen.getByText('85%')
@@ -266,6 +273,8 @@ describe('CacheSettingsDialog', () => {
         cache_enabled: true,
         cache_compensation: 5,
         cache_display_cap: 51.75,
+        first_token_compensation_ms: 0,
+        first_token_floor_ms: 0,
       },
       expect.anything()
     )
@@ -307,6 +316,78 @@ describe('CacheSettingsDialog', () => {
     expect(screen.getByText(/800,000,000 of 1,000,000,000/)).toHaveClass(
       '[overflow-wrap:anywhere]'
     )
+  })
+
+  it('previews and saves first-token seconds with cache statistics off', async () => {
+    const user = userEvent.setup()
+    const { save, refresh } = renderDialog(existing, true)
+    const compensation = screen.getByLabelText('First-token compensation')
+    const floor = screen.getByLabelText('Minimum first-token time')
+    expect(compensation).toBeEnabled()
+    await user.clear(compensation)
+    await user.type(compensation, '0.625')
+    await user.clear(floor)
+    await user.type(floor, '1.3')
+    expect(screen.getByText('1.3s')).toBeVisible()
+    refresh({
+      ...existing,
+      average_first_token_ms: 800,
+      display_first_token_ms: 800,
+    })
+    expect(screen.getAllByText('0.8s')).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        '/api/channel-monitor/17',
+        expect.objectContaining({
+          cache_enabled: false,
+          first_token_compensation_ms: 625,
+          first_token_floor_ms: 1300,
+        }),
+        expect.anything()
+      )
+    )
+  })
+
+  it('keeps saved first-token settings during an unrelated monitor edit', async () => {
+    const user = userEvent.setup()
+    const { save } = renderDialog({
+      ...existing,
+      first_token_compensation_ms: 550,
+      first_token_floor_ms: 1200,
+    })
+    expect(screen.getByLabelText('First-token compensation')).toHaveValue(
+      '0.55'
+    )
+    expect(screen.getByLabelText('Minimum first-token time')).toHaveValue('1.2')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        '/api/channel-monitor/17',
+        expect.objectContaining({
+          first_token_compensation_ms: 550,
+          first_token_floor_ms: 1200,
+        }),
+        expect.anything()
+      )
+    )
+  })
+
+  it('does not invent a first-token time without streaming samples', () => {
+    renderDialog(
+      {
+        ...existing,
+        average_first_token_ms: null,
+        display_first_token_ms: null,
+        first_token_samples: 0,
+        first_token_floor_ms: 1500,
+      },
+      true
+    )
+    expect(
+      screen.getByText('No first-token samples in the last hour.')
+    ).toBeVisible()
+    expect(screen.queryByText('1.5s')).toBeNull()
   })
 
   it('discards cancelled edits on reopen', async () => {
@@ -417,6 +498,8 @@ describe('CacheSettingsDialog', () => {
     ['Cache compensation', '0.123'],
     ['Display cap', '100.01'],
     ['Display cap', 'abc'],
+    ['First-token compensation', '-0.3'],
+    ['Minimum first-token time', '0.0001'],
   ])('prevents saving %s with invalid input %s', async (label, value) => {
     const user = userEvent.setup()
     const { save } = renderDialog(active, true)

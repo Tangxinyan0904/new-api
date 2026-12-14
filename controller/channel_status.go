@@ -44,17 +44,21 @@ type channelStatusTimelinePoint struct {
 }
 
 type channelStatusItem struct {
-	Id            int    `json:"id"`
-	PublicName    string `json:"public_name"`
-	NameColor     string `json:"name_color"`
-	GroupCategory string `json:"group_category"`
-	// Group is only sent to staff.
-	Group             string   `json:"group,omitempty"`
-	CacheCompensation *float64 `json:"cache_compensation,omitempty"`
-	CacheDisplayCap   *float64 `json:"cache_display_cap,omitempty"`
-	PublicEnabled     bool     `json:"public_enabled"`
+	Id                 int      `json:"id"`
+	PublicName         string   `json:"public_name"`
+	NameColor          string   `json:"name_color"`
+	GroupCategory      string   `json:"group_category"`
+	GroupRatio         *float64 `json:"group_ratio,omitempty"`
+	OriginalGroupRatio *float64 `json:"original_group_ratio,omitempty"`
+	// The group and the adjustment settings are only sent to staff.
+	FirstTokenCompensationMs *int64   `json:"first_token_compensation_ms,omitempty"`
+	FirstTokenFloorMs        *int64   `json:"first_token_floor_ms,omitempty"`
+	Group                    string   `json:"group,omitempty"`
+	CacheCompensation        *float64 `json:"cache_compensation,omitempty"`
+	CacheDisplayCap          *float64 `json:"cache_display_cap,omitempty"`
+	PublicEnabled            bool     `json:"public_enabled"`
 	service.ChannelStatusFigures
-	service.ChannelStatusCacheFigures
+	service.ChannelStatusMetrics
 	Timeline []channelStatusTimelinePoint `json:"timeline"`
 	// Older consoles require these fields. Leave their request-based rate
 	// unavailable so they never label the new token rate as a request share.
@@ -67,7 +71,7 @@ type channelStatusItem struct {
 type channelStatusModel struct {
 	Model string `json:"model"`
 	service.ChannelStatusFigures
-	service.ChannelStatusCacheFigures
+	service.ChannelStatusMetrics
 }
 
 type channelStatusResponse struct {
@@ -75,6 +79,7 @@ type channelStatusResponse struct {
 	WindowStart   int64               `json:"window_start"`
 	BucketSeconds int                 `json:"bucket_seconds"`
 	Counts        channelStatusCounts `json:"counts"`
+	CustomOrder   bool                `json:"custom_order,omitempty"`
 	Items         []channelStatusItem `json:"items"`
 }
 
@@ -109,24 +114,61 @@ func channelStatusGroupCategory(group string) string {
 	}
 }
 
+// Only the viewer's prices are sent to the console. Public aliases never
+// expose their internal names, including when a special multiplier applies.
+func channelStatusPrices(c *gin.Context, staff bool) (map[string]float64, map[string]float64) {
+	if staff {
+		return ratio_setting.GetGroupRatioCopy(), nil
+	}
+	userGroup := c.GetString("user_group")
+	return ratio_setting.GetVisibleGroupRatios(userGroup, service.GetUserUsableGroups(userGroup))
+}
+
+// Manually placed cards come first. New monitors follow in price order, with
+// unpriced groups last and creation order as the tie breaker.
+func sortChannelMonitors(monitors []model.ChannelStatusMonitor, ratios map[string]float64) {
+	slices.SortStableFunc(monitors, func(a, b model.ChannelStatusMonitor) int {
+		if a.SortOrder != b.SortOrder {
+			if a.SortOrder == 0 {
+				return 1
+			}
+			if b.SortOrder == 0 {
+				return -1
+			}
+			return cmp.Compare(a.SortOrder, b.SortOrder)
+		}
+		x, ok := ratios[a.Group]
+		if !ok {
+			x = math.Inf(1)
+		}
+		y, ok := ratios[b.Group]
+		if !ok {
+			y = math.Inf(1)
+		}
+		return cmp.Compare(x, y)
+	})
+}
+
 func channelStatusItemOf(monitor model.ChannelStatusMonitor, snapshot *service.ChannelStatusSnapshot, staff bool) channelStatusItem {
 	stats := snapshot.Groups[monitor.Group]
 	if stats == nil {
 		stats = &service.ChannelStatusGroupStats{}
 	}
 	item := channelStatusItem{
-		Id:                        monitor.Id,
-		PublicName:                monitor.PublicName,
-		NameColor:                 monitor.NameColor,
-		GroupCategory:             channelStatusGroupCategory(monitor.Group),
-		PublicEnabled:             monitor.PublicEnabled,
-		ChannelStatusFigures:      service.ChannelStatusFiguresOf(stats.Total),
-		ChannelStatusCacheFigures: service.ChannelStatusCacheFiguresOf(stats.Cache, monitor),
-		CacheHitThreshold:         monitor.CacheHitThreshold,
-		Timeline:                  make([]channelStatusTimelinePoint, 0, len(stats.Buckets)),
+		Id:                   monitor.Id,
+		PublicName:           monitor.PublicName,
+		NameColor:            monitor.NameColor,
+		GroupCategory:        channelStatusGroupCategory(monitor.Group),
+		PublicEnabled:        monitor.PublicEnabled,
+		ChannelStatusFigures: service.ChannelStatusFiguresOf(stats.Total),
+		ChannelStatusMetrics: service.ChannelStatusMetricsOf(stats.Usage, monitor),
+		CacheHitThreshold:    monitor.CacheHitThreshold,
+		Timeline:             make([]channelStatusTimelinePoint, 0, len(stats.Buckets)),
 	}
 	if staff {
 		item.Group = monitor.Group
+		item.FirstTokenCompensationMs = &monitor.FirstTokenCompensationMs
+		item.FirstTokenFloorMs = &monitor.FirstTokenFloorMs
 		item.CacheCompensation = &monitor.CacheCompensation
 		item.CacheDisplayCap = new(monitor.EffectiveCacheDisplayCap())
 	}
@@ -152,7 +194,10 @@ func GetChannelStatus(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	ratios, originals := channelStatusPrices(c, staff)
+	sortChannelMonitors(monitors, ratios)
 	response := channelStatusResponse{
+		CustomOrder:   staff && len(monitors) > 0 && monitors[0].SortOrder > 0,
 		LastUpdatedAt: snapshot.UpdatedAt,
 		WindowStart:   snapshot.WindowStart,
 		BucketSeconds: service.ChannelStatusBucketSeconds,
@@ -160,10 +205,20 @@ func GetChannelStatus(c *gin.Context) {
 	}
 	for _, monitor := range monitors {
 		item := channelStatusItemOf(monitor, snapshot, staff)
+		item.setPrice(monitor.Group, ratios, originals)
 		response.Counts.add(item.Status)
 		response.Items = append(response.Items, item)
 	}
 	common.ApiSuccess(c, response)
+}
+
+func (item *channelStatusItem) setPrice(group string, ratios, originals map[string]float64) {
+	if ratio, ok := ratios[group]; ok {
+		item.GroupRatio = &ratio
+	}
+	if ratio, ok := originals[group]; ok {
+		item.OriginalGroupRatio = &ratio
+	}
 }
 
 // GetChannelStatusDetail returns one monitor with its models, busiest first.
@@ -187,9 +242,9 @@ func GetChannelStatusDetail(c *gin.Context) {
 	if stats := snapshot.Groups[monitor.Group]; stats != nil {
 		for name, tally := range stats.Models {
 			models = append(models, channelStatusModel{
-				Model:                     name,
-				ChannelStatusFigures:      service.ChannelStatusFiguresOf(*tally),
-				ChannelStatusCacheFigures: service.ChannelStatusCacheFiguresOf(stats.ModelCache[name], *monitor),
+				Model:                name,
+				ChannelStatusFigures: service.ChannelStatusFiguresOf(*tally),
+				ChannelStatusMetrics: service.ChannelStatusMetricsOf(stats.ModelUsage[name], *monitor),
 			})
 		}
 	}
@@ -199,9 +254,12 @@ func GetChannelStatusDetail(c *gin.Context) {
 			cmp.Compare(a.Model, b.Model),
 		)
 	})
+	ratios, originals := channelStatusPrices(c, staff)
+	item := channelStatusItemOf(*monitor, snapshot, staff)
+	item.setPrice(monitor.Group, ratios, originals)
 	common.ApiSuccess(c, gin.H{
 		"last_updated_at": snapshot.UpdatedAt,
-		"monitor":         channelStatusItemOf(*monitor, snapshot, staff),
+		"monitor":         item,
 		"models":          models,
 	})
 }
@@ -227,6 +285,7 @@ func GetChannelStatusPublicSummary(c *gin.Context) {
 		SuccessRate *float64 `json:"success_rate"`
 	}
 	counts := channelStatusCounts{}
+	sortChannelMonitors(monitors, ratio_setting.GetGroupRatioCopy())
 	items := make([]publicMonitor, 0, len(monitors))
 	for _, monitor := range monitors {
 		item := channelStatusItemOf(monitor, snapshot, false)
@@ -249,14 +308,16 @@ func GetChannelStatusPublicSummary(c *gin.Context) {
 // channelStatusMonitorFromRequest reads and validates a monitor from the body.
 func channelStatusMonitorFromRequest(c *gin.Context, id int) (*model.ChannelStatusMonitor, bool) {
 	var request struct {
-		Group             string   `json:"group"`
-		PublicName        string   `json:"public_name"`
-		NameColor         string   `json:"name_color"`
-		PublicEnabled     bool     `json:"public_enabled"`
-		CacheEnabled      *bool    `json:"cache_enabled"`
-		CacheHitThreshold int      `json:"cache_hit_threshold"`
-		CacheCompensation *float64 `json:"cache_compensation"`
-		CacheDisplayCap   *float64 `json:"cache_display_cap"`
+		Group                    string   `json:"group"`
+		PublicName               string   `json:"public_name"`
+		NameColor                string   `json:"name_color"`
+		PublicEnabled            bool     `json:"public_enabled"`
+		CacheEnabled             *bool    `json:"cache_enabled"`
+		CacheHitThreshold        int      `json:"cache_hit_threshold"`
+		CacheCompensation        *float64 `json:"cache_compensation"`
+		CacheDisplayCap          *float64 `json:"cache_display_cap"`
+		FirstTokenCompensationMs *int64   `json:"first_token_compensation_ms"`
+		FirstTokenFloorMs        *int64   `json:"first_token_floor_ms"`
 	}
 	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
 		common.ApiErrorT(c, "Invalid parameters")
@@ -293,6 +354,13 @@ func channelStatusMonitorFromRequest(c *gin.Context, id int) (*model.ChannelStat
 			return nil, false
 		}
 	}
+	const maxSafeMilliseconds = 1<<53 - 1 // Console fields round-trip through JavaScript numbers.
+	for _, ms := range []*int64{request.FirstTokenCompensationMs, request.FirstTokenFloorMs} {
+		if ms != nil && (*ms < 0 || *ms > maxSafeMilliseconds) {
+			common.ApiErrorT(c, "Invalid parameters")
+			return nil, false
+		}
+	}
 	if monitor.Group == "" || !ratio_setting.ContainsGroupRatio(monitor.Group) {
 		common.ApiErrorT(c, "This group does not exist")
 		return nil, false
@@ -317,7 +385,9 @@ func channelStatusMonitorFromRequest(c *gin.Context, id int) (*model.ChannelStat
 	}
 	// Older clients omit these fields. Keep existing display settings when
 	// editing the monitor, including an explicitly configured zero cap.
-	if id != 0 && (request.CacheCompensation == nil || request.CacheDisplayCap == nil) {
+	missingCacheSettings := request.CacheCompensation == nil || request.CacheDisplayCap == nil
+	missingTimingSettings := request.FirstTokenCompensationMs == nil || request.FirstTokenFloorMs == nil
+	if id != 0 && (missingCacheSettings || missingTimingSettings) {
 		existing, err := model.GetChannelStatusMonitor(id, true)
 		if err != nil {
 			common.ApiError(c, err)
@@ -325,12 +395,20 @@ func channelStatusMonitorFromRequest(c *gin.Context, id int) (*model.ChannelStat
 		}
 		monitor.CacheCompensation = existing.CacheCompensation
 		monitor.CacheDisplayCap = new(existing.EffectiveCacheDisplayCap())
+		monitor.FirstTokenCompensationMs = existing.FirstTokenCompensationMs
+		monitor.FirstTokenFloorMs = existing.FirstTokenFloorMs
 	}
 	if request.CacheCompensation != nil {
 		monitor.CacheCompensation = *request.CacheCompensation
 	}
 	if request.CacheDisplayCap != nil {
 		monitor.CacheDisplayCap = request.CacheDisplayCap
+	}
+	if request.FirstTokenCompensationMs != nil {
+		monitor.FirstTokenCompensationMs = *request.FirstTokenCompensationMs
+	}
+	if request.FirstTokenFloorMs != nil {
+		monitor.FirstTokenFloorMs = *request.FirstTokenFloorMs
 	}
 	return monitor, true
 }
@@ -364,6 +442,22 @@ func saveChannelStatusMonitor(c *gin.Context, id int) {
 		*model.ChannelStatusMonitor
 		CacheEnabled bool `json:"cache_enabled"`
 	}{monitor, monitor.CacheEnabled()})
+}
+
+func UpdateChannelStatusOrder(c *gin.Context) {
+	var request struct {
+		Ids []int `json:"ids"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &request); err != nil || request.Ids == nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if err := model.SetChannelStatusOrder(request.Ids); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	// Lists read order directly. No need to rebuild the shared log snapshot.
+	common.ApiSuccess(c, nil)
 }
 
 func DeleteChannelStatusMonitor(c *gin.Context) {

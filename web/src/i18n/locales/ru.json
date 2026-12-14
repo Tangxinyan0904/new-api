@@ -8752,6 +8752,21 @@
     "Cache hit rate is cached input tokens divided by total input tokens.": "Доля попаданий в кэш равна числу токенов, прочитанных из кэша, делённому на общее число входных токенов.",
     "Logged cache hit rate": "По журналам",
     "Model cache hit rates include the group adjustment.": "В долях попаданий в кэш по моделям учтена поправка группы.",
-    "Show cache hit rate": "Показывать долю попаданий в кэш"
+    "Show cache hit rate": "Показывать долю попаданий в кэш",
+    "Average first token": "Среднее до 1-го токена",
+    "Card order": "Порядок карточек",
+    "Displayed time": "Отображаемое время",
+    "Drag cards or use the arrows. The saved order applies to all categories.": "Перетаскивайте карточки или используйте стрелки. Порядок сохраняется для всех категорий.",
+    "Enter a non-negative time in seconds with up to three decimal places.": "Введите неотрицательное время в секундах, не более трёх знаков после запятой.",
+    "First-token compensation": "Вычет из задержки",
+    "Lowest multiplier first": "По возрастанию множителя",
+    "Measured first token": "Замер до 1-го токена",
+    "Metric settings": "Настройки показателей",
+    "Minimum first-token time": "Минимальная задержка",
+    "No first-token samples in the last hour.": "За последний час нет замеров времени до первого токена.",
+    "Sort by price": "По цене",
+    "Streaming samples": "Потоковых замеров",
+    "Subtract from the average of successful streams. Times already below the minimum stay unchanged.": "Вычитается из среднего времени до первого токена успешных потоков до указанного минимума. Если замер уже ниже, он не меняется.",
+    "The monitor list changed. Refresh and try again.": "Список мониторов изменился. Обновите страницу и повторите попытку."
   }
 }

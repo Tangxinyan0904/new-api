@@ -8752,6 +8752,21 @@
     "Cache hit rate is cached input tokens divided by total input tokens.": "Cache hit rate is cached input tokens divided by total input tokens.",
     "Logged cache hit rate": "Logged cache hit rate",
     "Model cache hit rates include the group adjustment.": "Model cache hit rates include the group adjustment.",
-    "Show cache hit rate": "Show cache hit rate"
+    "Show cache hit rate": "Show cache hit rate",
+    "Average first token": "Average first token",
+    "Card order": "Card order",
+    "Displayed time": "Displayed time",
+    "Drag cards or use the arrows. The saved order applies to all categories.": "Drag cards or use the arrows. The saved order applies to all categories.",
+    "Enter a non-negative time in seconds with up to three decimal places.": "Enter a non-negative time in seconds with up to three decimal places.",
+    "First-token compensation": "First-token compensation",
+    "Lowest multiplier first": "Lowest multiplier first",
+    "Measured first token": "Measured first token",
+    "Metric settings": "Metric settings",
+    "Minimum first-token time": "Minimum first-token time",
+    "No first-token samples in the last hour.": "No first-token samples in the last hour.",
+    "Sort by price": "Sort by price",
+    "Streaming samples": "Streaming samples",
+    "Subtract from the average of successful streams. Times already below the minimum stay unchanged.": "Subtract from the average of successful streams. Times already below the minimum stay unchanged.",
+    "The monitor list changed. Refresh and try again.": "The monitor list changed. Refresh and try again."
   }
 }

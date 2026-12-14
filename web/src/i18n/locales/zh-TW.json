@@ -8752,6 +8752,21 @@
     "Cache hit rate is cached input tokens divided by total input tokens.": "快取命中率 = 快取讀取 Token 總數 ÷ 輸入 Token 總數（不含輸出）。",
     "Logged cache hit rate": "原始命中率",
     "Model cache hit rates include the group adjustment.": "各模型的快取命中率已依群組設定調整。",
-    "Show cache hit rate": "顯示快取命中率"
+    "Show cache hit rate": "顯示快取命中率",
+    "Average first token": "平均首字",
+    "Card order": "卡片排序",
+    "Displayed time": "顯示首字",
+    "Drag cards or use the arrows. The saved order applies to all categories.": "拖曳或點擊上下箭頭調整順序，儲存後套用至所有分類。",
+    "Enter a non-negative time in seconds with up to three decimal places.": "請輸入非負秒數，最多保留三位小數。",
+    "First-token compensation": "首字補償",
+    "Lowest multiplier first": "依倍率由低到高",
+    "Measured first token": "實測首字",
+    "Metric settings": "指標設定",
+    "Minimum first-token time": "最低首字",
+    "No first-token samples in the last hour.": "最近 1 小時暫無有效首字樣本。",
+    "Sort by price": "依價格排序",
+    "Streaming samples": "串流樣本",
+    "Subtract from the average of successful streams. Times already below the minimum stay unchanged.": "從成功串流請求的平均首字時間中扣減，最低減至設定值。實測更快時保留實測值。",
+    "The monitor list changed. Refresh and try again.": "監控清單已變更，請重新整理後再試。"
   }
 }
