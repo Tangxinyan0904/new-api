@@ -1331,87 +1331,58 @@ func GetUserSetting(id int, fromDB bool) (settingMap dto.UserSetting, err error)
 	return userBase.GetSetting(), nil
 }
 
-func IncreaseUserQuota(id int, quota int, db bool) (err error) {
+// Keep the legacy flag for callers. Wallet writes are always synchronous.
+func IncreaseUserQuota(id, quota int, _ bool) error {
 	if quota < 0 {
 		return errors.New("quota cannot be negative")
 	}
-	if err := common.ValidateWalletQuota(quota); err != nil {
-		return err
-	}
-	if !db && common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUserQuota, id, quota)
-		gopool.Go(func() {
-			if err := cacheIncrUserQuota(id, int64(quota)); err != nil {
-				common.SysLog(common.LogText("failed to increase user quota: %s", err.Error()))
-			}
-		})
-		return nil
-	}
-	if err := increaseUserQuota(id, quota); err != nil {
-		return err
-	}
-	gopool.Go(func() {
-		if err := cacheIncrUserQuota(id, int64(quota)); err != nil {
-			common.SysLog(common.LogText("failed to increase user quota: %s", err.Error()))
-		}
-	})
-	return nil
+	return DeltaUpdateUserQuota(id, quota)
 }
 
-func increaseUserQuota(id int, quota int) (err error) {
-	result := DB.Model(&User{}).
-		Where("id = ? AND quota <= ?", id, common.MaxWalletQuota-quota).
-		Update("quota", gorm.Expr("quota + ?", quota))
+func DecreaseUserQuota(id, quota int, _ bool) error {
+	if quota < 0 {
+		return errors.New("quota cannot be negative")
+	}
+	return DeltaUpdateUserQuota(id, -quota)
+}
+
+// applyWalletDelta enforces the credit limit in the write itself. The caller
+// invalidates the cached balance only after the surrounding transaction commits.
+func applyWalletDelta(tx *gorm.DB, id, delta int) error {
+	if delta > common.MaxWalletQuota || delta < -common.MaxWalletQuota {
+		return ErrWalletQuotaLimitExceeded
+	}
+	query := tx.Model(&User{}).Where("id = ?", id)
+	if delta > 0 {
+		query = query.Where("quota <= ?", common.MaxWalletQuota-delta)
+	}
+	result := query.Update("quota", gorm.Expr("quota + ?", delta))
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected == 1 {
 		return nil
 	}
-	var count int64
-	if err := DB.Model(&User{}).Where("id = ?", id).Count(&count).Error; err != nil {
-		return err
-	}
-	if count == 0 {
+	if delta < 0 {
 		return gorm.ErrRecordNotFound
+	}
+	if err := tx.Select("id").Take(&User{}, "id = ?", id).Error; err != nil {
+		return err
 	}
 	return ErrWalletQuotaLimitExceeded
 }
 
-func DecreaseUserQuota(id int, quota int, db bool) (err error) {
-	if quota < 0 {
-		return errors.New("quota cannot be negative")
-	}
-	gopool.Go(func() {
-		err := cacheDecrUserQuota(id, int64(quota))
-		if err != nil {
-			common.SysLog(common.LogText("failed to decrease user quota: %s", err.Error()))
-		}
-	})
-	if !db && common.BatchUpdateEnabled {
-		addNewRecord(BatchUpdateTypeUserQuota, id, -quota)
-		return nil
-	}
-	return decreaseUserQuota(id, quota)
-}
-
-func decreaseUserQuota(id int, quota int) (err error) {
-	err = DB.Model(&User{}).Where("id = ?", id).Update("quota", gorm.Expr("quota - ?", quota)).Error
-	if err != nil {
-		return err
-	}
-	return err
-}
-
-func DeltaUpdateUserQuota(id int, delta int) (err error) {
+// DeltaUpdateUserQuota commits the balance before any following admission,
+// even when request counts and usage statistics are batched.
+func DeltaUpdateUserQuota(id, delta int) error {
 	if delta == 0 {
 		return nil
 	}
-	if delta > 0 {
-		return IncreaseUserQuota(id, delta, false)
-	} else {
-		return DecreaseUserQuota(id, -delta, false)
+	if err := applyWalletDelta(DB, id, delta); err != nil {
+		return err
 	}
+	invalidateWalletSnapshot(id)
+	return nil
 }
 
 //func GetRootUserEmail() (email string) {
@@ -1461,23 +1432,6 @@ func updateUserUsedQuotaAndRequestCount(id int, quota int, count int) {
 	//if err := invalidateUserCache(id); err != nil {
 	//	common.SysError("failed to invalidate user cache: " + err.Error())
 	//}
-}
-
-func updateUserQuotaUsedQuotaAndRequestCount(id int, quota int, usedQuota int, requestCount int) {
-	if quota == 0 && usedQuota == 0 && requestCount == 0 {
-		return
-	}
-
-	err := DB.Model(&User{}).Where("id = ?", id).Updates(
-		map[string]any{
-			"quota":         gorm.Expr("quota + ?", quota),
-			"used_quota":    gorm.Expr("used_quota + ?", usedQuota),
-			"request_count": gorm.Expr("request_count + ?", requestCount),
-		},
-	).Error
-	if err != nil {
-		common.SysLog(common.LogText("failed to batch update user quota, used quota and request count: %s", err.Error()))
-	}
 }
 
 // GetUsernamesByIds maps user IDs to usernames, deleted users included.

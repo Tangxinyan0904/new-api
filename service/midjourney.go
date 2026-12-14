@@ -50,7 +50,7 @@ func ReserveMidjourneySubmission(c *gin.Context, info *relaycommon.RelayInfo, pr
 			return nil
 		}
 	}
-	balance, err := model.GetUserQuota(info.UserId, false)
+	balance, err := model.GetUserQuota(info.UserId, true)
 	if err != nil {
 		return &dto.MidjourneyResponse{Code: 4, Description: err.Error()}
 	}

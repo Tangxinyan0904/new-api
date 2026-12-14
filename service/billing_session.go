@@ -83,7 +83,7 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	return tokenErr
 }
 
-// Refund 退还所有预扣费。钱包最低预留用于并发准入，返回前释放供下一笔请求使用。
+// Refund 退还所有预扣费。钱包预留在返回前释放，供下一笔请求使用。
 func (s *BillingSession) Refund(c *gin.Context) {
 	s.mu.Lock()
 	if s.settled || s.refunded || !s.needsRefundLocked() {
@@ -125,7 +125,7 @@ func (s *BillingSession) Refund(c *gin.Context) {
 			}
 		}
 	}
-	if s.walletMinimum > 0 {
+	if funding.Source() == BillingSourceWallet {
 		refund()
 	} else {
 		gopool.Go(refund)
@@ -249,7 +249,7 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		}
 		// TODO: model 层应定义哨兵错误（如 ErrNoActiveSubscription），用 errors.Is 替代字符串匹配
 		if errors.Is(err, ErrInsufficientWalletQuota) {
-			userQuota, quotaErr := model.GetUserQuota(s.relayInfo.UserId, false)
+			userQuota, quotaErr := model.GetUserQuota(s.relayInfo.UserId, true)
 			if quotaErr != nil {
 				userQuota = 0
 			}
@@ -402,7 +402,9 @@ func (s *BillingSession) syncRelayInfo() {
 // ---------------------------------------------------------------------------
 
 func newWalletBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota, minimum int) (*BillingSession, *types.NewAPIError) {
-	userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
+	// The balance also determines whether the trust policy skips the hold.
+	// Neither approval nor rejection can rely on an expired Redis snapshot.
+	userQuota, err := model.GetUserQuota(relayInfo.UserId, true)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
 	}
@@ -422,7 +424,7 @@ func newWalletBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, p
 
 	session := &BillingSession{
 		relayInfo:     relayInfo,
-		funding:       &WalletFunding{userId: relayInfo.UserId, syncWalletQuota: minimum > 0},
+		funding:       &WalletFunding{userId: relayInfo.UserId},
 		walletMinimum: minimum,
 		lang:          i18n.StatedLang(c),
 	}

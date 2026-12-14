@@ -241,7 +241,9 @@ func TestUpdateAffiliateOptionsRecordsRateHistoryOnlyOnChange(t *testing.T) {
 	setupAffiliateRebateSettingsFixture(t, defaultAffiliateTestSettings())
 	update := AffiliateOptionsUpdate{Setting: defaultAffiliateTestSettings(), QuotaForInviter: 10, QuotaForInvitee: 20}
 
+	update.Setting.MinTransferQuota = 2_500_000_000
 	require.NoError(t, UpdateAffiliateOptions(update, 7))
+	assert.Equal(t, 2_500_000_000, operation_setting.GetAffiliateSetting().MinTransferQuota)
 	var count int64
 	require.NoError(t, DB.Model(&AffiliateRebateRateChange{}).Count(&count).Error)
 	assert.Zero(t, count, "saving the legacy 5% rate does not start a new rate period")
@@ -276,6 +278,7 @@ func TestUpdateAffiliateOptionsRejectsInvalidValues(t *testing.T) {
 		{"rate above 100 percent", func(u *AffiliateOptionsUpdate) { u.Setting.RebateRatePercent = 100.01 }},
 		{"negative rate", func(u *AffiliateOptionsUpdate) { u.Setting.RebateRatePercent = -1 }},
 		{"negative minimum", func(u *AffiliateOptionsUpdate) { u.Setting.MinTransferQuota = -1 }},
+		{"minimum above wallet limit", func(u *AffiliateOptionsUpdate) { u.Setting.MinTransferQuota = common.MaxWalletQuota + 1 }},
 		{"daily limit above maximum", func(u *AffiliateOptionsUpdate) { u.Setting.DailyRequestLimit = 101 }},
 		{"negative inviter reward", func(u *AffiliateOptionsUpdate) { u.QuotaForInviter = -1 }},
 	}

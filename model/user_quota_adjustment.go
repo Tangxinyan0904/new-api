@@ -15,7 +15,7 @@ var (
 )
 
 // UserQuotaAdjustment is the immutable database snapshot of a committed manual
-// adjustment. Pending relay deductions in the quota cache are not part of it.
+// adjustment. Its starting balance already reflects committed wallet holds.
 type UserQuotaAdjustment struct {
 	UserID   int
 	Username string

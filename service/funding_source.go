@@ -33,9 +33,8 @@ type FundingSource interface {
 var ErrInsufficientWalletQuota = errors.New("wallet quota insufficient")
 
 type WalletFunding struct {
-	userId          int
-	consumed        int  // 实际预扣的用户额度
-	syncWalletQuota bool // release/settle the minimum hold before another admission
+	userId   int
+	consumed int // 实际预扣的用户额度
 }
 
 func (w *WalletFunding) Source() string { return BillingSourceWallet }
@@ -57,16 +56,7 @@ func (w *WalletFunding) PreConsume(amount int) error {
 }
 
 func (w *WalletFunding) Settle(delta int) error {
-	if delta == 0 {
-		return nil
-	}
-	if w.syncWalletQuota {
-		return model.AdjustReservedWalletQuota(w.userId, -delta)
-	}
-	if delta > 0 {
-		return model.DecreaseUserQuota(w.userId, delta, false)
-	}
-	return model.IncreaseUserQuota(w.userId, -delta, false)
+	return model.AdjustReservedWalletQuota(w.userId, -delta)
 }
 
 func (w *WalletFunding) Refund() error {

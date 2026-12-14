@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -18,6 +19,7 @@ type UserBase struct {
 	Group          string `json:"group"`
 	Email          string `json:"email"`
 	Quota          int    `json:"quota"`
+	QuotaRefreshID string `json:"-"`
 	Status         int    `json:"status"`
 	Role           int    `json:"role"`
 	Username       string `json:"username"`
@@ -79,16 +81,7 @@ func invalidateUserCache(userId int) error {
 	return common.RedisDelKey(getUserCacheKey(userId))
 }
 
-func populateUserCache(user User) error {
-	if !common.RedisEnabled {
-		return nil
-	}
-	return writeUserCache(user.ToBaseUser(), true)
-}
-
-// updateUserCache refreshes non-quota user cache fields.
-// Quota is maintained by atomic quota delta paths and must not be overwritten
-// by stale user snapshots from profile/settings updates.
+// updateUserCache refreshes non-quota fields without copying a stale balance.
 func updateUserCache(user User) error {
 	if !common.RedisEnabled {
 		return nil
@@ -96,8 +89,58 @@ func updateUserCache(user User) error {
 	return writeUserCache(user.ToBaseUser(), false)
 }
 
-// GetUserCache gets complete user cache from hash
+// A committed wallet change expires just the balance. Metadata-only reads
+// (including log settings) can continue using the signed profile.
+func invalidateWalletSnapshot(id int) {
+	if !common.RedisEnabled {
+		return
+	}
+	const script = `
+if redis.call('HGET', KEYS[1], 'Id') == ARGV[1] then
+  redis.call('HDEL', KEYS[1], 'Quota')
+  redis.call('HSET', KEYS[1], 'QuotaRefreshID', ARGV[2])
+end
+return 1`
+	err := common.RDB.Eval(context.Background(), script, []string{getUserCacheKey(id)}, id, common.GetUUID()).Err()
+	if err != nil {
+		common.SysError(common.LogText("failed to invalidate wallet cache: user_id=%d, error=%v", id, err))
+	}
+}
+
+// GetUserCache includes the balance. A newer commit or hash eviction while
+// the SQL read was running must prevent this read from populating Redis.
 func GetUserCache(userId int) (*UserBase, error) {
+	user, err := getUserProfileCache(userId)
+	if err != nil || user.QuotaRefreshID == "" {
+		return user, err
+	}
+	return refreshWalletSnapshot(user)
+}
+
+func refreshWalletSnapshot(user *UserBase) (*UserBase, error) {
+	userId := user.Id
+	quota, err := GetUserQuota(userId, true)
+	if err != nil {
+		return nil, err
+	}
+	const script = `
+if redis.call('HGET', KEYS[1], 'QuotaRefreshID') == ARGV[1] then
+  redis.call('HSET', KEYS[1], 'Quota', ARGV[2])
+  redis.call('HDEL', KEYS[1], 'QuotaRefreshID')
+end
+return 1`
+	err = common.RDB.Eval(context.Background(), script, []string{getUserCacheKey(userId)}, user.QuotaRefreshID, quota).Err()
+	if err != nil {
+		common.SysError(common.LogText("failed to refresh wallet cache: user_id=%d, error=%v", userId, err))
+	}
+	user.Quota = quota
+	user.QuotaRefreshID = ""
+	return user, nil
+}
+
+// Metadata reads skip balance refreshes on a hit. A cold fill always
+// initializes the full hash, including the committed balance.
+func getUserProfileCache(userId int) (*UserBase, error) {
 	// Try getting from Redis first
 	userCache, err := cacheGetUserBase(userId)
 	if err == nil {
@@ -111,19 +154,25 @@ func GetUserCache(userId int) (*UserBase, error) {
 	if err != nil {
 		return nil, err
 	}
+	profile := user.ToBaseUser()
 	if common.RedisEnabled {
 		floor, floorErr := getUserAuthVersionFloor(userId)
 		if floorErr == nil && floor > user.AuthVersion {
 			return nil, ErrUserAuthCachePending
 		}
-		if err := populateUserCache(*user); err != nil {
+		// The profile query may have raced a charge while the hash was absent.
+		// Establish the refresh ID before reading the balance.
+		if err := writeUserCache(profile, true); err != nil {
 			if errors.Is(err, ErrUserAuthCachePending) {
 				return nil, err
 			}
 			common.SysLog(common.LogText("failed to synchronously populate user cache: %s", err.Error()))
+			profile.QuotaRefreshID = ""
+			return profile, nil
 		}
+		return refreshWalletSnapshot(profile)
 	}
-	return user.ToBaseUser(), nil
+	return profile, nil
 }
 
 func cacheGetUserBase(userId int) (*UserBase, error) {
@@ -168,9 +217,8 @@ func cacheDecrUserQuota(userId int, delta int64) error {
 	return cacheIncrUserQuota(userId, -delta)
 }
 
-// syncCreditUserQuotaCache 在授信事务（充值/兑换等）提交后同步把增量补进缓存
-// 余额。预扣以缓存值为准（存在期间），授信不能绕过它，否则新到账的额度在
-// 缓存过期前不可用；缓存未命中无需处理，下次读取会从已提交的数据库余额水合。
+// syncCreditUserQuotaCache updates an existing balance after a committed credit.
+// Missing and invalidated balances are read from the database on demand.
 func syncCreditUserQuotaCache(userId int, quota int, operation string) {
 	if quota <= 0 {
 		return
@@ -182,7 +230,7 @@ func syncCreditUserQuotaCache(userId int, quota int, operation string) {
 
 // Helper functions to get individual fields if needed
 func getUserGroupCache(userId int) (string, error) {
-	cache, err := GetUserCache(userId)
+	cache, err := getUserProfileCache(userId)
 	if err != nil {
 		return "", err
 	}
@@ -198,7 +246,7 @@ func getUserQuotaCache(userId int) (int, error) {
 }
 
 func getUserNameCache(userId int) (string, error) {
-	cache, err := GetUserCache(userId)
+	cache, err := getUserProfileCache(userId)
 	if err != nil {
 		return "", err
 	}
@@ -206,7 +254,7 @@ func getUserNameCache(userId int) (string, error) {
 }
 
 func getUserSettingCache(userId int) (dto.UserSetting, error) {
-	cache, err := GetUserCache(userId)
+	cache, err := getUserProfileCache(userId)
 	if err != nil {
 		return dto.UserSetting{}, err
 	}
@@ -219,9 +267,8 @@ func RefreshUserGroupCache(userId int) error {
 }
 
 // GetUserLanguage returns the user's language preference from cache
-// Uses the existing GetUserCache mechanism for efficiency
 func GetUserLanguage(userId int) string {
-	userCache, err := GetUserCache(userId)
+	userCache, err := getUserProfileCache(userId)
 	if err != nil {
 		return ""
 	}

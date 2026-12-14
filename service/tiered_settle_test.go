@@ -14,7 +14,9 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -521,6 +523,51 @@ func TestBillingSessionReserveWalletTopUpDecrementsBalance(t *testing.T) {
 	userQuota, err := model.GetUserQuota(userID, false)
 	require.NoError(t, err)
 	assert.Equal(t, 450_000, userQuota)
+}
+
+func TestWalletAdmissionIgnoresStaleBalanceSnapshots(t *testing.T) {
+	server := miniredis.RunT(t)
+	previousRedis, previousClient := common.RedisEnabled, common.RDB
+	settings := operation_setting.GetQuotaSetting()
+	previousSettings, unit := *settings, common.QuotaPerUnit
+	common.RedisEnabled = true
+	common.RDB = redis.NewClient(&redis.Options{Addr: server.Addr()})
+	common.QuotaPerUnit = 1000
+	settings.TrustQuotaUSD = 1
+	t.Cleanup(func() {
+		assert.NoError(t, common.RDB.Close())
+		common.RedisEnabled, common.RDB = previousRedis, previousClient
+		*settings, common.QuotaPerUnit = previousSettings, unit
+	})
+	for i, tc := range []struct {
+		name                       string
+		cached, committed, minimum int
+	}{
+		{"credit after the cache was filled", 0, 100, 100},
+		{"old balance exceeds the trust threshold", 2000, 25, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			id := 710 + i
+			seedUser(t, id, tc.cached)
+			_, err := model.GetUserCache(id)
+			require.NoError(t, err)
+			require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", id).Update("quota", tc.committed).Error)
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			info := &relaycommon.RelayInfo{UserId: id, IsPlayground: true, TokenUnlimited: true}
+			session, apiErr := newWalletBillingSession(ctx, info, 100, tc.minimum)
+			if tc.committed < 100 {
+				require.NotNil(t, apiErr)
+				assert.Equal(t, 25, getUserQuota(t, id))
+				return
+			}
+			require.Nil(t, apiErr)
+			assert.Zero(t, getUserQuota(t, id))
+			session.Refund(ctx)
+			assert.Equal(t, 100, getUserQuota(t, id))
+		})
+	}
 }
 
 func TestWalletMinimumHoldsFundsPerRequestAndSettlesOnlyUsage(t *testing.T) {

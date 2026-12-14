@@ -121,9 +121,10 @@ func maskAffiliateDisplayName(name string) string {
 }
 
 func affiliateQuotaFromDecimal(value decimal.Decimal) (int, error) {
-	quota, clamp := common.QuotaFromDecimalChecked(value)
-	if clamp != nil {
-		return 0, clamp
+	// Rebate totals span many top-ups and use the same range as the wallet.
+	quota, err := common.WalletQuotaFromDecimalStrict(value)
+	if err != nil {
+		return 0, err
 	}
 	if quota < 0 {
 		return 0, errors.New("affiliate quota cannot be negative")
@@ -329,9 +330,7 @@ func CreateAffiliateTransferRequest(userId int) (*AffiliateTransferRequest, erro
 		return nil, err
 	}
 	if created.Status == AffiliateTransferStatusApproved {
-		if err := cacheIncrUserQuota(created.UserId, int64(created.TotalQuota)); err != nil {
-			common.SysLog("failed to increase user quota cache after automatic affiliate transfer: " + err.Error())
-		}
+		invalidateWalletSnapshot(created.UserId)
 	}
 	return &created, nil
 }
@@ -428,7 +427,7 @@ func GetAffiliateTransferRequestDetail(requestId int) (*AffiliateTransferRequest
 	sources := make([]AffiliateRechargeSourceItem, 0)
 	totalRechargeQuota := 0
 	requestRechargeRebateQuota := item.RechargeRebateQuota
-	if requestRechargeRebateQuota > common.MaxQuota {
+	if requestRechargeRebateQuota > common.MaxWalletQuota {
 		return nil, errors.New("affiliate rebate quota exceeds the maximum")
 	}
 	if len(invitedIds) > 0 && requestRechargeRebateQuota > 0 {
@@ -523,14 +522,14 @@ func approveAffiliateTransferRequestWithDB(tx *gorm.DB, request *AffiliateTransf
 	if request.Status != AffiliateTransferStatusPending {
 		return errors.New("request is not pending")
 	}
-	if request.InviteRewardQuota < 0 || request.RechargeRebateQuota < 0 || request.TotalQuota <= 0 || request.TotalQuota > common.MaxQuota {
+	if request.InviteRewardQuota < 0 || request.RechargeRebateQuota < 0 || request.TotalQuota <= 0 || request.TotalQuota > common.MaxWalletQuota {
 		return errors.New("invalid affiliate transfer quota")
 	}
 
 	reviewedAt := common.GetTimestamp()
 	res := tx.Model(&AffiliateTransferRequest{}).
 		Where("id = ? AND status = ?", request.Id, AffiliateTransferStatusPending).
-		Updates(map[string]interface{}{
+		Updates(map[string]any{
 			"status":        AffiliateTransferStatusApproved,
 			"reviewed_at":   reviewedAt,
 			"reviewed_by":   reviewerId,
@@ -558,21 +557,15 @@ func approveAffiliateTransferRequestWithDB(tx *gorm.DB, request *AffiliateTransf
 			return errors.New("insufficient invitation reward quota")
 		}
 	}
-	res = tx.Model(&User{}).
-		Where("id = ? AND quota <= ?", request.UserId, common.MaxQuota-request.TotalQuota).
-		Update("quota", gorm.Expr("quota + ?", request.TotalQuota))
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected != 1 {
+	err := applyWalletDelta(tx, request.UserId, request.TotalQuota)
+	if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, ErrWalletQuotaLimitExceeded) {
 		return errors.New("transfer recipient does not exist or quota limit would be exceeded")
 	}
-	return nil
+	return err
 }
 
 func ApproveAffiliateTransferRequest(requestId int, reviewerId int) error {
 	var approvedUserId int
-	var approvedQuota int
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var request AffiliateTransferRequest
 		if err := lockForUpdate(tx).First(&request, "id = ?", requestId).Error; err != nil {
@@ -582,15 +575,12 @@ func ApproveAffiliateTransferRequest(requestId int, reviewerId int) error {
 			return err
 		}
 		approvedUserId = request.UserId
-		approvedQuota = request.TotalQuota
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	if err := cacheIncrUserQuota(approvedUserId, int64(approvedQuota)); err != nil {
-		common.SysLog("failed to increase user quota cache after affiliate transfer approval: " + err.Error())
-	}
+	invalidateWalletSnapshot(approvedUserId)
 	return nil
 }
 
@@ -639,9 +629,7 @@ func ApproveAllPendingAffiliateTransferRequests(reviewerId int) ([]*AffiliateTra
 		return nil, err
 	}
 	for _, detail := range approved {
-		if err := cacheIncrUserQuota(detail.UserId, int64(detail.TotalQuota)); err != nil {
-			common.SysLog("failed to increase user quota cache after affiliate transfer approval: " + err.Error())
-		}
+		invalidateWalletSnapshot(detail.UserId)
 	}
 	return approved, nil
 }
