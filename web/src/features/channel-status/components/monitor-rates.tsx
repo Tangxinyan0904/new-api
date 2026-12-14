@@ -34,6 +34,7 @@ export function MonitorRates(props: { monitor: ChannelStatusItem }) {
   const m = props.monitor
   const rate = m.cache_display_rate
   const adjusted = rate !== null && rate !== m.cache_hit_rate
+  const tokens = m.cache_enabled ? formatCacheTokenSummary(t, m) : undefined
   const key =
     'flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[13px] leading-5 font-medium text-slate-600 dark:text-slate-300'
   const value =
@@ -56,7 +57,11 @@ export function MonitorRates(props: { monitor: ChannelStatusItem }) {
         <div
           data-slot='monitor-metric'
           className='min-w-0 border-s border-slate-200 ps-3 @sm:ps-5 dark:border-slate-700'
-          title={formatCacheTokenSummary(t, m)}
+          title={
+            adjusted
+              ? `${t('Logged cache hit rate')} ${formatPercent(m.cache_hit_rate)} · ${tokens}`
+              : tokens
+          }
         >
           <span className={key}>
             <Database className='size-3.5' aria-hidden />

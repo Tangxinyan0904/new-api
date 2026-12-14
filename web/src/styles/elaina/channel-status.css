@@ -110,8 +110,8 @@ body[data-theme-style='anime'] .channel-status-page {
       box-shadow: var(--journal-shadow);
     }
   }
-  section {
-    button[aria-pressed] {
+  section [data-slot='radio-group'] {
+    > [data-slot='label'] {
       color: var(--journal-ink);
       font-weight: 550;
       background: var(--background);
@@ -119,7 +119,7 @@ body[data-theme-style='anime'] .channel-status-page {
       &:hover {
         border-color: var(--journal-gold);
       }
-      &[aria-pressed='true'] {
+      &:has([data-checked]) {
         background: var(--journal-ribbon);
         border-color: var(--journal-frame);
         color: var(--journal-on-ribbon);
@@ -210,12 +210,6 @@ body[data-theme-style='anime'] .channel-status-page {
         font-variant-numeric: lining-nums tabular-nums;
         letter-spacing: -0.03em;
       }
-      &:first-child strong {
-        color: var(--foreground);
-      }
-      &:nth-child(2) strong {
-        color: var(--journal-blue);
-      }
     }
     [data-slot='timeline-point'] {
       border-radius: 0.2rem;
@@ -285,13 +279,18 @@ body[data-theme-style='anime'] .channel-status-page {
         padding: 0.3125rem 0.5rem;
       }
     }
-    section button[aria-pressed='true']::before {
+    section
+      [data-slot='radio-group']
+      > [data-slot='label']:has([data-checked])::before {
       content: '✦' / '';
       color: #ffe4aa;
+      position: absolute;
+      inset-inline-start: 0.2rem;
+      font-size: 0.625rem;
     }
   }
   @media (width < 40rem) {
-    section button[aria-pressed] {
+    section [data-slot='radio-group'] > [data-slot='label'] {
       padding-inline: 0.3125rem;
       font-size: 0.7rem;
     }

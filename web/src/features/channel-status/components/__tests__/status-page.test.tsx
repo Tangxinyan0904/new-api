@@ -232,6 +232,10 @@ describe('ChannelStatus', () => {
     expect(cache).toHaveTextContent('Adjusted')
     expect(cache).toHaveAttribute(
       'title',
+      expect.stringContaining('Logged cache hit rate 63.5%')
+    )
+    expect(cache).toHaveAttribute(
+      'title',
       expect.stringContaining('1,270 of 2,000 input tokens')
     )
   })
@@ -313,6 +317,10 @@ describe('ChannelStatus', () => {
     expect(panel.getByText('—')).toBeVisible()
     expect(panel.getAllByRole('progressbar')).toHaveLength(2)
     expect(panel.getByText('43%')).toBeVisible()
+    expect(panel.getByText('89%')).toBeVisible()
+    expect(panel.getByText(/890 of 1,000 input tokens/)).toBeVisible()
+    expect(panel.getByText('38%')).toBeVisible()
+    expect(panel.getByText(/380 of 1,000 input tokens/)).toBeVisible()
     expect(panel.getByText(/1,270 of 2,000 input tokens/)).toBeVisible()
     const color = panel.getByText('90%').style.getPropertyValue('--rate-hue')
     expect(color).not.toBe('')
