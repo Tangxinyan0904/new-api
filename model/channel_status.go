@@ -3,6 +3,8 @@ package model
 import (
 	"database/sql"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -143,101 +145,126 @@ func DeleteChannelStatusMonitor(id int) error {
 	return result.Error
 }
 
-// ChannelStatusSuccessRow counts the successful calls of one group and model.
-type ChannelStatusSuccessRow struct {
-	GroupName string
-	ModelName string
-	Count     int64
-	// UseTime is the summed duration in seconds.
-	UseTime int64
+// ChannelStatusCall is one request outcome. Settlement entries represent
+// changes to the charge for a previous call and never reach the visitor.
+type ChannelStatusCall struct {
+	Id           int
+	RequestId    string
+	GroupName    string
+	ModelName    string
+	CreatedAt    int64
+	Failed       bool
+	StatusCode   int
+	UseTime      int64
+	Read         int64
+	Input        int64
+	FirstTokenMs float64
 }
 
-// CountChannelStatusSuccesses counts the consume logs of groups created in
-// [start, end), per group and model.
-func CountChannelStatusSuccesses(groups []string, start, end int64) ([]ChannelStatusSuccessRow, error) {
-	rows := make([]ChannelStatusSuccessRow, 0)
-	err := LOG_DB.Model(&Log{}).
-		Select(logGroupCol+" AS group_name, model_name, COUNT(*) AS count, COALESCE(SUM(use_time), 0) AS use_time").
-		Where("created_at >= ? AND created_at < ? AND type = ?", start, end, LogTypeConsume).
-		Where(logGroupCol+" IN ?", groups).
-		Group(logGroupCol + ", model_name").
-		Scan(&rows).Error
-	return rows, err
-}
+type channelStatusOutcome int
 
-// StreamChannelStatusUsage reads cache tokens and first-token latency in one
-// pass. Groups without cache statistics only need their streaming calls.
-func StreamChannelStatusUsage(groups, cacheGroups []string, start, end int64, visit func(group, modelName string, read, input int64, firstTokenMs float64)) error {
-	query := LOG_DB.Model(&Log{}).
-		Select(logGroupCol+", COALESCE(model_name, ''), COALESCE(prompt_tokens, 0), is_stream, COALESCE(other, '')").
-		Where("created_at >= ? AND created_at < ? AND type = ?", start, end, LogTypeConsume).
-		Where(logGroupCol+" IN ?", groups)
-	if len(cacheGroups) == 0 {
-		query = query.Where("is_stream = ?", true)
-	} else if len(cacheGroups) < len(groups) {
-		query = query.Where("(is_stream = ? OR "+logGroupCol+" IN ?)", true, cacheGroups)
+const (
+	channelCallSucceeded channelStatusOutcome = iota
+	channelCallFailed
+	channelTaskAdjustment
+)
+
+// A consume log can describe a failed stream or an asynchronous price
+// adjustment. Use the same distinction when checking for a successful retry.
+func channelStatusConsumeOutcome(other string) channelStatusOutcome {
+	// Most calls have neither marker. Only decode candidate records, and
+	// check the actual fields so text in a log message cannot change status.
+	if !strings.Contains(other, `"pre_consumed_quota"`) && !strings.Contains(other, `"failed"`) {
+		return channelCallSucceeded
 	}
-	rows, err := query.Rows()
+	var fields struct {
+		PreConsumedQuota *int `json:"pre_consumed_quota"`
+		ActualQuota      *int `json:"actual_quota"`
+		StreamStatus     struct {
+			ResponseStatus string `json:"response_status"`
+		} `json:"stream_status"`
+	}
+	if common.UnmarshalJsonStr(other, &fields) != nil {
+		return channelCallSucceeded
+	}
+	if fields.PreConsumedQuota != nil && fields.ActualQuota != nil {
+		return channelTaskAdjustment
+	}
+	if fields.StreamStatus.ResponseStatus == "failed" {
+		return channelCallFailed
+	}
+	return channelCallSucceeded
+}
+
+// StreamChannelStatusCalls reads request outcomes and usage together. Times
+// use (start, end] so the snapshot includes calls logged in the current second.
+func StreamChannelStatusCalls(groups, cacheGroups []string, start, end int64, visit func(ChannelStatusCall)) error {
+	rows, err := LOG_DB.Model(&Log{}).
+		Select("id, COALESCE(request_id, ''), "+logGroupCol+", COALESCE(model_name, ''), created_at, type, COALESCE(use_time, 0), COALESCE(prompt_tokens, 0), is_stream, COALESCE(other, '')").
+		Where("created_at > ? AND created_at <= ? AND type IN ?", start, end, []int{LogTypeConsume, LogTypeError}).
+		Where(logGroupCol+" IN ?", groups).
+		Rows()
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	var group, modelName, other string
-	var promptTokens int
-	var stream sql.NullBool
 	for rows.Next() {
-		if err := rows.Scan(&group, &modelName, &promptTokens, &stream, &other); err != nil {
+		var call ChannelStatusCall
+		var logType, promptTokens int
+		var stream sql.NullBool
+		var other string
+		if err := rows.Scan(&call.Id, &call.RequestId, &call.GroupName, &call.ModelName, &call.CreatedAt, &logType, &call.UseTime, &promptTokens, &stream, &other); err != nil {
 			return err
 		}
-		read, input, first := logChannelUsage(promptTokens, other)
-		if !stream.Bool {
-			first = 0
+		if logType == LogTypeError {
+			var fields struct {
+				StatusCode int `json:"status_code"`
+			}
+			_ = common.UnmarshalJsonStr(other, &fields)
+			call.Failed, call.StatusCode = true, fields.StatusCode
+			visit(call)
+			continue
 		}
-		if input > 0 || first > 0 {
-			visit(group, modelName, read, input, first)
+		switch channelStatusConsumeOutcome(other) {
+		case channelTaskAdjustment:
+			continue
+		case channelCallFailed:
+			call.Failed = true
+		case channelCallSucceeded:
+			if stream.Bool || slices.Contains(cacheGroups, call.GroupName) {
+				call.Read, call.Input, call.FirstTokenMs = logChannelUsage(promptTokens, other)
+				if !stream.Bool {
+					call.FirstTokenMs = 0
+				}
+			}
 		}
+		visit(call)
 	}
 	return rows.Err()
 }
 
-// ChannelStatusErrorRow is one failed upstream attempt.
-type ChannelStatusErrorRow struct {
-	Id        int
-	RequestId string
-	GroupName string
-	ModelName string
-	CreatedAt int64
-	Other     string
-}
-
-// ListChannelStatusErrors returns the error logs of groups created in
-// [start, end).
-func ListChannelStatusErrors(groups []string, start, end int64) ([]ChannelStatusErrorRow, error) {
-	rows := make([]ChannelStatusErrorRow, 0)
-	err := LOG_DB.Model(&Log{}).
-		Select("id, request_id, "+logGroupCol+" AS group_name, model_name, created_at, other").
-		Where("created_at >= ? AND created_at < ? AND type = ?", start, end, LogTypeError).
-		Where(logGroupCol+" IN ?", groups).
-		Scan(&rows).Error
-	return rows, err
-}
-
-// SucceededRequestIds returns which of requestIds have a consume log created
-// at or after since, so a retried request that succeeded is not a failure.
-func SucceededRequestIds(requestIds []string, since int64) (map[string]bool, error) {
+// SucceededRequestIds checks retries across all groups, including groups
+// outside the monitor list, but never beyond this snapshot's end.
+func SucceededRequestIds(requestIds []string, start, end int64) (map[string]bool, error) {
 	succeeded := make(map[string]bool)
 	const batchSize = 500
-	for start := 0; start < len(requestIds); start += batchSize {
-		batch := requestIds[start:min(start+batchSize, len(requestIds))]
-		var found []string
+	for offset := 0; offset < len(requestIds); offset += batchSize {
+		batch := requestIds[offset:min(offset+batchSize, len(requestIds))]
+		var found []struct {
+			RequestId string
+			Other     string
+		}
 		err := LOG_DB.Model(&Log{}).
-			Where("type = ? AND created_at >= ? AND request_id IN ?", LogTypeConsume, since, batch).
-			Distinct().Pluck("request_id", &found).Error
+			Select("request_id, other").
+			Where("type = ? AND created_at > ? AND created_at <= ? AND request_id IN ?", LogTypeConsume, start, end, batch).
+			Scan(&found).Error
 		if err != nil {
 			return nil, err
 		}
-		for _, id := range found {
-			succeeded[id] = true
+		for _, row := range found {
+			if channelStatusConsumeOutcome(row.Other) == channelCallSucceeded {
+				succeeded[row.RequestId] = true
+			}
 		}
 	}
 	return succeeded, nil

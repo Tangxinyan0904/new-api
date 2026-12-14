@@ -417,6 +417,92 @@ func TestChannelStatusModelTokenRatesAndDisplayAdjustments(t *testing.T) {
 	assert.Zero(t, *data.Monitor.CacheCompensation)
 }
 
+func TestChannelStatusCountsRequestsInsteadOfBillingEvents(t *testing.T) {
+	setupChannelStatusTest(t)
+	const now int64 = 1_800_000_101
+	const task = `{"task_id":"task-1","model_price":0.2}`
+	const adjustment = `{"task_id":"task-1","pre_consumed_quota":100,"actual_quota":150}`
+	const failed = `{"stream_status":{"response_status":"failed","end_reason":"done"},"frt":4000,"cache_tokens":900}`
+	logs := []model.Log{
+		{Type: model.LogTypeConsume, Group: "vip", ModelName: "image", RequestId: "submission", Quota: 100, Other: task},
+		{Type: model.LogTypeConsume, Group: "vip", ModelName: "image", RequestId: "separate-billing-id", Quota: 50, Other: adjustment},
+		{Type: model.LogTypeError, Group: "vip", ModelName: "gpt", RequestId: "failure", Other: `{"status_code":502}`},
+		{Type: model.LogTypeConsume, Group: "vip", ModelName: "gpt", RequestId: "failure", IsStream: true, PromptTokens: 1000, UseTime: 12, Other: failed},
+		{Type: model.LogTypeConsume, Group: "vip", ModelName: "gpt", RequestId: "only-failed-stream", IsStream: true, Other: failed},
+		{Type: model.LogTypeConsume, Group: "vip", ModelName: "gpt", RequestId: "recovered", IsStream: true, Other: failed},
+		{Type: model.LogTypeConsume, Group: "vip", ModelName: "gpt", RequestId: "recovered", IsStream: true, PromptTokens: 100, UseTime: 2, Other: `{"stream_status":{"response_status":"completed"},"frt":250,"cache_tokens":75}`},
+		{Type: model.LogTypeError, Group: "vip", ModelName: "gpt", RequestId: "cross-group", Other: `{"status_code":503}`},
+		{Type: model.LogTypeConsume, Group: "unmonitored", RequestId: "cross-group"},
+		{Type: model.LogTypeError, Group: "vip", ModelName: "gpt", RequestId: "no-recovery", Other: `{"status_code":503}`},
+		{Type: model.LogTypeConsume, Group: "unmonitored", RequestId: "no-recovery", Other: adjustment},
+		{Type: model.LogTypeConsume, Group: "unmonitored", RequestId: "no-recovery", IsStream: true, Other: failed},
+		{Type: model.LogTypeConsume, Group: "spare", ModelName: "stream", IsStream: true, Other: failed},
+		{Type: model.LogTypeConsume, Group: "spare", ModelName: "image", Other: adjustment},
+	}
+	for i := range logs {
+		logs[i].CreatedAt = now - 30 + int64(i)
+	}
+	require.NoError(t, model.LOG_DB.Create(&logs).Error)
+	monitors := []model.ChannelStatusMonitor{{Group: "vip", CacheHitThreshold: 1}, {Group: "spare"}}
+	snapshot, err := service.BuildChannelStatusSnapshot(monitors, now)
+	require.NoError(t, err)
+	stats := snapshot.Groups["vip"]
+	require.NotNil(t, stats)
+	assert.Equal(t, service.ChannelStatusTally{Success: 2, Failure: 3, DurationSum: 2}, stats.Total)
+	assert.Equal(t, stats.Total, stats.Buckets[11])
+	assert.Equal(t, &service.ChannelStatusTally{Success: 1}, stats.Models["image"])
+	assert.Equal(t, &service.ChannelStatusTally{Success: 1, Failure: 3, DurationSum: 2}, stats.Models["gpt"])
+	assert.Equal(t, service.ChannelStatusUsage{Read: 75, Input: 100, FirstTokenSumMs: 250, FirstTokenSamples: 1}, stats.Usage)
+	assert.Equal(t, stats.Usage, stats.ModelUsage["gpt"])
+	uncached := snapshot.Groups["spare"]
+	require.NotNil(t, uncached)
+	assert.Equal(t, service.ChannelStatusTally{Failure: 1}, uncached.Total)
+	assert.NotContains(t, uncached.Models, "image")
+	assert.Zero(t, uncached.Usage.FirstTokenSamples)
+}
+
+func TestChannelStatusRollingHourUsesTheActualRefreshTime(t *testing.T) {
+	setupChannelStatusTest(t)
+	now := time.Date(2026, 12, 14, 12, 0, 1, 0, time.UTC).Unix()
+	monitor := model.ChannelStatusMonitor{Group: "edge", CacheHitThreshold: 1}
+	addChannelStatusCacheLog(t, "edge", now-3600, 999, `{"cache_tokens":999}`)
+	addChannelStatusCacheLog(t, "edge", now-3480, 100, `{"cache_tokens":80}`)
+	addChannelStatusLog(t, "edge", "claude", model.LogTypeError, now-3479, "old-failure", 502)
+	addChannelStatusLog(t, "edge", "claude", model.LogTypeConsume, now-3299, "second-bar", 0)
+	addChannelStatusLog(t, "edge", "claude", model.LogTypeError, now-60, "later-retry", 503)
+	addChannelStatusLog(t, "edge", "claude", model.LogTypeConsume, now, "latest", 0)
+	addChannelStatusLog(t, "edge", "claude", model.LogTypeConsume, now+1, "later-retry", 0)
+	addChannelStatusLog(t, "edge", "claude", model.LogTypeError, now+1, "future", 500)
+
+	snapshot, err := service.BuildChannelStatusSnapshot([]model.ChannelStatusMonitor{monitor}, now)
+	require.NoError(t, err)
+	assert.Equal(t, now-3600, snapshot.WindowStart)
+	item := channelStatusItemOf(monitor, snapshot, true)
+	require.Len(t, item.Timeline, 12)
+	assert.Equal(t, now, item.Timeline[11].StartAt+service.ChannelStatusBucketSeconds)
+	assert.EqualValues(t, 3, item.SuccessCount)
+	assert.EqualValues(t, 2, item.FailureCount)
+	assert.EqualValues(t, 1, item.Timeline[0].SuccessCount)
+	assert.EqualValues(t, 1, item.Timeline[0].FailureCount)
+	assert.EqualValues(t, 1, item.Timeline[1].SuccessCount)
+	assert.EqualValues(t, 1, item.Timeline[11].SuccessCount)
+	assert.EqualValues(t, 1, item.Timeline[11].FailureCount)
+	assert.EqualValues(t, 100, item.CacheInputTokens)
+	assert.EqualValues(t, 80, item.CacheReadTokens)
+
+	// Sliding by two minutes expires the first sample, moves the second
+	// bar's success into the first, and includes the actual retry.
+	next, err := service.BuildChannelStatusSnapshot([]model.ChannelStatusMonitor{monitor}, now+120)
+	require.NoError(t, err)
+	moved := channelStatusItemOf(monitor, next, true)
+	assert.EqualValues(t, 3, moved.SuccessCount)
+	assert.EqualValues(t, 2, moved.FailureCount)
+	assert.EqualValues(t, 1, moved.Timeline[0].SuccessCount)
+	assert.Zero(t, moved.Timeline[1].SuccessCount)
+	assert.EqualValues(t, 2, moved.Timeline[11].SuccessCount)
+	assert.Zero(t, moved.CacheInputTokens)
+}
+
 func TestChannelStatusRefreshReplacesOpenBucketsAndExpiresOldHits(t *testing.T) {
 	setupChannelStatusTest(t)
 	const start = int64(1_700_000_100) // start of a five-minute bucket
@@ -440,10 +526,10 @@ func TestChannelStatusRefreshReplacesOpenBucketsAndExpiresOldHits(t *testing.T) 
 	assert.Equal(t, int64(300), second.CacheInputTokens)
 	assert.Equal(t, int64(140), second.CacheReadTokens)
 	// The first request falls out before the remaining two.
-	last := refresh(start + service.ChannelStatusWindowSeconds - service.ChannelStatusBucketSeconds)
+	last := refresh(start + service.ChannelStatusWindowSeconds - 120)
 	assert.Equal(t, int64(200), last.CacheInputTokens)
 	assert.Equal(t, int64(90), last.CacheReadTokens)
-	empty := refresh(start + service.ChannelStatusWindowSeconds)
+	empty := refresh(start + service.ChannelStatusWindowSeconds + 70)
 	assert.Zero(t, empty.CacheInputTokens)
 	assert.Nil(t, empty.CacheHitRate)
 	assert.Nil(t, empty.CacheDisplayRate)
