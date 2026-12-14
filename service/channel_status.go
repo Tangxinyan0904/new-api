@@ -3,11 +3,9 @@ package service
 import (
 	"maps"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
-	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 )
 
@@ -35,22 +33,28 @@ var (
 	channelStatusNow     = time.Now
 	channelStatusCacheMu sync.Mutex
 	channelStatusCache   *ChannelStatusSnapshot
-	// Keep the raw token and timing sums of closed buckets. Refreshes only
-	// stream the metadata for buckets still accepting samples.
 	// Guarded by channelStatusCacheMu.
 	channelStatusClosedCache = map[int64]channelStatusBucketCache{}
 )
 
-// Keep raw sums so changes to display settings can reuse closed buckets.
+// Closed five-minute slices stay on clock boundaries. Raw totals per second
+// let the display bars slide without rereading logs or keeping their payloads.
 type channelStatusBucketCache struct {
 	Groups      []string
 	CacheGroups []string
-	Models      map[channelStatusCacheKey]ChannelStatusUsage
+	Samples     map[channelStatusCacheKey]channelStatusSample
+	Failures    []model.ChannelStatusCall
 }
 
 type channelStatusCacheKey struct {
-	Group string
-	Model string
+	Group     string
+	Model     string
+	CreatedAt int64
+}
+
+type channelStatusSample struct {
+	Tally ChannelStatusTally
+	Usage ChannelStatusUsage
 }
 
 // ChannelStatusUsage holds raw totals, never averages of buckets or models.
@@ -92,8 +96,7 @@ type ChannelStatusGroupStats struct {
 	ModelUsage map[string]ChannelStatusUsage
 }
 
-// ChannelStatusSnapshot holds the last hour of every monitored group. The
-// window is made of five-minute buckets; the last one is still filling.
+// ChannelStatusSnapshot covers the hour ending at UpdatedAt in 12 equal bars.
 type ChannelStatusSnapshot struct {
 	UpdatedAt   int64
 	WindowStart int64
@@ -112,36 +115,44 @@ func (snapshot *ChannelStatusSnapshot) group(name string) *ChannelStatusGroupSta
 	return stats
 }
 
-func (bucket *channelStatusBucketCache) record(group, modelName string, read, input int64, firstTokenMs float64) {
-	key := channelStatusCacheKey{Group: group, Model: modelName}
-	usage := bucket.Models[key]
-	usage.Read += read
-	usage.Input += input
-	if firstTokenMs > 0 {
-		usage.FirstTokenSumMs += firstTokenMs
-		usage.FirstTokenSamples++
+func (bucket *channelStatusBucketCache) record(call model.ChannelStatusCall) {
+	if call.Failed {
+		bucket.Failures = append(bucket.Failures, call)
+		return
 	}
-	bucket.Models[key] = usage
+	key := channelStatusCacheKey{Group: call.GroupName, Model: call.ModelName, CreatedAt: call.CreatedAt}
+	sample := bucket.Samples[key]
+	sample.Tally.Success++
+	sample.Tally.DurationSum += call.UseTime
+	sample.Usage.Read += call.Read
+	sample.Usage.Input += call.Input
+	if call.FirstTokenMs > 0 {
+		sample.Usage.FirstTokenSumMs += call.FirstTokenMs
+		sample.Usage.FirstTokenSamples++
+	}
+	bucket.Samples[key] = sample
 }
 
-func (snapshot *ChannelStatusSnapshot) addCacheBucket(bucket channelStatusBucketCache) {
-	for key, tokens := range bucket.Models {
-		stats := snapshot.group(key.Group)
-		stats.Usage = stats.Usage.plus(tokens)
-		stats.ModelUsage[key.Model] = stats.ModelUsage[key.Model].plus(tokens)
+func (snapshot *ChannelStatusSnapshot) record(group, modelName string, createdAt int64, sample channelStatusSample) {
+	// The first cached slice can include earlier seconds after a refresh.
+	// Each display interval is (start, end], like the full window.
+	if createdAt <= snapshot.WindowStart || createdAt > snapshot.UpdatedAt {
+		return
 	}
-}
-
-func (snapshot *ChannelStatusSnapshot) record(group, modelName string, bucket int, tally ChannelStatusTally) {
+	bucket := (createdAt - snapshot.WindowStart - 1) / ChannelStatusBucketSeconds
 	stats := snapshot.group(group)
-	stats.Total.add(tally)
-	stats.Buckets[bucket].add(tally)
+	stats.Total.add(sample.Tally)
+	stats.Buckets[bucket].add(sample.Tally)
 	modelTally := stats.Models[modelName]
 	if modelTally == nil {
 		modelTally = &ChannelStatusTally{}
 		stats.Models[modelName] = modelTally
 	}
-	modelTally.add(tally)
+	modelTally.add(sample.Tally)
+	if sample.Usage.Input > 0 || sample.Usage.FirstTokenSamples > 0 {
+		stats.Usage = stats.Usage.plus(sample.Usage)
+		stats.ModelUsage[modelName] = stats.ModelUsage[modelName].plus(sample.Usage)
+	}
 }
 
 // IsChannelStatusFailure reports whether a request that ended with this
@@ -158,17 +169,12 @@ func IsChannelStatusFailure(statusCode int) bool {
 	return false
 }
 
-// BuildChannelStatusSnapshot reads the last hour of call logs of groups. A
-// request is counted once: as a success if it has a consume log, even after
-// failed retries, otherwise as a failure if its last error is a service
-// failure. Requests that failed because of their own input are left out.
-// Successful streams contribute valid first-token samples independently of
-// the optional cache display. Callers hold channelStatusCacheMu.
+// BuildChannelStatusSnapshot counts successful calls and final upstream
+// failures in (now - 1 hour, now]. Callers hold channelStatusCacheMu.
 func BuildChannelStatusSnapshot(monitors []model.ChannelStatusMonitor, now int64) (*ChannelStatusSnapshot, error) {
-	windowEnd := (now/ChannelStatusBucketSeconds + 1) * ChannelStatusBucketSeconds
 	snapshot := &ChannelStatusSnapshot{
 		UpdatedAt:   now,
-		WindowStart: windowEnd - ChannelStatusWindowSeconds,
+		WindowStart: now - ChannelStatusWindowSeconds,
 		Groups:      map[string]*ChannelStatusGroupStats{},
 	}
 	if len(monitors) == 0 {
@@ -184,74 +190,66 @@ func BuildChannelStatusSnapshot(monitors []model.ChannelStatusMonitor, now int64
 	}
 	slices.Sort(groups)
 	slices.Sort(cacheGroups)
-	for bucket := range channelStatusBucketCount {
-		start := snapshot.WindowStart + int64(bucket)*ChannelStatusBucketSeconds
+	// Query only the intersections with the requested hour. Fully closed
+	// slices are reusable even after the display bars move.
+	lastErrors := make(map[string]model.ChannelStatusCall)
+	failure := channelStatusSample{Tally: ChannelStatusTally{Failure: 1}}
+	first := snapshot.WindowStart - snapshot.WindowStart%ChannelStatusBucketSeconds
+	for start := first; start < now; start += ChannelStatusBucketSeconds {
 		end := start + ChannelStatusBucketSeconds
-		rows, err := model.CountChannelStatusSuccesses(groups, start, end)
-		if err != nil {
-			return nil, err
-		}
-		if len(rows) == 0 {
-			continue
-		}
-		for _, row := range rows {
-			snapshot.record(row.GroupName, row.ModelName, bucket, ChannelStatusTally{Success: row.Count, DurationSum: row.UseTime})
-		}
-		counted, closed := channelStatusClosedCache[start]
-		if !closed || !slices.Equal(counted.Groups, groups) || !slices.Equal(counted.CacheGroups, cacheGroups) {
-			counted = channelStatusBucketCache{Groups: groups, CacheGroups: cacheGroups, Models: map[channelStatusCacheKey]ChannelStatusUsage{}}
-			if err := model.StreamChannelStatusUsage(groups, cacheGroups, start, end, counted.record); err != nil {
+		bucket, cached := channelStatusClosedCache[start]
+		if !cached || !slices.Equal(bucket.Groups, groups) || !slices.Equal(bucket.CacheGroups, cacheGroups) {
+			bucket = channelStatusBucketCache{
+				Groups: groups, CacheGroups: cacheGroups, Samples: make(map[channelStatusCacheKey]channelStatusSample),
+			}
+			if err := model.StreamChannelStatusCalls(groups, cacheGroups, max(start, snapshot.WindowStart), min(end, now), bucket.record); err != nil {
 				return nil, err
 			}
-			if end+channelStatusClosedDelaySeconds <= now {
-				channelStatusClosedCache[start] = counted
+			if start >= snapshot.WindowStart && end+channelStatusClosedDelaySeconds <= now {
+				channelStatusClosedCache[start] = bucket
 			}
 		}
-		snapshot.addCacheBucket(counted)
+		for key, sample := range bucket.Samples {
+			snapshot.record(key.Group, key.Model, key.CreatedAt, sample)
+		}
+		for _, row := range bucket.Failures {
+			if row.CreatedAt <= snapshot.WindowStart || row.CreatedAt > now {
+				continue
+			}
+			if row.RequestId == "" {
+				// Historical rows can lack both a request id and a unique log id.
+				if IsChannelStatusFailure(row.StatusCode) {
+					snapshot.record(row.GroupName, row.ModelName, row.CreatedAt, failure)
+				}
+				continue
+			}
+			last, seen := lastErrors[row.RequestId]
+			if !seen || row.CreatedAt > last.CreatedAt || (row.CreatedAt == last.CreatedAt && row.Id > last.Id) {
+				lastErrors[row.RequestId] = row
+			}
+		}
 	}
 	maps.DeleteFunc(channelStatusClosedCache, func(start int64, _ channelStatusBucketCache) bool {
-		return start < snapshot.WindowStart
+		return start < first || start >= now
 	})
 
-	errorRows, err := model.ListChannelStatusErrors(groups, snapshot.WindowStart, windowEnd)
-	if err != nil {
-		return nil, err
-	}
-	// Retries share a request id; the last error is what the user received.
-	lastErrors := make(map[string]model.ChannelStatusErrorRow, len(errorRows))
-	for _, row := range errorRows {
-		key := row.RequestId
-		if key == "" {
-			key = "#" + strconv.Itoa(row.Id)
-		}
-		last, seen := lastErrors[key]
-		if !seen || row.CreatedAt > last.CreatedAt || (row.CreatedAt == last.CreatedAt && row.Id > last.Id) {
-			lastErrors[key] = row
-		}
-	}
+	// A successful retry, including one in an unmonitored group, suppresses
+	// earlier failures. A later client error also replaces a service error.
 	requestIds := make([]string, 0, len(lastErrors))
-	for _, row := range lastErrors {
-		if row.RequestId != "" {
-			requestIds = append(requestIds, row.RequestId)
+	for id, row := range lastErrors {
+		if IsChannelStatusFailure(row.StatusCode) {
+			requestIds = append(requestIds, id)
 		}
 	}
-	succeeded, err := model.SucceededRequestIds(requestIds, snapshot.WindowStart)
+	succeeded, err := model.SucceededRequestIds(requestIds, snapshot.WindowStart, now)
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range lastErrors {
-		if succeeded[row.RequestId] {
-			continue
+	for _, id := range requestIds {
+		if !succeeded[id] {
+			row := lastErrors[id]
+			snapshot.record(row.GroupName, row.ModelName, row.CreatedAt, failure)
 		}
-		var other struct {
-			StatusCode int `json:"status_code"`
-		}
-		_ = common.UnmarshalJsonStr(row.Other, &other)
-		if !IsChannelStatusFailure(other.StatusCode) {
-			continue
-		}
-		bucket := int((row.CreatedAt - snapshot.WindowStart) / ChannelStatusBucketSeconds)
-		snapshot.record(row.GroupName, row.ModelName, min(max(bucket, 0), channelStatusBucketCount-1), ChannelStatusTally{Failure: 1})
 	}
 	return snapshot, nil
 }
