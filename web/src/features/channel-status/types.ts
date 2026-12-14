@@ -51,20 +51,37 @@ export const channelStatusTimelinePointSchema =
   })
 
 /** Read and input totals stay unadjusted. A missing denominator gives no rate. */
-const channelCacheFiguresSchema = channelStatusFiguresSchema.extend({
+const channelMetricsSchema = channelStatusFiguresSchema.extend({
+  average_first_token_ms: z
+    .number()
+    .finite()
+    .nonnegative()
+    .nullable()
+    .optional(),
+  display_first_token_ms: z
+    .number()
+    .finite()
+    .nonnegative()
+    .nullable()
+    .optional(),
+  first_token_samples: z.number().int().nonnegative().optional(),
   cache_read_tokens: z.number().int().nonnegative(),
   cache_input_tokens: z.number().int().nonnegative(),
   cache_hit_rate: z.number().min(0).max(100).nullable(),
   cache_display_rate: z.number().min(0).max(100).nullable(),
 })
 
-export const channelStatusItemSchema = channelCacheFiguresSchema.extend({
+export const channelStatusItemSchema = channelMetricsSchema.extend({
   id: z.number().int().positive(),
   public_name: z.string(),
   name_color: z.string(),
   /** Only sent to staff. */
   group: z.string().optional(),
   group_category: z.enum(apiKeyGroupCategories).optional(),
+  group_ratio: z.number().finite().optional(),
+  original_group_ratio: z.number().finite().optional(),
+  first_token_compensation_ms: z.number().int().nonnegative().optional(),
+  first_token_floor_ms: z.number().int().nonnegative().optional(),
   public_enabled: z.boolean(),
   cache_enabled: z.boolean(),
   cache_compensation: z.number().min(0).max(100).optional(),
@@ -77,10 +94,11 @@ export const channelStatusResponseSchema = z.object({
   window_start: z.number().int().nonnegative(),
   bucket_seconds: z.number().int().positive(),
   counts: channelStatusCountsSchema,
+  custom_order: z.boolean().optional(),
   items: z.array(channelStatusItemSchema),
 })
 
-export const channelModelStatusSchema = channelCacheFiguresSchema.extend({
+export const channelModelStatusSchema = channelMetricsSchema.extend({
   model: z.string(),
 })
 
@@ -129,4 +147,6 @@ export interface ChannelStatusMonitorInput {
   cache_enabled: boolean
   cache_compensation?: number
   cache_display_cap?: number
+  first_token_compensation_ms?: number
+  first_token_floor_ms?: number
 }

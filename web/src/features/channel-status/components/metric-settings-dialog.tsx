@@ -43,19 +43,20 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatPercent } from '@/lib/format'
 
 import {
-  cacheFormSchema,
-  cacheFormValues,
+  metricFormSchema,
+  metricFormValues,
   useSaveMonitor,
-  type CacheFormValues,
+  type MetricFormValues,
 } from '../lib/monitor-form'
 import { rateColorStyle, rateTextClass } from '../lib/rate-color'
 import { formatCacheTokenSummary } from '../lib/status-format'
 import type { ChannelStatusItem } from '../types'
+import { FirstTokenFields } from './first-token-fields'
 import { MonitorBrand } from './monitor-brand'
 
 export function CacheSettingsFields() {
   const { t } = useTranslation()
-  const { control, resetField } = useFormContext<CacheFormValues>()
+  const { control, resetField } = useFormContext<MetricFormValues>()
   const enabled = useWatch({ control, name: 'cache_enabled' })
   const fields = [
     {
@@ -136,7 +137,7 @@ export function CacheSettingsFields() {
 
 function GroupCachePreview(props: {
   monitor: ChannelStatusItem
-  values: CacheFormValues
+  values: MetricFormValues
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -197,24 +198,17 @@ function GroupCachePreview(props: {
           {summary}
         </div>
       </section>
-      <div className='flex items-start gap-1.5'>
-        <Info
-          aria-hidden='true'
-          className='mt-0.5 size-4 shrink-0 text-sky-600 dark:text-sky-300'
-        />
-        {t('Display only. Logs and billing stay unchanged.')}
-      </div>
     </div>
   )
 }
 
-export function CacheSettingsDialog(props: {
+export function MetricSettingsDialog(props: {
   monitor: ChannelStatusItem | null
   onOpenChange: (open: boolean) => void
 }) {
   if (!props.monitor) return null
   return (
-    <CacheEditor
+    <MetricEditor
       key={props.monitor.id}
       monitor={props.monitor}
       onOpenChange={props.onOpenChange}
@@ -222,21 +216,23 @@ export function CacheSettingsDialog(props: {
   )
 }
 
-function CacheEditor(props: {
+function MetricEditor(props: {
   monitor: ChannelStatusItem
   onOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation()
   const monitor = props.monitor
   const formId = useId()
-  const form = useForm<CacheFormValues>({
-    resolver: zodResolver(cacheFormSchema),
+  const form = useForm<MetricFormValues>({
+    resolver: zodResolver(metricFormSchema),
     mode: 'onChange',
-    defaultValues: cacheFormValues(monitor),
+    defaultValues: metricFormValues(monitor),
   })
-  const preview = cacheFormSchema.safeParse(useWatch({ control: form.control }))
+  const preview = metricFormSchema.safeParse(
+    useWatch({ control: form.control })
+  )
   const mutation = useSaveMonitor(monitor.id, props.onOpenChange)
-  function save(values: CacheFormValues) {
+  function save(values: MetricFormValues) {
     if (!monitor.group || mutation.isPending) return
     mutation.mutate({
       group: monitor.group,
@@ -258,7 +254,7 @@ function CacheEditor(props: {
             {monitor.public_name}
           </span>
           <span className='max-w-[65%] shrink-0 leading-snug [overflow-wrap:anywhere]'>
-            · {t('Cache settings')}
+            · {t('Metric settings')}
           </span>
         </span>
       }
@@ -299,6 +295,11 @@ function CacheEditor(props: {
           {preview.success && preview.data.cache_enabled && (
             <GroupCachePreview monitor={monitor} values={preview.data} />
           )}
+          <FirstTokenFields monitor={monitor} />
+          <div className='text-muted-foreground flex items-start gap-1.5 text-xs'>
+            <Info aria-hidden className='mt-0.5 size-3.5 shrink-0' />
+            {t('Display only. Logs and billing stay unchanged.')}
+          </div>
         </form>
       </Form>
     </Dialog>

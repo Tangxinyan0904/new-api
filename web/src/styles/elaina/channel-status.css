@@ -156,10 +156,10 @@ body[data-theme-style='anime'] .channel-status-page {
     }
   }
   [data-slot='card-header'] {
-    padding: 1rem 1.125rem;
+    padding: 0.625rem 0.9375rem;
     > span:first-child {
-      width: 2.125rem;
-      height: 2.125rem;
+      width: 1.875rem;
+      height: 1.875rem;
       margin-inline-end: 0.25rem;
       box-shadow:
         0 0 0 1px var(--input),
@@ -168,7 +168,7 @@ body[data-theme-style='anime'] .channel-status-page {
     }
   }
   [data-slot='monitor-name'] {
-    font: 700 1.125rem/1.4 var(--journal-number);
+    font: 700 1.0625rem/1.2 var(--journal-number);
     color: var(--foreground);
   }
   [data-slot='card-content'] {
@@ -206,7 +206,7 @@ body[data-theme-style='anime'] .channel-status-page {
         color: var(--journal-blue);
       }
       strong {
-        font: 700 clamp(1.3rem, 7.5cqw, 1.75rem)/1.2 var(--journal-number);
+        font: 700 clamp(1.125rem, 6.2cqw, 1.45rem)/1.2 var(--journal-number);
         font-variant-numeric: lining-nums tabular-nums;
         letter-spacing: -0.03em;
       }
@@ -217,17 +217,17 @@ body[data-theme-style='anime'] .channel-status-page {
     }
   }
   [data-slot='card-footer'] {
-    margin: 0 0.3125rem 0.3125rem;
+    margin: 0 0.25rem;
     border: 0;
     border-top: 1px dashed var(--input);
     border-radius: 0 0 0.875rem 0.875rem;
     background: linear-gradient(90deg, var(--muted), var(--accent));
-    min-height: 2.6875rem;
+    min-height: 2rem;
     color: var(--muted-foreground);
     b {
       color: var(--foreground);
     }
-    > span:last-child {
+    > span:first-child {
       color: var(--journal-blue);
     }
   }
@@ -296,6 +296,10 @@ body[data-theme-style='anime'] .channel-status-page {
     }
     [data-slot='section-page-actions'] > div span {
       font-size: 0.6875rem;
+    }
+    /* Keep the admin actions clear of the illustration at phone widths. */
+    [data-slot='section-page-actions']:has(> button) > div > span {
+      display: none;
     }
   }
 }

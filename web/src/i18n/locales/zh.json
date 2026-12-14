@@ -8752,6 +8752,21 @@
     "Cache hit rate is cached input tokens divided by total input tokens.": "缓存命中率 = 缓存读取 Token 总数 ÷ 输入 Token 总数（不含输出）。",
     "Logged cache hit rate": "原始命中率",
     "Model cache hit rates include the group adjustment.": "各模型的缓存命中率已按分组设置调整。",
-    "Show cache hit rate": "显示缓存命中率"
+    "Show cache hit rate": "显示缓存命中率",
+    "Average first token": "平均首字",
+    "Card order": "卡片排序",
+    "Displayed time": "显示首字",
+    "Drag cards or use the arrows. The saved order applies to all categories.": "拖动或点击上下箭头调整顺序，保存后对所有分类生效。",
+    "Enter a non-negative time in seconds with up to three decimal places.": "请输入非负秒数，最多保留三位小数。",
+    "First-token compensation": "首字补偿",
+    "Lowest multiplier first": "按倍率从低到高",
+    "Measured first token": "实测首字",
+    "Metric settings": "指标设置",
+    "Minimum first-token time": "最低首字",
+    "No first-token samples in the last hour.": "最近 1 小时暂无有效首字样本。",
+    "Sort by price": "按价格排序",
+    "Streaming samples": "流式样本",
+    "Subtract from the average of successful streams. Times already below the minimum stay unchanged.": "从成功流式请求的平均首字时间中扣减，最低减至设定值。实测更快时保留实测值。",
+    "The monitor list changed. Refresh and try again.": "监控列表已变更，请刷新后重试。"
   }
 }

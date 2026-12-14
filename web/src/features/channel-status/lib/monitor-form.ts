@@ -36,13 +36,27 @@ const displayPercentage = z
     'Enter a value from 0 to 100 with up to two decimal places.'
   )
 
-export const cacheFormSchema = z.object({
+const seconds = z
+  .string()
+  .trim()
+  .refine(
+    (value) =>
+      /^\d+(\.\d{1,3})?$/.test(value) &&
+      Number.isSafeInteger(Math.round(Number(value) * 1000)),
+    'Enter a non-negative time in seconds with up to three decimal places.'
+  )
+export const firstTokenFormSchema = z.object({
+  first_token_compensation: seconds,
+  first_token_floor: seconds,
+})
+
+export const metricFormSchema = firstTokenFormSchema.extend({
   cache_enabled: z.boolean(),
   cache_compensation: displayPercentage,
   cache_display_cap: displayPercentage,
 })
 
-export const monitorFormSchema = cacheFormSchema.extend({
+export const monitorFormSchema = metricFormSchema.extend({
   group: z.string().trim().min(1, 'Choose a group'),
   public_name: z
     .string()
@@ -62,13 +76,17 @@ export const monitorFormSchema = cacheFormSchema.extend({
 
 export type MonitorFormInput = z.input<typeof monitorFormSchema>
 export type MonitorFormValues = z.output<typeof monitorFormSchema>
-export type CacheFormValues = z.infer<typeof cacheFormSchema>
+export type MetricFormValues = z.infer<typeof metricFormSchema>
 
-export function cacheFormValues(
+export function metricFormValues(
   monitor: ChannelStatusItem | null
-): CacheFormValues {
+): MetricFormValues {
   return {
     cache_enabled: monitor?.cache_enabled ?? false,
+    first_token_compensation: String(
+      (monitor?.first_token_compensation_ms ?? 0) / 1000
+    ),
+    first_token_floor: String((monitor?.first_token_floor_ms ?? 0) / 1000),
     cache_compensation: String(monitor?.cache_compensation ?? 0),
     cache_display_cap: String(monitor?.cache_display_cap ?? 100),
   }
@@ -83,7 +101,17 @@ export function useSaveMonitor(
   return useMutation({
     mutationFn: (values: MonitorFormValues) => {
       const input: ChannelStatusMonitorInput = {
-        ...values,
+        group: values.group,
+        public_name: values.public_name,
+        name_color: values.name_color,
+        public_enabled: values.public_enabled,
+        cache_enabled: values.cache_enabled,
+        first_token_compensation_ms: Math.round(
+          Number(values.first_token_compensation) * 1000
+        ),
+        first_token_floor_ms: Math.round(
+          Number(values.first_token_floor) * 1000
+        ),
         cache_compensation: Number(values.cache_compensation),
         cache_display_cap: Number(values.cache_display_cap),
       }

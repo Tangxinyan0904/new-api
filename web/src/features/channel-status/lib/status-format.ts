@@ -18,13 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
 
-import { formatNumber, formatUseTime } from '@/lib/format'
+import { formatNumber } from '@/lib/format'
 
 import type { ChannelModelStatus } from '../types'
 
-/** Formats a mean duration in milliseconds, or '-' without one. */
-export function formatAverageDuration(ms: number | null): string {
-  return ms === null ? '-' : formatUseTime(ms / 1000)
+/** Show a missing measurement separately from a compensated zero. */
+export function formatFirstTokenTime(ms?: number | null): string {
+  if (ms == null) return '—'
+  if (ms > 0 && ms < 100) return `${formatNumber(ms)}ms`
+  return `${formatNumber(ms / 1000)}s`
 }
 
 /** Show the raw token totals behind a displayed cache rate, including when capped. */

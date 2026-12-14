@@ -54,7 +54,7 @@ import { getGroups } from '@/features/users/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import {
-  cacheFormValues,
+  metricFormValues,
   monitorFormSchema,
   NAME_COLOR_PATTERN,
   useSaveMonitor,
@@ -62,7 +62,8 @@ import {
   type MonitorFormValues,
 } from '../lib/monitor-form'
 import type { ChannelStatusItem } from '../types'
-import { CacheSettingsFields } from './cache-settings-dialog'
+import { FirstTokenFields } from './first-token-fields'
+import { CacheSettingsFields } from './metric-settings-dialog'
 
 function formValues(monitor: ChannelStatusItem | null): MonitorFormInput {
   return {
@@ -70,7 +71,7 @@ function formValues(monitor: ChannelStatusItem | null): MonitorFormInput {
     public_name: monitor?.public_name ?? '',
     name_color: monitor?.name_color ?? '',
     public_enabled: monitor?.public_enabled ?? true,
-    ...cacheFormValues(monitor),
+    ...metricFormValues(monitor),
   }
 }
 
@@ -133,7 +134,7 @@ function MonitorEditor(props: MonitorFormProps) {
       <Form {...form}>
         <form
           id={formId}
-          className='flex flex-col gap-4'
+          className='flex flex-col gap-3'
           onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
         >
           <FormField
@@ -243,6 +244,7 @@ function MonitorEditor(props: MonitorFormProps) {
             }}
           />
           <CacheSettingsFields />
+          <FirstTokenFields />
           <FormField
             control={form.control}
             name='public_enabled'

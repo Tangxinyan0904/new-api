@@ -22,7 +22,7 @@ const (
 	channelStatusDegradedRate    = 50.0
 	channelStatusCacheTTL        = time.Minute
 	// channelStatusClosedDelaySeconds is how long after a bucket ends its
-	// cache hits are kept, allowing for clock skew between nodes.
+	// metrics are cached, allowing for clock skew between nodes.
 	channelStatusClosedDelaySeconds = 60
 
 	ChannelStatusOperational = "operational"
@@ -35,16 +35,17 @@ var (
 	channelStatusNow     = time.Now
 	channelStatusCacheMu sync.Mutex
 	channelStatusCache   *ChannelStatusSnapshot
-	// channelStatusClosedCache keeps the cache tallies of ended buckets by
-	// bucket start, so a rebuild reads the logs of the open bucket only.
+	// Keep the raw token and timing sums of closed buckets. Refreshes only
+	// stream the metadata for buckets still accepting samples.
 	// Guarded by channelStatusCacheMu.
 	channelStatusClosedCache = map[int64]channelStatusBucketCache{}
 )
 
-// Keep raw token sums so edits to compensation or caps can reuse closed buckets.
+// Keep raw sums so changes to display settings can reuse closed buckets.
 type channelStatusBucketCache struct {
-	Groups []string
-	Models map[channelStatusCacheKey]ChannelStatusCacheTokens
+	Groups      []string
+	CacheGroups []string
+	Models      map[channelStatusCacheKey]ChannelStatusUsage
 }
 
 type channelStatusCacheKey struct {
@@ -52,14 +53,20 @@ type channelStatusCacheKey struct {
 	Model string
 }
 
-// ChannelStatusCacheTokens is the unadjusted usage of a model or group.
-type ChannelStatusCacheTokens struct {
-	Read  int64
-	Input int64
+// ChannelStatusUsage holds raw totals, never averages of buckets or models.
+type ChannelStatusUsage struct {
+	Read              int64
+	Input             int64
+	FirstTokenSumMs   float64
+	FirstTokenSamples int64
 }
 
-func (tokens ChannelStatusCacheTokens) plus(other ChannelStatusCacheTokens) ChannelStatusCacheTokens {
-	return ChannelStatusCacheTokens{Read: tokens.Read + other.Read, Input: tokens.Input + other.Input}
+func (tokens ChannelStatusUsage) plus(other ChannelStatusUsage) ChannelStatusUsage {
+	return ChannelStatusUsage{
+		Read: tokens.Read + other.Read, Input: tokens.Input + other.Input,
+		FirstTokenSumMs:   tokens.FirstTokenSumMs + other.FirstTokenSumMs,
+		FirstTokenSamples: tokens.FirstTokenSamples + other.FirstTokenSamples,
+	}
 }
 
 // ChannelStatusTally counts the outcome of user requests.
@@ -81,8 +88,8 @@ type ChannelStatusGroupStats struct {
 	Total      ChannelStatusTally
 	Buckets    [channelStatusBucketCount]ChannelStatusTally
 	Models     map[string]*ChannelStatusTally
-	Cache      ChannelStatusCacheTokens
-	ModelCache map[string]ChannelStatusCacheTokens
+	Usage      ChannelStatusUsage
+	ModelUsage map[string]ChannelStatusUsage
 }
 
 // ChannelStatusSnapshot holds the last hour of every monitored group. The
@@ -98,23 +105,30 @@ func (snapshot *ChannelStatusSnapshot) group(name string) *ChannelStatusGroupSta
 	if stats == nil {
 		stats = &ChannelStatusGroupStats{
 			Models:     map[string]*ChannelStatusTally{},
-			ModelCache: map[string]ChannelStatusCacheTokens{},
+			ModelUsage: map[string]ChannelStatusUsage{},
 		}
 		snapshot.Groups[name] = stats
 	}
 	return stats
 }
 
-func (bucket *channelStatusBucketCache) record(group, modelName string, read, input int64) {
+func (bucket *channelStatusBucketCache) record(group, modelName string, read, input int64, firstTokenMs float64) {
 	key := channelStatusCacheKey{Group: group, Model: modelName}
-	bucket.Models[key] = bucket.Models[key].plus(ChannelStatusCacheTokens{Read: read, Input: input})
+	usage := bucket.Models[key]
+	usage.Read += read
+	usage.Input += input
+	if firstTokenMs > 0 {
+		usage.FirstTokenSumMs += firstTokenMs
+		usage.FirstTokenSamples++
+	}
+	bucket.Models[key] = usage
 }
 
 func (snapshot *ChannelStatusSnapshot) addCacheBucket(bucket channelStatusBucketCache) {
 	for key, tokens := range bucket.Models {
 		stats := snapshot.group(key.Group)
-		stats.Cache = stats.Cache.plus(tokens)
-		stats.ModelCache[key.Model] = stats.ModelCache[key.Model].plus(tokens)
+		stats.Usage = stats.Usage.plus(tokens)
+		stats.ModelUsage[key.Model] = stats.ModelUsage[key.Model].plus(tokens)
 	}
 }
 
@@ -148,8 +162,8 @@ func IsChannelStatusFailure(statusCode int) bool {
 // request is counted once: as a success if it has a consume log, even after
 // failed retries, otherwise as a failure if its last error is a service
 // failure. Requests that failed because of their own input are left out.
-// For groups with cache statistics enabled, sum read and input tokens from
-// successful requests. Callers hold channelStatusCacheMu.
+// Successful streams contribute valid first-token samples independently of
+// the optional cache display. Callers hold channelStatusCacheMu.
 func BuildChannelStatusSnapshot(monitors []model.ChannelStatusMonitor, now int64) (*ChannelStatusSnapshot, error) {
 	windowEnd := (now/ChannelStatusBucketSeconds + 1) * ChannelStatusBucketSeconds
 	snapshot := &ChannelStatusSnapshot{
@@ -168,6 +182,7 @@ func BuildChannelStatusSnapshot(monitors []model.ChannelStatusMonitor, now int64
 			cacheGroups = append(cacheGroups, monitor.Group)
 		}
 	}
+	slices.Sort(groups)
 	slices.Sort(cacheGroups)
 	for bucket := range channelStatusBucketCount {
 		start := snapshot.WindowStart + int64(bucket)*ChannelStatusBucketSeconds
@@ -176,16 +191,16 @@ func BuildChannelStatusSnapshot(monitors []model.ChannelStatusMonitor, now int64
 		if err != nil {
 			return nil, err
 		}
+		if len(rows) == 0 {
+			continue
+		}
 		for _, row := range rows {
 			snapshot.record(row.GroupName, row.ModelName, bucket, ChannelStatusTally{Success: row.Count, DurationSum: row.UseTime})
 		}
-		if len(cacheGroups) == 0 {
-			continue
-		}
 		counted, closed := channelStatusClosedCache[start]
-		if !closed || !slices.Equal(counted.Groups, cacheGroups) {
-			counted = channelStatusBucketCache{Groups: cacheGroups, Models: map[channelStatusCacheKey]ChannelStatusCacheTokens{}}
-			if err := model.StreamChannelStatusCacheTokens(cacheGroups, start, end, counted.record); err != nil {
+		if !closed || !slices.Equal(counted.Groups, groups) || !slices.Equal(counted.CacheGroups, cacheGroups) {
+			counted = channelStatusBucketCache{Groups: groups, CacheGroups: cacheGroups, Models: map[channelStatusCacheKey]ChannelStatusUsage{}}
+			if err := model.StreamChannelStatusUsage(groups, cacheGroups, start, end, counted.record); err != nil {
 				return nil, err
 			}
 			if end+channelStatusClosedDelaySeconds <= now {
@@ -281,19 +296,31 @@ type ChannelStatusFigures struct {
 	AverageDurationMs *float64 `json:"average_duration_ms"`
 }
 
-// ChannelStatusCacheFigures leaves both rates null without input tokens.
-type ChannelStatusCacheFigures struct {
-	CacheEnabled     bool     `json:"cache_enabled"`
-	CacheReadTokens  int64    `json:"cache_read_tokens"`
-	CacheInputTokens int64    `json:"cache_input_tokens"`
-	CacheHitRate     *float64 `json:"cache_hit_rate"`
-	CacheDisplayRate *float64 `json:"cache_display_rate"`
+// ChannelStatusMetrics keeps measured and adjusted values separate. A metric
+// without valid samples stays null, regardless of its display settings.
+type ChannelStatusMetrics struct {
+	AverageFirstTokenMs *float64 `json:"average_first_token_ms"`
+	DisplayFirstTokenMs *float64 `json:"display_first_token_ms"`
+	FirstTokenSamples   int64    `json:"first_token_samples"`
+	CacheEnabled        bool     `json:"cache_enabled"`
+	CacheReadTokens     int64    `json:"cache_read_tokens"`
+	CacheInputTokens    int64    `json:"cache_input_tokens"`
+	CacheHitRate        *float64 `json:"cache_hit_rate"`
+	CacheDisplayRate    *float64 `json:"cache_display_rate"`
 }
 
-// ChannelStatusCacheFiguresOf applies compensation and the cap once per group
-// or model. A group's rate must never be an average of adjusted model rates.
-func ChannelStatusCacheFiguresOf(tokens ChannelStatusCacheTokens, monitor model.ChannelStatusMonitor) ChannelStatusCacheFigures {
-	figures := ChannelStatusCacheFigures{CacheEnabled: monitor.CacheEnabled()}
+// ChannelStatusMetricsOf applies adjustments once after summing all samples
+// in a group or model. Never average the adjusted values of individual models.
+func ChannelStatusMetricsOf(tokens ChannelStatusUsage, monitor model.ChannelStatusMonitor) ChannelStatusMetrics {
+	figures := ChannelStatusMetrics{CacheEnabled: monitor.CacheEnabled()}
+	if tokens.FirstTokenSamples > 0 {
+		avg := tokens.FirstTokenSumMs / float64(tokens.FirstTokenSamples)
+		figures.AverageFirstTokenMs = &avg
+		figures.FirstTokenSamples = tokens.FirstTokenSamples
+		// A group already faster than the floor keeps its measured time.
+		reduced := avg - float64(monitor.FirstTokenCompensationMs)
+		figures.DisplayFirstTokenMs = new(min(avg, max(float64(monitor.FirstTokenFloorMs), reduced)))
+	}
 	if !figures.CacheEnabled || tokens.Input <= 0 {
 		return figures
 	}

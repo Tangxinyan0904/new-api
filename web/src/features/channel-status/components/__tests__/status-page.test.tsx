@@ -62,6 +62,10 @@ const vip: ChannelStatusItem = {
   public_name: 'VIP lane',
   name_color: '#123ABC',
   group: 'vip',
+  group_ratio: 0.16,
+  average_first_token_ms: 1250,
+  display_first_token_ms: 800,
+  first_token_samples: 80,
   group_category: 'Chinese models and others',
   public_enabled: false,
   status: 'operational',
@@ -89,6 +93,10 @@ const quiet: ChannelStatusItem = {
   public_name: 'Quiet group',
   name_color: '',
   group: 'Gemini-fast',
+  group_ratio: 0.05,
+  average_first_token_ms: null,
+  display_first_token_ms: null,
+  first_token_samples: 0,
   group_category: 'Gemini',
   public_enabled: true,
   status: 'unknown',
@@ -148,6 +156,9 @@ function renderPage(staff: boolean, publicItem: ChannelStatusItem = quiet) {
             models: [
               {
                 model: 'gpt-5',
+                average_first_token_ms: 1800,
+                display_first_token_ms: 1350,
+                first_token_samples: 70,
                 status: 'operational',
                 success_rate: 100,
                 success_count: 100,
@@ -160,6 +171,9 @@ function renderPage(staff: boolean, publicItem: ChannelStatusItem = quiet) {
               },
               {
                 model: 'claude',
+                average_first_token_ms: 420,
+                display_first_token_ms: 420,
+                first_token_samples: 10,
                 status: 'operational',
                 success_rate: 1000 / 11,
                 success_count: 10,
@@ -172,6 +186,9 @@ function renderPage(staff: boolean, publicItem: ChannelStatusItem = quiet) {
               },
               {
                 model: 'image',
+                average_first_token_ms: null,
+                display_first_token_ms: null,
+                first_token_samples: 0,
                 status: 'operational',
                 success_rate: 100,
                 cache_input_tokens: 0,
@@ -207,7 +224,7 @@ afterEach(() => {
 })
 
 describe('ChannelStatus', () => {
-  it('shows the last-hour success rate, requests and average duration', async () => {
+  it('shows the group rate, requests and adjusted first token instead of duration', async () => {
     renderPage(true)
     const card = await screen.findByRole('button', {
       name: 'View VIP lane details',
@@ -215,7 +232,11 @@ describe('ChannelStatus', () => {
 
     expect(within(card).getByText('99.2%')).toBeInTheDocument()
     expect(within(card).getByText('112')).toBeInTheDocument()
-    expect(within(card).getByText('2.5s')).toBeInTheDocument()
+    expect(within(card).getByText('0.16x')).toBeVisible()
+    expect(within(card).getByText('Average first token')).toBeVisible()
+    expect(within(card).getByText('0.8s')).toBeVisible()
+    expect(within(card).queryByText('2.5s')).toBeNull()
+    expect(within(card).queryByText('Average duration')).toBeNull()
   })
 
   it('shows the adjusted cache hit rate and explains the raw token totals', async () => {
@@ -238,6 +259,36 @@ describe('ChannelStatus', () => {
       'title',
       expect.stringContaining('1,270 of 2,000 input tokens')
     )
+  })
+
+  it('keeps first-token timing available without cache statistics and keeps a measured zero distinct from no samples', async () => {
+    renderPage(false, {
+      ...quiet,
+      average_first_token_ms: 200,
+      display_first_token_ms: 0,
+      first_token_samples: 1,
+    })
+    const card = within(
+      await screen.findByRole('button', { name: 'View Quiet group details' })
+    )
+    expect(card.getByText('Average first token')).toBeVisible()
+    expect(card.getByText('0s')).toBeVisible()
+    expect(card.getByText('Adjusted')).toBeVisible()
+    expect(card.queryByText('Cache hit rate')).toBeNull()
+  })
+
+  it('shows a viewer discount beside the group alias without exposing the internal name', async () => {
+    renderPage(false, {
+      ...quiet,
+      group_ratio: 0.06,
+      original_group_ratio: 0.16,
+    })
+    const card = within(
+      await screen.findByRole('button', { name: 'View Quiet group details' })
+    )
+    expect(card.getByText('0.06x')).toBeVisible()
+    expect(card.getByText('0.16x').closest('del')).not.toBeNull()
+    expect(card.queryByText(/Gemini-fast/)).toBeNull()
   })
 
   it('leaves out the cache figure when the monitor disables cache statistics', async () => {
@@ -314,7 +365,12 @@ describe('ChannelStatus', () => {
     ).toHaveAccessibleDescription(
       '380 of 1,000 input tokens served from cache.'
     )
-    expect(panel.getByText('—')).toBeVisible()
+    expect(panel.getAllByText('—')).toHaveLength(2)
+    expect(panel.getByText('0.8s')).toBeVisible()
+    expect(panel.getByText('1.25s')).toBeVisible()
+    expect(panel.getByText('1.35s')).toBeVisible()
+    expect(panel.getByText('0.42s')).toBeVisible()
+    expect(panel.queryByText('Average duration')).toBeNull()
     expect(panel.getAllByRole('progressbar')).toHaveLength(2)
     expect(panel.getByText('43%')).toBeVisible()
     expect(panel.getByText('89%')).toBeVisible()
@@ -421,11 +477,11 @@ describe('ChannelStatus', () => {
     }
   )
 
-  it('opens cache settings separately without drilling into model details', async () => {
+  it('opens metric settings separately without drilling into model details', async () => {
     const user = userEvent.setup()
     const get = renderPage(true)
     await user.click(
-      await screen.findByRole('button', { name: 'Cache settings · VIP lane' })
+      await screen.findByRole('button', { name: 'Metric settings · VIP lane' })
     )
     expect(
       await screen.findByRole('switch', { name: 'Show cache hit rate' })
@@ -449,8 +505,8 @@ describe('ChannelStatus', () => {
     expect(
       within(card).getByText('0%').style.getPropertyValue('--rate-hue')
     ).not.toBe('')
-    expect(within(card).getByText('Adjusted')).toBeVisible()
-    expect(screen.queryByRole('button', { name: /Cache settings/ })).toBeNull()
+    expect(within(card).getAllByText('Adjusted')).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: /Metric settings/ })).toBeNull()
   })
 
   it('keeps filter controls available if no monitors match', async () => {
@@ -472,13 +528,67 @@ describe('ChannelStatus', () => {
     expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(2)
   })
 
+  it('saves the full list in a custom order even while filtered, then restores price order', async () => {
+    const user = userEvent.setup()
+    const save = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    renderPage(true)
+    await user.click(await screen.findByRole('radio', { name: 'Gemini 1' }))
+    await user.click(screen.getByRole('button', { name: 'Card order' }))
+    const panel = within(screen.getByRole('dialog'))
+    expect(panel.queryByRole('button', { name: /Remove / })).toBeNull()
+    await user.click(panel.getByRole('button', { name: 'Move Quiet group up' }))
+    await user.click(panel.getByRole('button', { name: 'Save' }))
+    expect(save).toHaveBeenCalledWith(
+      '/api/channel-monitor/order',
+      { ids: [18, 17] },
+      expect.anything()
+    )
+    await user.click(screen.getByRole('button', { name: 'Card order' }))
+    const reset = within(screen.getByRole('dialog'))
+    await user.click(reset.getByRole('button', { name: 'Sort by price' }))
+    await user.click(reset.getByRole('button', { name: 'Save' }))
+    expect(save).toHaveBeenLastCalledWith(
+      '/api/channel-monitor/order',
+      { ids: [] },
+      expect.anything()
+    )
+  })
+
+  it('moves a card with the keyboard and discards unsaved changes on cancel', async () => {
+    const user = userEvent.setup()
+    const save = vi.spyOn(api, 'put')
+    renderPage(true)
+    await user.click(await screen.findByRole('button', { name: 'Card order' }))
+    const dialog = within(screen.getByRole('dialog'))
+    const handle = dialog.getByRole('button', {
+      name: 'Drag Quiet group to reorder',
+    })
+    handle.focus()
+    await user.keyboard('{ArrowUp}')
+    expect(
+      dialog.getByRole('button', { name: 'Move Quiet group up' })
+    ).toBeDisabled()
+    expect(dialog.getByText('Manual order')).toBeVisible()
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+    expect(save).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Card order' }))
+    expect(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'Move VIP lane up',
+      })
+    ).toBeDisabled()
+  })
+
   it('shows users the public monitors without management controls', async () => {
     renderPage(false)
     await screen.findByRole('button', { name: 'View Quiet group details' })
 
     expect(screen.queryByRole('button', { name: 'Add monitor' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Card order' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
     expect(screen.queryByText(/^Group:/)).toBeNull()
-    expect(screen.queryByRole('button', { name: /Cache settings/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Metric settings/ })).toBeNull()
   })
 })
