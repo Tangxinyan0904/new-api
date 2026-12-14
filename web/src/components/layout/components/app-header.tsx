@@ -21,6 +21,7 @@ import { LanguageSwitcher } from '@/components/language-switcher'
 import { NotificationPopover } from '@/components/notification-popover'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
+import { ThemeQuickSwitcher } from '@/components/theme-quick-switcher'
 import { CanvasUpdateAction } from '@/features/site-version/canvas-update-action'
 import { SystemVersionLabel } from '@/features/site-version/system-version-label'
 import { useNotifications } from '@/hooks/use-notifications'
@@ -125,15 +126,19 @@ export function AppHeader({
       ) : null}
 
       {rightContent ?? (
-        <div className='ms-auto flex shrink-0 items-center gap-1 sm:gap-2'>
+        <div className='ms-auto flex shrink-0 items-center gap-1 max-[375px]:gap-0 sm:gap-2'>
           {showTopNav && (
             <div className='me-1 hidden lg:block'>
-              <TopNav links={links} />
+              <TopNav
+                links={links}
+                className='lg:max-xl:space-x-2 lg:max-xl:[&_a]:text-xs'
+              />
             </div>
           )}
           {showSearch && (
-            <Search className='w-8 flex-none [&>span]:hidden sm:[&>span]:inline' />
+            <Search className='w-8 flex-none max-sm:px-0 lg:max-xl:w-8 lg:max-xl:px-0 lg:max-xl:[&>kbd]:hidden [&>span]:hidden sm:max-lg:[&>span]:inline xl:[&>span]:inline' />
           )}
+          {showConfigDrawer && <ThemeQuickSwitcher variant='header' />}
           {showNotifications && (
             <NotificationPopover
               open={notifications.popoverOpen}

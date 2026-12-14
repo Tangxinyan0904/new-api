@@ -49,6 +49,7 @@ export function ApiInfoPanel() {
 
   return (
     <PanelWrapper
+      className='overview-api-info'
       title={
         <span className='flex items-center gap-2'>
           <IconBadge tone='info' size='sm'>
@@ -65,7 +66,7 @@ export function ApiInfoPanel() {
       contentClassName='p-0'
     >
       <ScrollArea className='h-72'>
-        <div>
+        <div className='overview-entries'>
           {list.map((item: ApiInfoItem, idx: number) => (
             <div
               key={item.url}

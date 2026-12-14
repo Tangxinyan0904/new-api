@@ -59,6 +59,7 @@ export function AnnouncementsPanel() {
 
   return (
     <PanelWrapper
+      className='overview-announcements'
       title={
         <span className='flex items-center gap-2'>
           <IconBadge tone='warning' size='sm'>
@@ -75,7 +76,7 @@ export function AnnouncementsPanel() {
       contentClassName='p-0'
     >
       <ScrollArea className='h-72'>
-        <div>
+        <div className='overview-entries'>
           {list.map((item: AnnouncementItem, idx: number) => {
             const key = item.id ?? `announcement-${idx}`
             return (

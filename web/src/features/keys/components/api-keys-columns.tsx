@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next'
 
 import { StatusBadge } from '@/components/status-badge'
 import { Checkbox } from '@/components/ui/checkbox'
+import { useThemeCustomization } from '@/context/theme-customization-provider'
 import { toIntlLocale } from '@/i18n/languages'
 import { getUserGroups } from '@/lib/api'
 import { getCurrencyDisplay } from '@/lib/currency'
@@ -96,6 +97,7 @@ function useApiKeyActivity(): Map<number, ApiKeyActivity> | undefined {
 
 export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
   const { t, i18n } = useTranslation()
+  const anime = useThemeCustomization().customization.style === 'anime'
   useSystemConfigStore((state) => state.config.currency)
   const { meta: currency } = getCurrencyDisplay()
   const quotaUnit = currency.kind === 'tokens' ? t('Tokens') : currency.symbol
@@ -136,7 +138,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         cell: ({ row }) => (
           <span className='font-medium'>{row.getValue('name')}</span>
         ),
-        size: 180,
+        size: anime ? 124 : 180,
         meta: { mobileTitle: true },
       },
       {
@@ -156,7 +158,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
           )
         },
         filterFn: (row, id, value) => value.includes(String(row.getValue(id))),
-        size: 120,
+        size: anime ? 90 : 120,
         meta: { mobileBadge: true },
       },
       {
@@ -165,15 +167,15 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         header: t('API Key'),
         cell: ({ row }) => <ApiKeyCell apiKey={row.original} />,
         enableSorting: false,
-        size: 260,
+        size: anime ? 226 : 260,
       },
       {
         id: 'quota',
         accessorKey: 'remain_quota',
         header: `${t('Quota')} (${quotaUnit})`,
         cell: ({ row }) => <ApiKeyQuotaCell apiKey={row.original} now={now} />,
-        size: 260,
-        minSize: 260,
+        size: anime ? 156 : 260,
+        minSize: anime ? 156 : 260,
       },
       {
         id: 'today_quota',
@@ -184,7 +186,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
             {formatQuota(row.original.today_quota ?? 0)}
           </span>
         ),
-        size: 150,
+        size: anime ? 105 : 150,
       },
       {
         accessorKey: 'group',
@@ -196,7 +198,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
           />
         ),
         enableSorting: false,
-        size: 400,
+        size: anime ? 205 : 400,
         meta: { mobileHidden: true },
       },
       {
@@ -227,7 +229,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
           />
         ),
         enableSorting: false,
-        size: 130,
+        size: anime ? 108 : 130,
       },
       {
         id: 'activity_time',
@@ -268,7 +270,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
             />
           )
         },
-        size: 180,
+        size: anime ? 74 : 180,
         meta: { mobileHidden: true },
       },
       {
@@ -278,6 +280,6 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         meta: { pinned: 'right' as const },
       },
     ],
-    [t, quotaUnit, now, groupOptions, activity, locale, justNowLabel]
+    [t, quotaUnit, now, groupOptions, activity, locale, justNowLabel, anime]
   )
 }

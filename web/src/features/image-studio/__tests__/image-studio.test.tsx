@@ -399,6 +399,7 @@ describe('image studio', () => {
         name: 'Request URL',
       })
       expect(select).toHaveDisplayValue(new RegExp('Main'))
+      expect(screen.getByText('Main')).toBeInTheDocument()
       expect(
         screen.getByRole('option', {
           name: new RegExp('Japan.*jp.example.test'),
@@ -408,6 +409,9 @@ describe('image studio', () => {
         screen.queryByRole('option', { name: /Unsafe|Duplicate/ })
       ).toBeNull()
       await user.selectOptions(select, jp)
+      const displayedAddress = screen.getByText(jp)
+      expect(displayedAddress.parentElement).toHaveTextContent('Japan')
+      expect(screen.queryByText('Main')).toBeNull()
       await user.click(screen.getByRole('combobox', { name: 'Group' }))
       await user.click(await screen.findByRole('option', { name: '生图' }))
       await user.click(await screen.findByRole('combobox', { name: 'Model' }))

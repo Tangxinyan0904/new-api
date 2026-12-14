@@ -24,9 +24,40 @@ import { Button } from '@/components/ui/button'
 import { useTheme } from '@/context/theme-provider'
 import { cn } from '@/lib/utils'
 
-export function ThemeQuickSwitcher() {
+export function ThemeQuickSwitcher(props: { variant?: 'header' | 'menu' }) {
   const { t } = useTranslation()
-  const { theme, setTheme } = useTheme()
+  const { theme, resolvedTheme, setTheme } = useTheme()
+
+  if (props.variant === 'header') {
+    return (
+      <div
+        role='group'
+        aria-label={t('Theme')}
+        className='header-theme-switch bg-muted/60 flex shrink-0 items-center rounded-full border p-0.5'
+      >
+        {(['light', 'dark'] as const).map((mode) => {
+          const Icon = mode === 'light' ? Sun : MoonStar
+          const label = mode === 'light' ? t('Daytime') : t('Nighttime')
+          return (
+            <Button
+              key={mode}
+              type='button'
+              size='sm'
+              variant='ghost'
+              aria-label={label}
+              title={label}
+              aria-pressed={resolvedTheme === mode}
+              onClick={() => setTheme(mode)}
+              className='text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground h-7 w-7 px-0 text-xs aria-pressed:shadow-sm xl:w-auto xl:px-2.5'
+            >
+              <Icon aria-hidden='true' />
+              <span className='hidden xl:inline'>{label}</span>
+            </Button>
+          )
+        })}
+      </div>
+    )
+  }
 
   return (
     <div className='px-2 pt-1.5 pb-1'>
