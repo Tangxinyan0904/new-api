@@ -34,7 +34,6 @@ import { useAuthStore } from '@/stores/auth-store'
 import {
   channelCostQueryKeys,
   getChannelCostStats,
-  getChannelUpstreamCosts,
   updateChannelCostRatio,
   updateChannelUpstreamBilling,
 } from './api'
@@ -42,11 +41,12 @@ import { BillingAccountsDialog } from './components/billing-accounts-dialog'
 import { ChannelCostGroupSection } from './components/channel-cost-group-section'
 import { ChannelCostSummary } from './components/channel-cost-summary'
 import { UpstreamBalanceSection } from './components/upstream-balance-section'
-import { useUpstreamReport, viewerTimezone } from './hooks/use-upstream-report'
 import {
-  allocateUpstreamCosts,
-  getChannelCostRangeStarts,
-} from './lib/channel-cost-math'
+  CHANNEL_COST_REFETCH_MS,
+  useChannelCostRangeStarts,
+  useUpstreamReport,
+} from './hooks/use-upstream-report'
+import { allocateUpstreamCosts } from './lib/channel-cost-math'
 import type { ApiResponse } from './types'
 
 export function ChannelCosts() {
@@ -55,45 +55,47 @@ export function ChannelCosts() {
   const user = useAuthStore((state) => state.auth.user)
   const canEdit = hasPermission(user, 'channel_cost', 'write')
   const [manageAccount, setManageAccount] = useState<string | null>(null)
-  const starts = getChannelCostRangeStarts(new Date())
+  const starts = useChannelCostRangeStarts()
   const query = useQuery({
     queryKey: channelCostQueryKeys.stats(starts),
     queryFn: () => getChannelCostStats(starts),
+    refetchInterval: CHANNEL_COST_REFETCH_MS,
   })
   const stats = query.data
   const groups = useMemo(() => stats?.groups ?? [], [stats])
   const hasUpstreamBilling = groups.some((group) =>
     group.channels.some((channel) => channel.upstream_billing !== null)
   )
-  const { query: upstreamQuery, queryKey: upstreamKey } =
-    useUpstreamReport(hasUpstreamBilling)
-  const [refreshingUpstream, setRefreshingUpstream] = useState(false)
+  const { query: upstreamQuery, refresh: refreshBill } = useUpstreamReport(
+    starts,
+    hasUpstreamBilling
+  )
+  // Failed refetches keep the previous report in React Query. Fall back to
+  // the configured ratios instead of subtracting an old bill from new usage.
+  const report =
+    hasUpstreamBilling && !upstreamQuery.isError
+      ? upstreamQuery.data
+      : undefined
   const upstreamCosts = useMemo(
     () =>
-      new Map(
-        (upstreamQuery.data?.channels ?? []).map((cost) => [
-          cost.channel_id,
-          cost,
-        ])
-      ),
-    [upstreamQuery.data]
+      new Map((report?.channels ?? []).map((cost) => [cost.channel_id, cost])),
+    [report]
   )
   const shares = useMemo(
-    () => allocateUpstreamCosts(groups, upstreamQuery.data?.channels ?? []),
-    [groups, upstreamQuery.data]
+    () => allocateUpstreamCosts(groups, report?.channels ?? []),
+    [groups, report]
   )
-  const accounts = upstreamQuery.data?.accounts ?? []
+  const accounts = report?.accounts ?? []
   const lowAccounts = accounts.filter((account) => account.low).length
 
-  const refreshUpstream = async () => {
-    setRefreshingUpstream(true)
+  const refreshCosts = async () => {
     try {
-      const report = await getChannelUpstreamCosts(starts, viewerTimezone, true)
-      queryClient.setQueryData(upstreamKey, report)
+      await Promise.all([
+        refreshBill(),
+        query.refetch({ cancelRefetch: false }),
+      ])
     } catch (error) {
       handleServerError(error)
-    } finally {
-      setRefreshingUpstream(false)
     }
   }
 
@@ -135,8 +137,8 @@ export function ChannelCosts() {
               type='button'
               size='sm'
               variant='outline'
-              disabled={refreshingUpstream || upstreamQuery.isFetching}
-              onClick={() => void refreshUpstream()}
+              disabled={query.isFetching || upstreamQuery.isFetching}
+              onClick={() => void refreshCosts()}
             >
               <RefreshCw data-icon='inline-start' aria-hidden='true' />
               {t('Refresh upstream bills')}
@@ -164,7 +166,7 @@ export function ChannelCosts() {
             )}
             {hasUpstreamBilling &&
               (upstreamQuery.isError ||
-                upstreamQuery.data?.channels.some((ch) => ch.error)) && (
+                report?.channels.some((ch) => ch.error)) && (
                 <Alert variant='destructive'>
                   <TriangleAlert aria-hidden='true' />
                   <AlertDescription>
