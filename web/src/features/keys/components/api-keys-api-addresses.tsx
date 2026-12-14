@@ -71,11 +71,12 @@ export function ApiKeysApiAddresses() {
 
   return (
     <section
+      data-slot='api-key-addresses'
       aria-label={t('API Addresses')}
-      className='border-border/70 bg-muted/20 rounded-lg border p-3'
+      className='border-border/70 bg-muted/20 @container/addresses max-h-72 shrink-0 overflow-y-auto rounded-lg border p-3 sm:max-h-[max(8rem,26svh)]'
     >
       <div className='mb-2 text-sm font-medium'>{t('API Addresses')}</div>
-      <div className='grid grid-cols-1 gap-2 lg:grid-cols-2'>
+      <div className='grid grid-cols-1 gap-2 @min-[60rem]/addresses:grid-cols-2'>
         {apiInfoAddresses.map((item) => {
           const title = item.route || item.description || t('API URL')
           const v1Url = appendApiV1Path(item.url)
@@ -117,8 +118,13 @@ export function ApiKeysApiAddresses() {
                   aria-hidden='true'
                 />
                 <div className='min-w-0'>
-                  <div className='truncate text-sm font-medium'>{title}</div>
-                  <div className='text-muted-foreground truncate font-mono text-xs'>
+                  <div className='truncate text-sm font-medium' title={title}>
+                    {title}
+                  </div>
+                  <div
+                    className='text-muted-foreground truncate font-mono text-xs'
+                    title={item.url}
+                  >
                     {item.url}
                   </div>
                 </div>

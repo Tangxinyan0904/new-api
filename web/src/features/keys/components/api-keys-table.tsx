@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import { flexRender, type Table as TanstackTable } from '@tanstack/react-table'
-import { BookOpen, Database } from 'lucide-react'
+import { BookOpen, Database, PanelsTopLeft, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -31,7 +31,7 @@ import {
   useDataTable,
 } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
-import { buttonVariants } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import {
   Empty,
   EmptyDescription,
@@ -41,6 +41,7 @@ import {
 } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useThemeCustomization } from '@/context/theme-customization-provider'
 import { useStatus } from '@/hooks/use-status'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { formatQuota } from '@/lib/format'
@@ -153,6 +154,7 @@ function ApiKeysMobileList({
         return (
           <div
             key={row.id}
+            data-slot='api-key-mobile-card'
             className={cn(
               'border-border/60 bg-card min-w-0 space-y-2 rounded-xl border p-3.5 text-xs leading-4',
               isDisabledApiKeyRow(apiKey) && DISABLED_ROW_MOBILE
@@ -226,6 +228,44 @@ function ApiKeysMobileList({
           </div>
         )
       })}
+    </div>
+  )
+}
+
+function ApiKeyGuideActions() {
+  const { t } = useTranslation()
+  const { customization, setStyle } = useThemeCustomization()
+  const anime = customization.style === 'anime'
+  const action = anime
+    ? t('Switch to default style')
+    : t('Switch to Elaina style')
+  const Icon = anime ? PanelsTopLeft : Sparkles
+
+  return (
+    <div className='api-key-guide-actions inline-flex max-w-full items-stretch gap-2'>
+      <Link
+        to='/docs'
+        search={{ page: 'agent-setup' }}
+        className={cn(
+          buttonVariants({ variant: 'pay', size: 'sm' }),
+          'h-auto min-h-8 min-w-0 shrink py-1 text-center text-xs leading-tight whitespace-normal text-rose-950 sm:text-[0.85rem]'
+        )}
+      >
+        <BookOpen aria-hidden='true' />
+        {t('Client setup guide')}
+      </Link>
+      <Button
+        type='button'
+        variant='secondary'
+        size='sm'
+        aria-label={action}
+        title={action}
+        className='h-auto min-h-8 min-w-0 shrink border-violet-200 bg-violet-50 py-1 text-xs leading-tight whitespace-normal text-violet-800 hover:bg-violet-100 sm:text-[0.85rem] dark:border-violet-400/35 dark:bg-violet-400/15 dark:text-violet-200 dark:hover:bg-violet-400/25'
+        onClick={() => setStyle(anime ? 'default' : 'anime')}
+      >
+        <Icon aria-hidden='true' />
+        {anime ? t('Default style') : t('Elaina style')}
+      </Button>
     </div>
   )
 }
@@ -366,6 +406,8 @@ export function ApiKeysTable() {
 
   return (
     <DataTablePage
+      className='max-[641px]:h-auto'
+      tableClassName='api-keys-table'
       table={table}
       columns={columns}
       isLoading={isLoading}
@@ -377,6 +419,7 @@ export function ApiKeysTable() {
       skeletonKeyPrefix='api-keys-skeleton'
       applyHeaderSize
       toolbarProps={{
+        className: 'api-keys-toolbar',
         searchPlaceholder: t('Filter by name...'),
         searchDebounceMs: 500,
         additionalSearch: (
@@ -400,17 +443,7 @@ export function ApiKeysTable() {
         afterFilters: (
           <>
             <ApiKeyNotice notice={status?.api_key_notice} />
-            <Link
-              to='/docs'
-              search={{ page: 'agent-setup' }}
-              className={cn(
-                buttonVariants({ variant: 'pay', size: 'sm' }),
-                'shrink-0 text-rose-950'
-              )}
-            >
-              <BookOpen aria-hidden='true' />
-              {t('Client setup guide')}
-            </Link>
+            <ApiKeyGuideActions />
           </>
         ),
       }}

@@ -70,6 +70,7 @@ export function CopyButton({
     <Button
       variant={variant}
       size={size}
+      data-copy-state={isCopied ? 'copied' : 'ready'}
       className={cn('shrink-0', className)}
       onClick={() => copyToClipboard(value)}
       aria-label={isCopied ? copiedAriaLabel : resolvedAriaLabel}

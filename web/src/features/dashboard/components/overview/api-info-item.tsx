@@ -92,7 +92,7 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
           )}
         </div>
 
-        <div className='flex items-center gap-0.5'>
+        <div data-slot='api-info-actions' className='flex items-center gap-0.5'>
           <Button
             variant='ghost'
             size='sm'

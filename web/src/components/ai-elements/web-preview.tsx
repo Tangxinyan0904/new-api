@@ -195,27 +195,44 @@ export const WebPreviewUrl = ({
   )
 }
 
-export type WebPreviewBodyProps = ComponentProps<'iframe'> & {
+const PREVIEW_PERMISSIONS = [
+  'allow-scripts',
+  'allow-forms',
+  'allow-popups',
+  'allow-presentation',
+]
+
+export type WebPreviewBodyProps = Omit<
+  ComponentProps<'iframe'>,
+  'loading' | 'referrerPolicy'
+> & {
   loading?: ReactNode
 }
 
 export const WebPreviewBody = ({
   className,
   loading,
+  sandbox,
   src,
   ...props
 }: WebPreviewBodyProps) => {
   const { t } = useTranslation()
   const { url } = useWebPreview()
+  // Callers can narrow the sandbox, including disabling scripts with sandbox="".
+  const requested = sandbox?.split(/\s+/)
+  const permissions = requested
+    ? PREVIEW_PERMISSIONS.filter((permission) => requested.includes(permission))
+    : PREVIEW_PERMISSIONS
 
   return (
     <div className='flex-1'>
       <iframe
         className={cn('size-full', className)}
-        sandbox='allow-scripts allow-same-origin allow-forms allow-popups allow-presentation'
         src={(src ?? url) || undefined}
         title={t('Preview')}
         {...props}
+        sandbox={permissions.join(' ')}
+        referrerPolicy='no-referrer'
       />
       {loading}
     </div>
@@ -238,6 +255,7 @@ export const WebPreviewConsole = ({
 }: WebPreviewConsoleProps) => {
   const { t } = useTranslation()
   const { consoleOpen, setConsoleOpen } = useWebPreview()
+  const occurrences = new Map<string, number>()
 
   return (
     <Collapsible
@@ -272,22 +290,27 @@ export const WebPreviewConsole = ({
           {logs.length === 0 ? (
             <p className='text-muted-foreground'>{t('No console output')}</p>
           ) : (
-            logs.map((log, index) => (
-              <div
-                className={cn(
-                  'text-xs',
-                  log.level === 'error' && 'text-destructive',
-                  log.level === 'warn' && 'text-warning',
-                  log.level === 'log' && 'text-foreground'
-                )}
-                key={`${log.timestamp.getTime()}-${index}`}
-              >
-                <span className='text-muted-foreground'>
-                  {dayjs(log.timestamp).format('HH:mm:ss')}
-                </span>{' '}
-                {log.message}
-              </div>
-            ))
+            logs.map((log) => {
+              const key = `${log.timestamp.getTime()}:${log.level}:${log.message}`
+              const occurrence = occurrences.get(key) ?? 0
+              occurrences.set(key, occurrence + 1)
+              return (
+                <div
+                  className={cn(
+                    'text-xs',
+                    log.level === 'error' && 'text-destructive',
+                    log.level === 'warn' && 'text-warning',
+                    log.level === 'log' && 'text-foreground'
+                  )}
+                  key={`${key}:${occurrence}`}
+                >
+                  <span className='text-muted-foreground'>
+                    {dayjs(log.timestamp).format('HH:mm:ss')}
+                  </span>{' '}
+                  {log.message}
+                </div>
+              )
+            })
           )}
           {children}
         </div>

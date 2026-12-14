@@ -218,7 +218,10 @@ export function ChannelStatus() {
 
   return (
     <TooltipProvider>
-      <SectionPageLayout stackActionsOnMobile={canManage}>
+      <SectionPageLayout
+        className='channel-status-page'
+        stackActionsOnMobile={canManage}
+      >
         <SectionPageLayout.Title>
           <span className='flex min-w-0 items-center gap-2.5 text-xl font-bold text-[#25394f] sm:text-2xl dark:text-slate-100'>
             <span className='inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-linear-to-br from-[#ffabc1] to-[#ff7698] text-white shadow-[0_4px_9px_#ff799a40]'>

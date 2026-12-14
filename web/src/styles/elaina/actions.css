@@ -1,0 +1,200 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+/* Popovers, dialogs and sheets are portaled into body. Only use this palette
+   when the console is present, including for buttons in those portals. */
+body[data-theme-style='anime']:has([data-slot='sidebar-wrapper']) {
+  --journal-button-face: linear-gradient(#fffefa, #f9f0e3);
+  --journal-button-inset: #fffdf8;
+  --journal-button-depth: #79543217;
+  --journal-copy-face: linear-gradient(#fff9eb, #f8ead1);
+  --journal-copy-ink: #74451d;
+  --journal-copy-done: #146445;
+  --journal-copy-done-face: #e1f5e9;
+  --journal-copy-done-line: #89bc9f;
+  --journal-lilac-face: linear-gradient(108deg, #f7f3ff, #eee7fa);
+  --journal-lilac-ink: #594283;
+  --journal-lilac-line: #b8a5d5;
+
+  .dark & {
+    --journal-button-face: linear-gradient(#2c3252, #232842);
+    --journal-button-inset: #272b46;
+    --journal-button-depth: #0608144d;
+    --journal-copy-face: linear-gradient(#37364d, #2a2c48);
+    --journal-copy-ink: #f5d696;
+    --journal-copy-done: #8ae4bc;
+    --journal-copy-done-face: #193b3e;
+    --journal-copy-done-line: #43866f;
+    --journal-lilac-face: linear-gradient(108deg, #39375e, #453659);
+    --journal-lilac-ink: #e2d7ff;
+    --journal-lilac-line: #8274aa;
+  }
+
+  :is(
+      [data-slot='sidebar-inset'],
+      [data-slot='dialog-content'],
+      [data-slot='sheet-content'],
+      [data-slot='alert-dialog-content']
+    )
+    [data-slot='button'][data-variant='default']:not([data-copy-state]) {
+    color: var(--journal-on-ribbon);
+    background: var(--journal-ribbon);
+    border: 1px solid var(--journal-frame);
+    box-shadow:
+      inset 0 0 0 2px #ffffff18,
+      inset 0 0 0 3px #ffe7ac61,
+      var(--journal-shadow);
+    &:hover:not(:disabled) {
+      filter: brightness(1.08);
+    }
+  }
+
+  /* Base UI triggers can replace the button's data-slot. The variant survives
+     composition, including in table toolbars and the pagination footer. */
+  :where(
+    .border-dashed:is(
+        [data-variant='outline'],
+        [data-variant='apiKeyAction'],
+        .border-outline-action,
+        .border-api-key-action
+      ):not([role='combobox'], :has(kbd)),
+    [data-copy-state][data-variant='default'],
+    [data-slot='item-actions'] [data-copy-state],
+    [data-slot='api-info-actions'] > :is(button, a)
+  ) {
+    color: var(--journal-ink);
+    background: var(--journal-button-face);
+    border: 1px solid var(--journal-frame);
+    border-radius: 0.625rem;
+    box-shadow:
+      inset 0 0 0 2px var(--journal-button-inset),
+      inset 0 0 0 3px var(--journal-hairline),
+      0 1px 2px var(--journal-button-depth);
+    font-weight: 600;
+    translate: none;
+    scale: 1;
+    transition-property: color, border-color, box-shadow;
+    transition-duration: 120ms;
+    transition-timing-function: ease-out;
+
+    & > svg {
+      color: var(--journal-gold);
+    }
+    &:not(:disabled, [aria-disabled='true'], [data-copy-state='copied']):is(
+        :hover,
+        [aria-expanded='true']
+      ) {
+      border-color: var(--journal-gold);
+      box-shadow:
+        inset 0 0 0 2px var(--journal-button-inset),
+        inset 0 0 0 3px var(--journal-frame),
+        0 2px 5px var(--journal-button-depth);
+    }
+    &:active:not(:disabled) {
+      box-shadow: inset 0 1px 4px var(--journal-button-depth);
+    }
+    &:disabled:not([aria-busy='true']) {
+      box-shadow: none;
+      background: var(--muted);
+      color: var(--muted-foreground);
+      border-color: var(--input);
+      > svg {
+        color: inherit;
+      }
+    }
+  }
+
+  :is(
+    [data-variant='outline'],
+    [data-variant='apiKeyAction'],
+    [data-copy-state],
+    [data-slot='api-key-row-actions'] button
+  ):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  [data-slot='section-page-footer'] button[data-variant] {
+    border-radius: 0.625rem;
+  }
+
+  [data-slot='api-info-actions'] {
+    gap: 0.375rem;
+    > :is(button, a) {
+      border-radius: 50%;
+      box-shadow: none;
+      border-color: var(--input);
+    }
+  }
+  [data-slot='item-actions'] [data-copy-state][data-variant='ghost'] {
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+  }
+  [data-copy-state='ready'][data-variant='ghost'] {
+    color: var(--journal-gold);
+    &:hover {
+      background: var(--journal-copy-face);
+      color: var(--journal-copy-ink);
+    }
+  }
+  [data-copy-state]:is(
+    [data-variant='default'],
+    [data-variant='apiKeyAction'],
+    [data-variant='outline']
+  ) {
+    background: var(--journal-copy-face);
+    color: var(--journal-copy-ink);
+    gap: 0.3125rem;
+    > svg {
+      color: inherit;
+    }
+  }
+  [data-copy-state='copied'][data-variant] {
+    background: var(--journal-copy-done-face);
+    border-color: var(--journal-copy-done-line);
+    color: var(--journal-copy-done);
+    box-shadow:
+      inset 0 0 0 2px var(--journal-copy-done-face),
+      inset 0 0 0 3px
+        color-mix(in srgb, var(--journal-copy-done-line) 50%, transparent);
+    > svg {
+      color: inherit;
+    }
+  }
+  [data-variant='apiKeyAction'][aria-busy='true'] {
+    opacity: 0.82;
+  }
+  /* Group picker triggers are form controls, including in the create drawer.
+     Keep automatic routing's own frame and validation feedback. */
+  :where(
+    button[role='combobox'][data-variant='outline'].border-dashed:not(
+        [data-auto-group-effect],
+        [aria-invalid='true']
+      )
+  ) {
+    color: var(--journal-ink);
+    background: var(--background);
+    border: 1px solid var(--input);
+    border-radius: 0.75rem;
+    &:hover,
+    &[aria-expanded='true'] {
+      border-color: var(--journal-gold);
+    }
+  }
+}

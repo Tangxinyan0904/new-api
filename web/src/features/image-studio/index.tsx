@@ -59,7 +59,7 @@ export function ImageStudio() {
   const { t } = useTranslation()
   const userID = useAuthStore((s) => s.auth.user?.id)
   return (
-    <SectionPageLayout>
+    <SectionPageLayout className='image-studio-page'>
       <SectionPageLayout.Title>{t('Image studio')}</SectionPageLayout.Title>
       <SectionPageLayout.Content>
         {userID != null && <StudioForm key={userID} userID={userID} />}
@@ -80,7 +80,8 @@ function StudioForm({ userID }: { userID: number }) {
   const keyInput = useRef<HTMLInputElement>(null)
   const { addresses, loading: loadingURLs } = useStudioRequestURLs()
   const savedAddress = addresses.find((address) => address.url === selectedURL)
-  const requestURL = savedAddress?.url ?? addresses[0].url
+  const requestAddress = savedAddress ?? addresses[0]
+  const requestURL = requestAddress.url
   const useGatewayKey = authMode === 'api-key'
   const activeKey = keyEntry?.address === requestURL ? keyEntry.value : ''
   const resolvingURL = Boolean(selectedURL && !savedAddress && loadingURLs)
@@ -192,7 +193,7 @@ function StudioForm({ userID }: { userID: number }) {
         disableHoverEffect
       >
         <form className='space-y-5' onSubmit={submit}>
-          <div className='min-w-0 space-y-2 [&_[data-slot=native-select-wrapper]]:w-full'>
+          <div className='studio-address min-w-0 space-y-2 [&_[data-slot=native-select-wrapper]]:w-full'>
             <Label htmlFor='studio-request-url'>{t('Request URL')}</Label>
             <NativeSelect
               id='studio-request-url'
@@ -208,6 +209,10 @@ function StudioForm({ userID }: { userID: number }) {
                 </NativeSelectOption>
               ))}
             </NativeSelect>
+            <span className='studio-address-display hidden' aria-hidden='true'>
+              {requestAddress.label && <span>{requestAddress.label}</span>}
+              <span className='font-mono'>{requestURL}</span>
+            </span>
           </div>
           <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 [&_[data-slot=native-select-wrapper]]:w-full'>
             <div className='min-w-0 space-y-2'>
@@ -353,6 +358,7 @@ function StudioForm({ userID }: { userID: number }) {
     <div className='mx-auto grid w-full max-w-6xl items-start gap-5 pb-6 lg:grid-cols-[minmax(20rem,0.9fr)_minmax(0,1.1fr)]'>
       {controls}
       <TitledCard
+        className='image-results-card'
         title={t('Generated images')}
         icon={<Aperture />}
         disableHoverEffect
