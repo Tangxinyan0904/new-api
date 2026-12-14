@@ -210,6 +210,69 @@ func TestAffiliateRebateCalculationsRejectSaturatedTopUpQuota(t *testing.T) {
 	}
 }
 
+func TestAffiliateRebatesUseWalletLimitsAcrossTheTransfer(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		perOrder    int64
+		wantInvited int
+		wantRebate  int
+		automatic   bool
+	}{
+		{"cumulative recharge above request limit", 1_100_000_000, 2_200_000_000, 110_000_000, false},
+		{"large rebate and batch approval", 25_000_000_000, 50_000_000_000, 2_500_000_000, false},
+		{"large rebate and automatic approval", 25_000_000_000, 50_000_000_000, 2_500_000_000, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := defaultAffiliateTestSettings()
+			settings.RequireApproval = !tc.automatic
+			setupAffiliateRebateSettingsFixture(t, settings)
+			accounts := createAffiliateRebateTestAccounts(t, "large-rebate", 0)
+			createCreemTopUp(t, accounts.invitee.Id, "large-1", tc.perOrder, 100)
+			createCreemTopUp(t, accounts.invitee.Id, "large-2", tc.perOrder, 200)
+
+			summary, err := GetAffiliateRebateSummary(accounts.owner.Id)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantInvited, summary.TotalInvitedRechargeQuota)
+			assert.Equal(t, tc.wantRebate, summary.RechargeRebateQuota)
+			request, err := CreateAffiliateTransferRequest(accounts.owner.Id)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantRebate, request.TotalQuota)
+			detail, err := GetAffiliateTransferRequestDetail(request.Id)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantInvited, detail.TotalInvitedRechargeQuota)
+			assert.Len(t, detail.RechargeSources, 2)
+			if !tc.automatic {
+				approved, err := ApproveAllPendingAffiliateTransferRequests(99)
+				require.NoError(t, err)
+				require.Len(t, approved, 1)
+			}
+			assert.Equal(t, tc.wantRebate, getUserQuotaFromDB(t, accounts.owner.Id))
+			summary, err = GetAffiliateRebateSummary(accounts.owner.Id)
+			require.NoError(t, err)
+			assert.Zero(t, summary.TotalPendingQuota, "already transferred rewards cannot be claimed twice")
+		})
+	}
+}
+
+func TestAffiliateApprovalRespectsRemainingWalletCapacity(t *testing.T) {
+	setupAffiliateRebateSettingsFixture(t, defaultAffiliateTestSettings())
+	accounts := createAffiliateRebateTestAccounts(t, "wallet-limit", 500_000)
+	id := accounts.owner.Id
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", id).Update("quota", common.MaxWalletQuota-499_999).Error)
+	request, err := CreateAffiliateTransferRequest(id)
+	require.NoError(t, err)
+	require.Error(t, ApproveAffiliateTransferRequest(request.Id, 99))
+	var pending AffiliateTransferRequest
+	require.NoError(t, DB.First(&pending, request.Id).Error)
+	assert.Equal(t, AffiliateTransferStatusPending, pending.Status)
+	assert.Equal(t, common.MaxWalletQuota-499_999, getUserQuotaFromDB(t, id))
+
+	require.NoError(t, DecreaseUserQuota(id, 1, true))
+	require.NoError(t, ApproveAffiliateTransferRequest(request.Id, 99))
+	assert.Equal(t, common.MaxWalletQuota, getUserQuotaFromDB(t, id))
+	require.Error(t, ApproveAffiliateTransferRequest(request.Id, 99))
+}
+
 func TestApproveAffiliateTransferRequestUpdatesCachedQuota(t *testing.T) {
 	setupAffiliateTransferRequestFixture(t)
 	useUserCacheMiniRedis(t)
@@ -226,6 +289,8 @@ func TestApproveAffiliateTransferRequestUpdatesCachedQuota(t *testing.T) {
 	}
 	require.NoError(t, DB.Create(&owner).Error)
 	require.NoError(t, populateUserCache(owner))
+	// The cached balance predates a credit from another node.
+	require.NoError(t, DB.Model(&owner).Update("quota", 2_200_000_000).Error)
 	request := AffiliateTransferRequest{
 		UserId:              owner.Id,
 		RechargeRebateQuota: 500,
@@ -239,7 +304,7 @@ func TestApproveAffiliateTransferRequestUpdatesCachedQuota(t *testing.T) {
 
 	quota, err := GetUserQuota(owner.Id, false)
 	require.NoError(t, err)
-	assert.Equal(t, 550, quota)
+	assert.Equal(t, 2_200_000_500, quota)
 }
 
 func TestApproveAllPendingAffiliateTransferRequestsApprovesEveryPendingRequest(t *testing.T) {

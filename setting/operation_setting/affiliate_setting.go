@@ -61,7 +61,7 @@ func ValidateAffiliateSetting(setting AffiliateSetting) error {
 	if _, err := AffiliateRebateBasisPoints(setting.RebateRatePercent); err != nil {
 		return err
 	}
-	if setting.MinTransferQuota < 0 || setting.MinTransferQuota > common.MaxQuota {
+	if setting.MinTransferQuota < 0 || setting.MinTransferQuota > common.MaxWalletQuota {
 		return errors.New("minimum transfer quota is out of range")
 	}
 	if setting.DailyRequestLimit < 0 || setting.DailyRequestLimit > MaxAffiliateDailyRequestLimit {
