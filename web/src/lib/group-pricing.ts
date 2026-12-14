@@ -38,7 +38,7 @@ function sortableRatio(value: GroupRatio): number {
   return Number.isFinite(ratio) ? ratio : Infinity
 }
 
-function apiKeyGroupCategory(groupName: string): ApiKeyGroupCategory {
+export function apiKeyGroupCategory(groupName: string): ApiKeyGroupCategory {
   const name = groupName.toLowerCase()
   if (name.includes('claude')) return 'Claude'
   if (name.includes('gpt') || name.includes('codex')) return 'GPT'

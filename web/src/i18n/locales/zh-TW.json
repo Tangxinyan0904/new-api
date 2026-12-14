@@ -8747,6 +8747,11 @@
     "Successful requests with input qualify when their cache hit rate reaches {{threshold}}%.": "單次快取命中率達到 {{threshold}}% 即為達標，僅統計有輸入的成功請求。",
     "The cache pass rate is the share of successful requests with input that meet the cache hit threshold.": "快取達標率指有輸入的成功請求中，單次快取命中率達到設定門檻的請求比例。",
     "This group and all its models share these settings.": "目前群組及其所有模型共用以下設定。",
-    "Total requests": "總請求數"
+    "Total requests": "總請求數",
+    "{{cached}} of {{total}} input tokens served from cache.": "共輸入 {{total}} 個 Token，其中 {{cached}} 個來自快取。",
+    "Cache hit rate is cached input tokens divided by total input tokens.": "快取命中率 = 快取讀取 Token 總數 ÷ 輸入 Token 總數（不含輸出）。",
+    "Logged cache hit rate": "原始命中率",
+    "Model cache hit rates include the group adjustment.": "各模型的快取命中率已依群組設定調整。",
+    "Show cache hit rate": "顯示快取命中率"
   }
 }

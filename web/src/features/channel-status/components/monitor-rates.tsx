@@ -19,18 +19,22 @@ For commercial licensing, please contact support@quantumnous.com
 import { CheckCircle2, Clock3, Database } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { formatNumber, formatPercent } from '@/lib/format'
+import { formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { formatAverageDuration } from '../lib/status-format'
+import { rateColorStyle, rateTextClass } from '../lib/rate-color'
+import {
+  formatAverageDuration,
+  formatCacheTokenSummary,
+} from '../lib/status-format'
 import type { ChannelStatusItem } from '../types'
 
 export function MonitorRates(props: { monitor: ChannelStatusItem }) {
   const { t } = useTranslation()
   const m = props.monitor
-  const showCache = m.cache_hit_threshold > 0
-  const share = m.cache_display_share ?? m.cache_hit_share
-  const adjusted = share !== m.cache_hit_share
+  const rate = m.cache_display_rate
+  const adjusted = rate !== null && rate !== m.cache_hit_rate
+  const tokens = m.cache_enabled ? formatCacheTokenSummary(t, m) : undefined
   const key =
     'flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[13px] leading-5 font-medium text-slate-600 dark:text-slate-300'
   const value =
@@ -42,36 +46,33 @@ export function MonitorRates(props: { monitor: ChannelStatusItem }) {
           <CheckCircle2 className='size-3.5' aria-hidden />
           {t('Success rate')}
         </span>
-        <strong className={value}>
+        <strong
+          className={cn(value, rateTextClass)}
+          style={rateColorStyle(m.success_rate)}
+        >
           {m.success_rate === null ? '—' : formatPercent(m.success_rate)}
         </strong>
       </div>
-      {showCache ? (
+      {m.cache_enabled ? (
         <div
           data-slot='monitor-metric'
           className='min-w-0 border-s border-slate-200 ps-3 @sm:ps-5 dark:border-slate-700'
-          title={t(
-            '{{hits}} of {{total}} successful requests with input in the last hour reached a {{threshold}}% cache hit rate',
-            {
-              hits: formatNumber(m.cache_hit_count),
-              total: formatNumber(m.cache_request_count),
-              threshold: m.cache_hit_threshold,
-            }
-          )}
+          title={
+            adjusted
+              ? `${t('Logged cache hit rate')} ${formatPercent(m.cache_hit_rate)} · ${tokens}`
+              : tokens
+          }
         >
           <span className={key}>
-            <Database
-              className='size-3.5 text-sky-600 dark:text-sky-300'
-              aria-hidden
-            />
-            <span>{t('Cache pass rate')}</span>
-            <span className='rounded-md bg-sky-50 px-1.5 text-[11px] font-semibold text-sky-800 dark:bg-sky-950 dark:text-sky-200'>
-              ≥ {formatPercent(m.cache_hit_threshold)}
-            </span>
+            <Database className='size-3.5' aria-hidden />
+            <span>{t('Cache hit rate')}</span>
           </span>
           <span className='flex flex-wrap items-baseline gap-x-1.5'>
-            <strong className={cn(value, 'text-[#147acb] dark:text-sky-300')}>
-              {share === null ? '—' : formatPercent(share)}
+            <strong
+              className={cn(value, rateTextClass)}
+              style={rateColorStyle(rate)}
+            >
+              {rate === null ? '—' : formatPercent(rate)}
             </strong>
             {adjusted ? (
               <span className='text-[11px] font-medium text-slate-600 dark:text-slate-300'>

@@ -50,6 +50,9 @@ function timeline(
     success_count: 10,
     failure_count: 0,
     average_duration_ms: 2000,
+    ...(index === 1
+      ? { success_rate: 95, success_count: 19, failure_count: 1 }
+      : {}),
     ...(index === 0 ? first : {}),
   }))
 }
@@ -59,21 +62,22 @@ const vip: ChannelStatusItem = {
   public_name: 'VIP lane',
   name_color: '#123ABC',
   group: 'vip',
+  group_category: 'Chinese models and others',
   public_enabled: false,
   status: 'operational',
   success_rate: 99.2,
   success_count: 111,
   failure_count: 1,
   average_duration_ms: 2500,
-  cache_hit_threshold: 80,
-  cache_hit_share: 63.5,
+  cache_enabled: true,
+  cache_hit_rate: 63.5,
   cache_compensation: 5,
   cache_display_cap: 90,
-  cache_display_share: 68.5,
-  cache_hit_count: 70,
-  cache_request_count: 110,
+  cache_display_rate: 68.5,
+  cache_read_tokens: 1270,
+  cache_input_tokens: 2000,
   timeline: timeline({
-    status: 'failed',
+    status: 'degraded',
     success_rate: 50,
     success_count: 1,
     failure_count: 1,
@@ -84,17 +88,19 @@ const quiet: ChannelStatusItem = {
   id: 18,
   public_name: 'Quiet group',
   name_color: '',
-  group: 'quiet',
+  group: 'Gemini-fast',
+  group_category: 'Gemini',
   public_enabled: true,
   status: 'unknown',
   success_rate: null,
   success_count: 0,
   failure_count: 0,
   average_duration_ms: null,
-  cache_hit_threshold: 0,
-  cache_hit_share: null,
-  cache_hit_count: 0,
-  cache_request_count: 0,
+  cache_enabled: false,
+  cache_hit_rate: null,
+  cache_display_rate: null,
+  cache_read_tokens: 0,
+  cache_input_tokens: 0,
   timeline: timeline({}).map((point) => ({
     ...point,
     status: 'unknown' as const,
@@ -145,21 +151,35 @@ function renderPage(staff: boolean, publicItem: ChannelStatusItem = quiet) {
                 status: 'operational',
                 success_rate: 100,
                 success_count: 100,
-                cache_hit_share: 89,
-                cache_display_share: 90,
-                cache_request_count: 100,
-                cache_hit_count: 89,
+                cache_hit_rate: 89,
+                cache_display_rate: 90,
+                cache_input_tokens: 1000,
+                cache_read_tokens: 890,
                 failure_count: 0,
                 average_duration_ms: 2000,
               },
               {
                 model: 'claude',
-                status: 'failed',
-                success_rate: 50,
-                success_count: 1,
-                cache_hit_share: null,
-                cache_display_share: null,
+                status: 'operational',
+                success_rate: 1000 / 11,
+                success_count: 10,
                 failure_count: 1,
+                cache_hit_rate: 38,
+                cache_display_rate: 43,
+                cache_input_tokens: 1000,
+                cache_read_tokens: 380,
+                average_duration_ms: 3500,
+              },
+              {
+                model: 'image',
+                status: 'operational',
+                success_rate: 100,
+                cache_input_tokens: 0,
+                cache_read_tokens: 0,
+                success_count: 1,
+                cache_hit_rate: null,
+                cache_display_rate: null,
+                failure_count: 0,
                 average_duration_ms: 3000,
               },
             ],
@@ -198,28 +218,35 @@ describe('ChannelStatus', () => {
     expect(within(card).getByText('2.5s')).toBeInTheDocument()
   })
 
-  it('shows the share of requests that reached the monitor cache hit threshold', async () => {
+  it('shows the adjusted cache hit rate and explains the raw token totals', async () => {
     renderPage(true)
     const card = await screen.findByRole('button', {
       name: 'View VIP lane details',
     })
 
     const cache = within(card)
-      .getByText('Cache pass rate')
+      .getByText('Cache hit rate')
       .closest('[data-slot="monitor-metric"]')
-    expect(cache).toHaveTextContent('≥ 80%')
+    expect(cache).not.toHaveTextContent('≥')
     expect(cache).toHaveTextContent('68.5%')
     expect(cache).toHaveTextContent('Adjusted')
-    expect(cache).toHaveAttribute('title', expect.stringContaining('70 of 110'))
+    expect(cache).toHaveAttribute(
+      'title',
+      expect.stringContaining('Logged cache hit rate 63.5%')
+    )
+    expect(cache).toHaveAttribute(
+      'title',
+      expect.stringContaining('1,270 of 2,000 input tokens')
+    )
   })
 
-  it('leaves out the cache figure when the monitor has no threshold', async () => {
+  it('leaves out the cache figure when the monitor disables cache statistics', async () => {
     renderPage(true)
     const card = await screen.findByRole('button', {
       name: 'View Quiet group details',
     })
 
-    expect(within(card).queryByText('Cache pass rate')).toBeNull()
+    expect(within(card).queryByText('Cache hit rate')).toBeNull()
     expect(card.querySelectorAll('[data-slot="monitor-metric"]')).toHaveLength(
       3
     )
@@ -233,11 +260,19 @@ describe('ChannelStatus', () => {
 
     const bars = card.querySelectorAll('[data-slot="timeline-point"]')
     expect(bars).toHaveLength(12)
-    expect(bars[0]).toHaveAttribute('data-status', 'failed')
+    expect(bars[0]).toHaveAttribute('data-status', 'degraded')
     expect(bars[0].getAttribute('aria-label')).toContain(
       '1 succeeded, 1 failed'
     )
     expect(bars[11]).toHaveAttribute('data-status', 'operational')
+    expect(bars[1]).toHaveAttribute('title', expect.stringContaining('95%'))
+    expect(bars[11]).toHaveAttribute('title', expect.stringContaining('100%'))
+    const hue = (bar: Element) =>
+      Number((bar as HTMLElement).style.getPropertyValue('--rate-hue'))
+    expect(hue(bars[0])).toBeLessThan(hue(bars[1]))
+    expect(hue(bars[1])).toBeLessThan(hue(bars[11]))
+    expect(hue(bars[1])).toBeGreaterThan(110)
+    expect(hue(bars[11])).toBeGreaterThanOrEqual(140)
   })
 
   it('says no calls for a group without traffic', async () => {
@@ -248,6 +283,9 @@ describe('ChannelStatus', () => {
 
     expect(within(card).getByRole('status')).toHaveTextContent('No calls')
     expect(within(card).getAllByText('—')).toHaveLength(2)
+    expect(
+      card.querySelector('[data-slot="timeline-point"]')
+    ).not.toHaveAttribute('style')
   })
 
   it('opens the per-model breakdown when a card is chosen', async () => {
@@ -258,12 +296,42 @@ describe('ChannelStatus', () => {
       await screen.findByRole('button', { name: 'View VIP lane details' })
     )
 
-    const rows = await screen.findAllByText(/^(gpt-5|claude)$/)
-    expect(rows.map((row) => row.textContent)).toEqual(['gpt-5', 'claude'])
+    const rows = await screen.findAllByText(/^(gpt-5|claude|image)$/)
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'gpt-5',
+      'claude',
+      'image',
+    ])
     const panel = within(screen.getByRole('dialog'))
-    expect(panel.getByText('90%')).toBeVisible()
+    expect(panel.getByText('90%')).toHaveAttribute(
+      'title',
+      expect.stringContaining(
+        'Logged cache hit rate 89% · 890 of 1,000 input tokens'
+      )
+    )
+    expect(
+      panel.getByRole('progressbar', { name: /claude/ })
+    ).toHaveAccessibleDescription(
+      '380 of 1,000 input tokens served from cache.'
+    )
     expect(panel.getByText('—')).toBeVisible()
-    expect(panel.getAllByRole('progressbar')).toHaveLength(1)
+    expect(panel.getAllByRole('progressbar')).toHaveLength(2)
+    expect(panel.getByText('43%')).toBeVisible()
+    expect(panel.getByText('89%')).toBeVisible()
+    expect(panel.getByText(/890 of 1,000 input tokens/)).toBeVisible()
+    expect(panel.getByText('38%')).toBeVisible()
+    expect(panel.getByText(/380 of 1,000 input tokens/)).toBeVisible()
+    expect(panel.getByText(/1,270 of 2,000 input tokens/)).toBeVisible()
+    const color = panel.getByText('90%').style.getPropertyValue('--rate-hue')
+    expect(color).not.toBe('')
+    expect(
+      panel
+        .getByRole('progressbar', { name: /gpt-5/ })
+        .style.getPropertyValue('--rate-hue')
+    ).toBe(color)
+    expect(
+      panel.getByText('43%').style.getPropertyValue('--rate-hue')
+    ).not.toBe(color)
     expect(panel.getByRole('progressbar', { name: /gpt-5/ })).toHaveAttribute(
       'aria-valuenow',
       '90'
@@ -272,21 +340,86 @@ describe('ChannelStatus', () => {
     expect(panel.getByText(/63.5%/)).toBeVisible()
   })
 
-  it('filters by health and lets users return to the full list', async () => {
+  it('filters by model category even with no calls and returns to all monitors', async () => {
     const user = userEvent.setup()
     renderPage(true)
-    const filter = await screen.findByRole('button', { name: /No calls 1/ })
+    const group = await screen.findByRole('radiogroup', {
+      name: 'Filter by group category',
+    })
+    expect(group).toHaveClass('grid-cols-6', 'sm:flex')
+    const filters = within(group)
+    const choices = filters.getAllByRole('radio')
+    expect(choices).toHaveLength(5)
+    for (const [index, label] of [
+      'All 2',
+      'GPT 0',
+      'Claude 0',
+      'Gemini 1',
+      'Chinese models and others 1',
+    ].entries()) {
+      expect(choices[index]).toHaveAccessibleName(label)
+    }
+    expect(choices[0]).toBeChecked()
+    expect(choices[3].closest('label')).toHaveClass('col-span-3')
+    expect(choices[4].closest('label')).toHaveClass('col-span-3')
+    expect(screen.queryByRole('button', { name: /No calls 1/ })).toBeNull()
+    const filter = filters.getByRole('radio', { name: 'Gemini 1' })
     await user.click(filter)
-    expect(filter).toHaveAttribute('aria-pressed', 'true')
+    expect(filter).toBeChecked()
+    expect(choices[0]).not.toBeChecked()
+    expect(
+      screen.getByRole('button', { name: 'View Quiet group details' })
+    ).toBeVisible()
     expect(
       screen.queryByRole('button', { name: 'View VIP lane details' })
     ).toBeNull()
-    await user.click(screen.getByRole('button', { name: /All 2/ }))
+    await user.click(screen.getByRole('radio', { name: 'All 2' }))
     const card = screen.getByRole('button', { name: 'View VIP lane details' })
     card.focus()
     await user.keyboard('{Enter}')
     expect(await screen.findByText('gpt-5')).toBeVisible()
   })
+
+  it('uses the server category for a public alias without revealing the internal group', async () => {
+    const user = userEvent.setup()
+    const get = renderPage(false, {
+      ...quiet,
+      public_name: 'Premium',
+      group_category: 'GPT',
+    })
+    const gpt = await screen.findByRole('radio', { name: 'GPT 1' })
+    await user.click(gpt)
+    expect(gpt).toBeChecked()
+    expect(
+      screen.getByRole('button', { name: 'View Premium details' })
+    ).toBeVisible()
+    expect(screen.queryByText(/Gemini-fast/)).toBeNull()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByRole('radio', { name: 'Claude 0' })).toBeChecked()
+    expect(
+      screen.queryByRole('button', { name: 'View Premium details' })
+    ).toBeNull()
+    expect(get).not.toHaveBeenCalledWith('/api/channel-monitor/status/18')
+  })
+
+  it.each([
+    ['CoDeX-fast', 'GPT'],
+    ['ClAuDe-gpt', 'Claude'],
+    ['Pro-GeMiNi', 'Gemini'],
+    ['DeepSeek', 'Chinese models and others'],
+  ])(
+    'uses the key selector rules for %s when the server has no category',
+    async (name, category) => {
+      renderPage(false, {
+        ...quiet,
+        public_name: name,
+        group_category: undefined,
+      })
+      expect(
+        await screen.findByRole('radio', { name: `${category} 1` })
+      ).toBeVisible()
+    }
+  )
 
   it('opens cache settings separately without drilling into model details', async () => {
     const user = userEvent.setup()
@@ -295,7 +428,7 @@ describe('ChannelStatus', () => {
       await screen.findByRole('button', { name: 'Cache settings · VIP lane' })
     )
     expect(
-      await screen.findByRole('switch', { name: 'Show cache pass rate' })
+      await screen.findByRole('switch', { name: 'Show cache hit rate' })
     ).toBeChecked()
     expect(get).not.toHaveBeenCalledWith('/api/channel-monitor/status/17')
   })
@@ -306,13 +439,16 @@ describe('ChannelStatus', () => {
       ...vip,
       public_name: name,
       public_enabled: true,
-      cache_display_share: 0,
+      cache_display_rate: 0,
     })
     const card = await screen.findByRole('button', {
       name: `View ${name} details`,
     })
     expect(within(card).getByText(name)).toHaveClass('truncate')
     expect(within(card).getByText('0%')).toBeVisible()
+    expect(
+      within(card).getByText('0%').style.getPropertyValue('--rate-hue')
+    ).not.toBe('')
     expect(within(card).getByText('Adjusted')).toBeVisible()
     expect(screen.queryByRole('button', { name: /Cache settings/ })).toBeNull()
   })
@@ -320,9 +456,9 @@ describe('ChannelStatus', () => {
   it('keeps filter controls available if no monitors match', async () => {
     const user = userEvent.setup()
     renderPage(true)
-    await user.click(await screen.findByRole('button', { name: /Degraded 0/ }))
+    await user.click(await screen.findByRole('radio', { name: 'Claude 0' }))
     expect(screen.getByText('No matching monitors')).toBeVisible()
-    expect(screen.getByRole('button', { name: /All 2/ })).toBeEnabled()
+    expect(screen.getByRole('radio', { name: 'All 2' })).toBeEnabled()
   })
 
   it('lets staff see the group and add, edit or delete monitors', async () => {

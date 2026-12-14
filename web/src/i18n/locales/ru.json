@@ -8747,6 +8747,11 @@
     "Successful requests with input qualify when their cache hit rate reaches {{threshold}}%.": "Среди успешных запросов с вводом учитывается доля с попаданием в кэш от {{threshold}}%.",
     "The cache pass rate is the share of successful requests with input that meet the cache hit threshold.": "Это доля успешных запросов с вводом, для которых процент попаданий в кэш достиг заданного порога.",
     "This group and all its models share these settings.": "Эти настройки действуют для группы и всех её моделей.",
-    "Total requests": "Всего запросов"
+    "Total requests": "Всего запросов",
+    "{{cached}} of {{total}} input tokens served from cache.": "Из {{total}} входных токенов из кэша прочитано {{cached}}.",
+    "Cache hit rate is cached input tokens divided by total input tokens.": "Доля попаданий в кэш равна числу токенов, прочитанных из кэша, делённому на общее число входных токенов.",
+    "Logged cache hit rate": "По журналам",
+    "Model cache hit rates include the group adjustment.": "В долях попаданий в кэш по моделям учтена поправка группы.",
+    "Show cache hit rate": "Показывать долю попаданий в кэш"
   }
 }

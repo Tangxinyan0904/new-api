@@ -31,6 +31,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import type { GroupCategoryFilterValue } from '@/components/group-category-filter'
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 import {
@@ -48,6 +49,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { hasPermission } from '@/lib/admin-permissions'
+import { apiKeyGroupCategory } from '@/lib/group-pricing'
 import { handleServerError } from '@/lib/handle-server-error'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -60,7 +62,7 @@ import { CacheSettingsDialog } from './components/cache-settings-dialog'
 import { MonitorFormDialog } from './components/monitor-form-dialog'
 import { MonitorStatusCard } from './components/monitor-status-card'
 import { MonitorStatusDetails } from './components/monitor-status-details'
-import { StatusSummary, type StatusFilter } from './components/status-summary'
+import { StatusSummary } from './components/status-summary'
 import { useChannelStatusRefresh } from './hooks/use-channel-status-refresh'
 import type { ChannelStatusItem } from './types'
 
@@ -154,7 +156,7 @@ export function ChannelStatus() {
   const [selectedMonitorId, setSelectedMonitorId] = useState<number | null>(
     null
   )
-  const [filter, setFilter] = useState<StatusFilter>('all')
+  const [filter, setFilter] = useState<GroupCategoryFilterValue>('All')
   const [cacheMonitorId, setCacheMonitorId] = useState<number | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [editingMonitor, setEditingMonitor] =
@@ -166,8 +168,18 @@ export function ChannelStatus() {
     queryFn: getChannelStatus,
   })
   const items = statusQuery.data?.items ?? []
-  const visible =
-    filter === 'all' ? items : items.filter((m) => m.status === filter)
+  const categoryCounts = new Map<GroupCategoryFilterValue, number>([
+    ['All', items.length],
+  ])
+  const visible: ChannelStatusItem[] = []
+  for (const monitor of items) {
+    // Older servers omit category and only share the group name with staff.
+    const category =
+      monitor.group_category ??
+      apiKeyGroupCategory(monitor.group ?? monitor.public_name)
+    categoryCounts.set(category, (categoryCounts.get(category) ?? 0) + 1)
+    if (filter === 'All' || filter === category) visible.push(monitor)
+  }
   const refreshAll = useCallback(async () => {
     await queryClient.refetchQueries({
       queryKey: channelStatusQueryKeys.all,
@@ -250,6 +262,7 @@ export function ChannelStatus() {
               <StatusSummary
                 data={statusQuery.data}
                 value={filter}
+                counts={categoryCounts}
                 onChange={setFilter}
               />
               {items.length > 0 && visible.length === 0 ? (
@@ -295,14 +308,14 @@ export function ChannelStatus() {
                   ))}
                 </div>
               )}
-              {visible.some((m) => m.cache_hit_threshold > 0) ? (
+              {visible.some((m) => m.cache_enabled) ? (
                 <p className='flex items-start gap-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300'>
                   <Info
                     className='mt-0.5 size-4 shrink-0 text-sky-600 dark:text-sky-300'
                     aria-hidden
                   />
                   {t(
-                    'The cache pass rate is the share of successful requests with input that meet the cache hit threshold.'
+                    'Cache hit rate is cached input tokens divided by total input tokens.'
                   )}
                 </p>
               ) : null}

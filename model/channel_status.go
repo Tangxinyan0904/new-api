@@ -21,8 +21,8 @@ type ChannelStatusMonitor struct {
 	NameColor  string `json:"name_color" gorm:"type:varchar(7)"`
 	// PublicEnabled shows the monitor to every user; otherwise only staff see it.
 	PublicEnabled bool `json:"public_enabled"`
-	// CacheHitThreshold is a cache hit rate in percent (1-100). The monitor
-	// shows the share of requests that reached it; 0 hides that figure.
+	// Reuse the legacy threshold column as an on/off flag. Its value never
+	// filters requests or affects the token-weighted rate.
 	CacheHitThreshold int `json:"cache_hit_threshold" gorm:"default:0"`
 	// Display settings apply to the aggregate percentage only. A NULL cap
 	// on pre-existing rows means 100%; an explicit 0 is a valid cap.
@@ -31,6 +31,10 @@ type ChannelStatusMonitor struct {
 	CreatedBy         int      `json:"created_by"`
 	CreatedAt         int64    `json:"created_at"`
 	UpdatedAt         int64    `json:"updated_at"`
+}
+
+func (monitor ChannelStatusMonitor) CacheEnabled() bool {
+	return monitor.CacheHitThreshold > 0
 }
 
 func (monitor ChannelStatusMonitor) EffectiveCacheDisplayCap() float64 {
@@ -121,10 +125,8 @@ func CountChannelStatusSuccesses(groups []string, start, end int64) ([]ChannelSt
 	return rows, err
 }
 
-// StreamChannelStatusCacheRates reads one bucket without retaining its
-// raw log metadata. Floor percentages preserve comparisons against all
-// supported integer thresholds, including 100% hits.
-func StreamChannelStatusCacheRates(groups []string, start, end int64, visit func(group, modelName string, percent int)) error {
+// StreamChannelStatusCacheTokens reads one bucket without retaining its raw log metadata.
+func StreamChannelStatusCacheTokens(groups []string, start, end int64, visit func(group, modelName string, read, input int64)) error {
 	rows, err := LOG_DB.Model(&Log{}).
 		Select(logGroupCol+", COALESCE(model_name, ''), COALESCE(prompt_tokens, 0), COALESCE(other, '')").
 		Where("created_at >= ? AND created_at < ? AND type = ?", start, end, LogTypeConsume).
@@ -140,8 +142,8 @@ func StreamChannelStatusCacheRates(groups []string, start, end int64, visit func
 		if err := rows.Scan(&group, &modelName, &promptTokens, &other); err != nil {
 			return err
 		}
-		if rate, hasInput := LogCacheHitRate(promptTokens, other); hasInput {
-			visit(group, modelName, int(rate))
+		if read, input := logCacheTokenCounts(promptTokens, other); input > 0 {
+			visit(group, modelName, read, input)
 		}
 	}
 	return rows.Err()

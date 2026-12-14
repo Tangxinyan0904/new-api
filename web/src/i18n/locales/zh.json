@@ -8747,6 +8747,11 @@
     "Successful requests with input qualify when their cache hit rate reaches {{threshold}}%.": "单次缓存命中率达到 {{threshold}}% 即为达标，仅统计有输入的成功请求。",
     "The cache pass rate is the share of successful requests with input that meet the cache hit threshold.": "缓存达标率指有输入的成功请求中，单次缓存命中率达到所设阈值的请求占比。",
     "This group and all its models share these settings.": "当前分组及其所有模型共用以下设置。",
-    "Total requests": "总请求"
+    "Total requests": "总请求",
+    "{{cached}} of {{total}} input tokens served from cache.": "共输入 {{total}} 个 Token，其中 {{cached}} 个来自缓存。",
+    "Cache hit rate is cached input tokens divided by total input tokens.": "缓存命中率 = 缓存读取 Token 总数 ÷ 输入 Token 总数（不含输出）。",
+    "Logged cache hit rate": "原始命中率",
+    "Model cache hit rates include the group adjustment.": "各模型的缓存命中率已按分组设置调整。",
+    "Show cache hit rate": "显示缓存命中率"
   }
 }

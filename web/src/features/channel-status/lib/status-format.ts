@@ -16,9 +16,28 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { formatUseTime } from '@/lib/format'
+import type { TFunction } from 'i18next'
+
+import { formatNumber, formatUseTime } from '@/lib/format'
+
+import type { ChannelModelStatus } from '../types'
 
 /** Formats a mean duration in milliseconds, or '-' without one. */
 export function formatAverageDuration(ms: number | null): string {
   return ms === null ? '-' : formatUseTime(ms / 1000)
+}
+
+/** Show the raw token totals behind a displayed cache rate, including when capped. */
+export function formatCacheTokenSummary(
+  t: TFunction,
+  usage: Pick<ChannelModelStatus, 'cache_read_tokens' | 'cache_input_tokens'>,
+  locale?: string
+): string {
+  if (usage.cache_input_tokens === 0) {
+    return t('No eligible requests to display.')
+  }
+  return t('{{cached}} of {{total}} input tokens served from cache.', {
+    cached: formatNumber(usage.cache_read_tokens, locale),
+    total: formatNumber(usage.cache_input_tokens, locale),
+  })
 }

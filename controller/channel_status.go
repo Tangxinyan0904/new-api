@@ -44,18 +44,24 @@ type channelStatusTimelinePoint struct {
 }
 
 type channelStatusItem struct {
-	Id         int    `json:"id"`
-	PublicName string `json:"public_name"`
-	NameColor  string `json:"name_color"`
+	Id            int    `json:"id"`
+	PublicName    string `json:"public_name"`
+	NameColor     string `json:"name_color"`
+	GroupCategory string `json:"group_category"`
 	// Group is only sent to staff.
-	Group             string                               `json:"group,omitempty"`
-	CacheCompensation *float64                             `json:"cache_compensation,omitempty"`
-	CacheDisplayCap   *float64                             `json:"cache_display_cap,omitempty"`
-	CacheHitHistogram *service.ChannelStatusCacheHistogram `json:"cache_hit_histogram,omitempty"`
-	PublicEnabled     bool                                 `json:"public_enabled"`
+	Group             string   `json:"group,omitempty"`
+	CacheCompensation *float64 `json:"cache_compensation,omitempty"`
+	CacheDisplayCap   *float64 `json:"cache_display_cap,omitempty"`
+	PublicEnabled     bool     `json:"public_enabled"`
 	service.ChannelStatusFigures
 	service.ChannelStatusCacheFigures
 	Timeline []channelStatusTimelinePoint `json:"timeline"`
+	// Older consoles require these fields. Leave their request-based rate
+	// unavailable so they never label the new token rate as a request share.
+	CacheHitThreshold int      `json:"cache_hit_threshold"`
+	CacheHitShare     *float64 `json:"cache_hit_share"`
+	CacheHitCount     int64    `json:"cache_hit_count"`
+	CacheRequestCount int64    `json:"cache_request_count"`
 }
 
 type channelStatusModel struct {
@@ -87,6 +93,22 @@ func channelStatusStaff(c *gin.Context) bool {
 	return authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelRead)
 }
 
+// Match apiKeyGroupCategory in web/src/lib/group-pricing.ts even when users
+// see only a monitor's public alias.
+func channelStatusGroupCategory(group string) string {
+	name := strings.ToLower(group)
+	switch {
+	case strings.Contains(name, "claude"):
+		return "Claude"
+	case strings.Contains(name, "gpt"), strings.Contains(name, "codex"):
+		return "GPT"
+	case strings.Contains(name, "gemini"):
+		return "Gemini"
+	default:
+		return "Chinese models and others"
+	}
+}
+
 func channelStatusItemOf(monitor model.ChannelStatusMonitor, snapshot *service.ChannelStatusSnapshot, staff bool) channelStatusItem {
 	stats := snapshot.Groups[monitor.Group]
 	if stats == nil {
@@ -96,18 +118,17 @@ func channelStatusItemOf(monitor model.ChannelStatusMonitor, snapshot *service.C
 		Id:                        monitor.Id,
 		PublicName:                monitor.PublicName,
 		NameColor:                 monitor.NameColor,
+		GroupCategory:             channelStatusGroupCategory(monitor.Group),
 		PublicEnabled:             monitor.PublicEnabled,
 		ChannelStatusFigures:      service.ChannelStatusFiguresOf(stats.Total),
-		ChannelStatusCacheFigures: service.ChannelStatusCacheFiguresOf(&stats.Cache, monitor),
+		ChannelStatusCacheFigures: service.ChannelStatusCacheFiguresOf(stats.Cache, monitor),
+		CacheHitThreshold:         monitor.CacheHitThreshold,
 		Timeline:                  make([]channelStatusTimelinePoint, 0, len(stats.Buckets)),
 	}
 	if staff {
 		item.Group = monitor.Group
 		item.CacheCompensation = &monitor.CacheCompensation
 		item.CacheDisplayCap = new(monitor.EffectiveCacheDisplayCap())
-		if monitor.CacheHitThreshold > 0 {
-			item.CacheHitHistogram = &stats.Cache
-		}
 	}
 	for bucket, tally := range stats.Buckets {
 		item.Timeline = append(item.Timeline, channelStatusTimelinePoint{
@@ -232,6 +253,7 @@ func channelStatusMonitorFromRequest(c *gin.Context, id int) (*model.ChannelStat
 		PublicName        string   `json:"public_name"`
 		NameColor         string   `json:"name_color"`
 		PublicEnabled     bool     `json:"public_enabled"`
+		CacheEnabled      *bool    `json:"cache_enabled"`
 		CacheHitThreshold int      `json:"cache_hit_threshold"`
 		CacheCompensation *float64 `json:"cache_compensation"`
 		CacheDisplayCap   *float64 `json:"cache_display_cap"`
@@ -249,7 +271,12 @@ func channelStatusMonitorFromRequest(c *gin.Context, id int) (*model.ChannelStat
 		CacheHitThreshold: request.CacheHitThreshold,
 		CacheDisplayCap:   new(100.0),
 	}
-	if monitor.CacheHitThreshold < 0 || monitor.CacheHitThreshold > 100 {
+	if request.CacheEnabled != nil {
+		monitor.CacheHitThreshold = 0
+		if *request.CacheEnabled {
+			monitor.CacheHitThreshold = 1
+		}
+	} else if monitor.CacheHitThreshold < 0 || monitor.CacheHitThreshold > 100 {
 		common.ApiErrorT(c, "Cache hit threshold must be from 1 to 100, or empty")
 		return nil, false
 	}
@@ -309,17 +336,7 @@ func channelStatusMonitorFromRequest(c *gin.Context, id int) (*model.ChannelStat
 }
 
 func CreateChannelStatusMonitor(c *gin.Context) {
-	monitor, ok := channelStatusMonitorFromRequest(c, 0)
-	if !ok {
-		return
-	}
-	monitor.CreatedBy = c.GetInt("id")
-	if err := model.SaveChannelStatusMonitor(monitor); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	service.InvalidateChannelStatusSnapshot()
-	common.ApiSuccess(c, monitor)
+	saveChannelStatusMonitor(c, 0)
 }
 
 func UpdateChannelStatusMonitor(c *gin.Context) {
@@ -327,16 +344,26 @@ func UpdateChannelStatusMonitor(c *gin.Context) {
 	if !ok {
 		return
 	}
+	saveChannelStatusMonitor(c, id)
+}
+
+func saveChannelStatusMonitor(c *gin.Context, id int) {
 	monitor, ok := channelStatusMonitorFromRequest(c, id)
 	if !ok {
 		return
+	}
+	if id == 0 {
+		monitor.CreatedBy = c.GetInt("id")
 	}
 	if err := model.SaveChannelStatusMonitor(monitor); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	service.InvalidateChannelStatusSnapshot()
-	common.ApiSuccess(c, monitor)
+	common.ApiSuccess(c, struct {
+		*model.ChannelStatusMonitor
+		CacheEnabled bool `json:"cache_enabled"`
+	}{monitor, monitor.CacheEnabled()})
 }
 
 func DeleteChannelStatusMonitor(c *gin.Context) {

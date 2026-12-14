@@ -292,6 +292,10 @@ test('renders operational, degraded, failed, and no-call states with text and ic
     host?.querySelector<HTMLElement>('[title="OpenAI global"]')?.style.color
   ).toBe('rgb(18, 58, 188)')
   expect(host?.textContent).toContain('Success rate in the last hour: 99.13%')
+  const rate = [...(host?.querySelectorAll('span') ?? [])].find(
+    (el) => el.textContent === '99.13%'
+  )
+  expect(rate?.style.getPropertyValue('--rate-hue')).toBeTruthy()
 })
 
 test('keeps model search usable when the summary request fails', async () => {

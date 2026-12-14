@@ -76,9 +76,6 @@ func (o *LogOther) MergePublic(values map[string]any) {
 	}
 }
 
-// setContent stores structured content under content_parts, which the web
-// console renders in the viewer's language, and returns the English text kept
-// in the content column for exports and API callers.
 // CacheTokens returns the cached prompt tokens recorded for the request.
 func (o *LogOther) CacheTokens() int {
 	if o == nil {
@@ -88,16 +85,20 @@ func (o *LogOther) CacheTokens() int {
 	return cacheTokens
 }
 
+// Anthropic reports prompt tokens separately from cache reads and writes.
+func promptExcludesCachedInput(semantic string, claude bool) bool {
+	return semantic == "anthropic" || claude
+}
+
 // InputTokens returns the request's total input tokens, counted like the
-// usage log cache hit column: Anthropic usage reports prompt tokens without
-// cache reads and writes, so those are added back.
+// usage log cache hit column.
 func (o *LogOther) InputTokens(promptTokens int) int {
 	if o == nil {
 		return promptTokens
 	}
 	semantic, _ := o.public["usage_semantic"].(string)
 	claude, _ := o.public["claude"].(bool)
-	if semantic != "anthropic" && !claude {
+	if !promptExcludesCachedInput(semantic, claude) {
 		return promptTokens
 	}
 	cacheWriteTokens, ok := o.public["cache_write_tokens"].(int)
@@ -113,45 +114,54 @@ func (o *LogOther) InputTokens(promptTokens int) int {
 	return promptTokens + o.CacheTokens() + cacheWriteTokens
 }
 
-// LogCacheHitRate returns the cache hit rate, in percent, of a stored log
-// from its prompt tokens and other field, counted like the usage log cache
-// hit column, and whether the log had input tokens at all. Unreadable fields
-// count as no cache.
-func LogCacheHitRate(promptTokens int, otherJSON string) (float64, bool) {
+// logCacheTokenCounts uses the usage log's input semantics. Keep whole tokens
+// until aggregation, and never let one malformed cache read cover other calls.
+func logCacheTokenCounts(promptTokens int, otherJSON string) (read, input int64) {
+	promptTokens = max(0, promptTokens)
+	if otherJSON == "" {
+		return 0, int64(promptTokens)
+	}
 	type cacheFields struct {
-		CacheTokens           *int   `json:"cache_tokens"`
+		CacheTokens           int    `json:"cache_tokens"`
 		CacheWriteTokens      *int   `json:"cache_write_tokens"`
-		CacheCreationTokens   *int   `json:"cache_creation_tokens"`
+		CacheCreationTokens   int    `json:"cache_creation_tokens"`
 		CacheCreationTokens5m *int   `json:"cache_creation_tokens_5m"`
 		CacheCreationTokens1h *int   `json:"cache_creation_tokens_1h"`
 		UsageSemantic         string `json:"usage_semantic"`
 		Claude                bool   `json:"claude"`
 	}
 	var stored cacheFields
-	if otherJSON != "" && common.UnmarshalJsonStr(otherJSON, &stored) != nil {
-		stored = cacheFields{}
+	if common.UnmarshalJsonStr(otherJSON, &stored) != nil {
+		return 0, int64(promptTokens)
 	}
-	other := NewLogOther()
-	for key, value := range map[string]*int{
-		"cache_tokens":             stored.CacheTokens,
-		"cache_write_tokens":       stored.CacheWriteTokens,
-		"cache_creation_tokens":    stored.CacheCreationTokens,
-		"cache_creation_tokens_5m": stored.CacheCreationTokens5m,
-		"cache_creation_tokens_1h": stored.CacheCreationTokens1h,
-	} {
-		if value != nil {
-			other.SetPublic(key, *value)
-		}
+	cached := max(0, stored.CacheTokens)
+	// Most logs already report total input. Avoid rebuilding their metadata
+	// for every row in the monitored time window.
+	if !promptExcludesCachedInput(stored.UsageSemantic, stored.Claude) {
+		return int64(min(cached, promptTokens)), int64(promptTokens)
 	}
-	other.SetPublic("usage_semantic", stored.UsageSemantic)
-	other.SetPublic("claude", stored.Claude)
-	input := other.InputTokens(promptTokens)
-	if input <= 0 {
-		return 0, false
+	other := LogOther{public: map[string]any{
+		"usage_semantic":        stored.UsageSemantic,
+		"claude":                stored.Claude,
+		"cache_tokens":          cached,
+		"cache_creation_tokens": max(0, stored.CacheCreationTokens),
+	}}
+	if stored.CacheWriteTokens != nil {
+		other.public["cache_write_tokens"] = max(0, *stored.CacheWriteTokens)
 	}
-	return min(100, max(0, float64(other.CacheTokens())*100/float64(input))), true
+	if stored.CacheCreationTokens5m != nil {
+		other.public["cache_creation_tokens_5m"] = max(0, *stored.CacheCreationTokens5m)
+	}
+	if stored.CacheCreationTokens1h != nil {
+		other.public["cache_creation_tokens_1h"] = max(0, *stored.CacheCreationTokens1h)
+	}
+	input = int64(max(0, other.InputTokens(promptTokens)))
+	return min(input, int64(cached)), input
 }
 
+// setContent stores structured content under content_parts, which the web
+// console renders in the viewer's language, and returns the English text kept
+// in the content column for exports and API callers.
 func (o *LogOther) setContent(parts []*common.Message) string {
 	if len(parts) == 0 {
 		return ""

@@ -26,9 +26,12 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  GroupCategoryFilter,
+  type GroupCategoryFilterValue,
+} from '@/components/group-category-filter'
 import { StatusBadge, type StatusVariant } from '@/components/status-badge'
-import { Button } from '@/components/ui/button'
-import { formatTimestampToDate, formatNumber } from '@/lib/format'
+import { formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import type { ChannelStatus, ChannelStatusResponse } from '../types'
@@ -95,79 +98,24 @@ export function ChannelStatusIndicator(props: {
   )
 }
 
-export type StatusFilter = ChannelStatus | 'all'
-
 export function StatusSummary(props: {
   data: ChannelStatusResponse
-  value: StatusFilter
-  onChange: (filter: StatusFilter) => void
+  value: GroupCategoryFilterValue
+  counts: ReadonlyMap<GroupCategoryFilterValue, number>
+  onChange: (filter: GroupCategoryFilterValue) => void
 }) {
   const { t } = useTranslation()
-  const { counts, items, bucket_seconds, last_updated_at } = props.data
-  const filters: {
-    status: StatusFilter
-    label: string
-    count: number
-    dot?: string
-  }[] = [
-    { status: 'all', label: t('All'), count: items.length },
-    {
-      status: 'operational',
-      label: t('Operational'),
-      count: counts.operational,
-      dot: 'bg-[#39c79f]',
-    },
-    {
-      status: 'degraded',
-      label: t('Degraded'),
-      count: counts.degraded,
-      dot: 'bg-[#ffb343]',
-    },
-    {
-      status: 'failed',
-      label: t('Failed'),
-      count: counts.failed,
-      dot: 'bg-[#fc7586]',
-    },
-    {
-      status: 'unknown',
-      label: t('No calls'),
-      count: counts.unknown,
-      dot: 'bg-slate-300',
-    },
-  ]
+  const { bucket_seconds, last_updated_at } = props.data
   return (
     <section
       aria-label={t('Channel status summary')}
       className='flex flex-wrap items-center justify-between gap-x-4 gap-y-3'
     >
-      <div className='flex min-w-0 flex-wrap gap-1 sm:gap-2'>
-        {filters.map(({ status, label, count, dot }) => (
-          <Button
-            key={status}
-            variant='ghost'
-            type='button'
-            size='sm'
-            aria-pressed={props.value === status}
-            className='h-7 gap-0.5 rounded-full border border-slate-200 px-1.5 text-xs font-medium text-slate-600 aria-pressed:border-sky-300 aria-pressed:bg-sky-50 aria-pressed:text-sky-800 sm:h-8 sm:gap-1.5 sm:px-3 sm:text-[13px] dark:border-slate-700 dark:text-slate-300 dark:aria-pressed:border-sky-600 dark:aria-pressed:bg-sky-900/40 dark:aria-pressed:text-sky-200'
-            onClick={() => props.onChange(status)}
-          >
-            {dot ? (
-              <span
-                aria-hidden
-                className={cn(
-                  'size-1.5 rounded-full max-[359px]:hidden sm:size-2',
-                  dot
-                )}
-              />
-            ) : null}
-            {label}{' '}
-            <span className='font-semibold tabular-nums'>
-              {formatNumber(count)}
-            </span>
-          </Button>
-        ))}
-      </div>
+      <GroupCategoryFilter
+        value={props.value}
+        counts={props.counts}
+        onChange={props.onChange}
+      />
       <div
         className='flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-300'
         title={t('Based on user calls in the last hour')}

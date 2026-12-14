@@ -242,14 +242,7 @@ function MonitorEditor(props: MonitorFormProps) {
               )
             }}
           />
-          <div className='space-y-2'>
-            <CacheSettingsFields allowEmpty />
-            <p className='text-muted-foreground text-xs leading-relaxed'>
-              {t(
-                'Shows the share of requests in the last hour whose cache hit rate reaches this value. Leave empty to hide it.'
-              )}
-            </p>
-          </div>
+          <CacheSettingsFields />
           <FormField
             control={form.control}
             name='public_enabled'
