@@ -994,6 +994,12 @@ export const STATIC_I18N_KEYS = [
   // Model-specific image generation controls.
   'Aspect ratio',
   'Output resolution',
+  'Thinking level',
+  'Web search',
+  'Image search',
+  'Edit mode',
+  'Optimize prompt',
+  'Watermark',
   'Image dimensions',
   'Image quality',
   'Image style',

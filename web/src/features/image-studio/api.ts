@@ -195,11 +195,32 @@ export async function generateImages(
   prompt: string,
   values: Record<string, string>,
   baseURL = window.location.origin,
-  imageKey?: string
+  imageKey?: string,
+  references: File[] = []
 ) {
-  const request = makeImageRequest(group, model, prompt, values)
+  const request = makeImageRequest(
+    group,
+    model,
+    prompt,
+    values,
+    references.length
+  )
   const base = normalizeStudioBaseURL(baseURL)
   if (!base) throw createServerError({ message_key: 'Invalid parameters' })
+  let edit: FormData | undefined
+  if (references.length) {
+    edit = new FormData()
+    for (const [key, value] of Object.entries(request.body)) {
+      edit.append(key, String(value))
+    }
+    for (const [index, file] of references.entries()) {
+      edit.append(
+        'image[]',
+        file,
+        `reference-${index + 1}.${file.type.split('/')[1]}`
+      )
+    }
+  }
   if (imageKey !== undefined) {
     const data = await submitWithImageKey(
       baseURL,
@@ -207,24 +228,38 @@ export async function generateImages(
       group,
       model,
       request.body,
-      imageKey
+      imageKey,
+      edit
     )
     return readGeneratedImages(data, model, values.output_format)
   }
   if (base === window.location.origin) {
-    const { data } = await api.post<ImageResponse>(request.path, request.body, {
-      headers: isGeminiImageModel(model)
-        ? undefined
-        : { Accept: STUDIO_IMAGE_ACCEPT },
-      singleUseAuthorization: true,
-      timeout: 0,
-    })
+    const { data } = await api.post<ImageResponse>(
+      request.path,
+      edit ?? request.body,
+      {
+        headers: isGeminiImageModel(model)
+          ? undefined
+          : { Accept: STUDIO_IMAGE_ACCEPT },
+        singleUseAuthorization: true,
+        timeout: 0,
+      }
+    )
     return readGeneratedImages(data, model, values.output_format)
   }
 
   // Keep the user's dashboard bearer on this origin. The other node can redeem
   // the ticket once, for this payload, group and image generation route only.
-  const body = JSON.stringify(request.body)
+  // Freeze the generated multipart boundary and exact bytes before signing.
+  // Re-serializing FormData at fetch time would invalidate the one-use grant.
+  const multipart = edit ? new Response(edit) : undefined
+  const contentType = multipart?.headers.get('content-type')
+  if (multipart && !contentType?.startsWith('multipart/form-data; boundary=')) {
+    throw createServerError({ message_key: 'Invalid parameters' })
+  }
+  const body = multipart
+    ? await multipart.arrayBuffer()
+    : JSON.stringify(request.body)
   const hash = await sha256Hex(body)
   if (!hash) {
     throw new StudioRouteCompatibilityError(
@@ -263,7 +298,7 @@ export async function generateImages(
     response = await fetch(base + request.path, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json',
+        'Content-Type': contentType ?? 'application/json',
         'X-Image-Studio-Ticket': issued.ticket,
         ...(!isGeminiImageModel(model) && { Accept: STUDIO_IMAGE_ACCEPT }),
       },

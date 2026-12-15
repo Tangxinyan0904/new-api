@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -331,6 +330,9 @@ func TestImageStudioKeyTransport(t *testing.T) {
 	target, err := imageKeyTarget(base, "gpt-image-2")
 	require.NoError(t, err)
 	require.Equal(t, "https://studio.example.test/edge/v1/images/generations", target)
+	target, err = imageKeyTarget(base, "nano-banana-3")
+	require.NoError(t, err)
+	require.Equal(t, "https://studio.example.test/edge/v1/images/generations", target)
 	target, err = imageKeyTarget(base, "google/banana-pro")
 	require.NoError(t, err)
 	require.Equal(t, "https://studio.example.test/edge/v1beta/models/google%2Fbanana-pro:generateContent", target)
@@ -394,7 +396,7 @@ func TestImageStudioKeyTransport(t *testing.T) {
 	local := *upstream.Client()
 	local.CheckRedirect = client.CheckRedirect
 	for _, urlPath := range []string{"/v1/images/generations", "/v1beta/models/google/banana-pro:generateContent"} {
-		status, result, err := requestKeyImage(t.Context(), &local, upstream.URL+urlPath, strings.Contains(urlPath, "banana"), key, []byte(`{"prompt":"p"}`))
+		status, result, err := requestKeyImage(t.Context(), &local, upstream.URL+urlPath, urlPath, key, []byte(`{"prompt":"p"}`), "application/json")
 		require.NoError(t, err)
 		require.Equal(t, 200, status)
 		encoded, err := common.Marshal(result)
@@ -405,7 +407,7 @@ func TestImageStudioKeyTransport(t *testing.T) {
 		require.NotContains(t, string(encoded), "aW50ZXJuYWw=")
 	}
 	for _, urlPath := range []string{"/redirect", "/echo", "/echo-success", "/oversize"} {
-		status, result, err := requestKeyImage(t.Context(), &local, upstream.URL+urlPath, false, key, []byte(`{}`))
+		status, result, err := requestKeyImage(t.Context(), &local, upstream.URL+urlPath, "gpt-image-2", key, []byte(`{}`), "application/json")
 		require.Equal(t, http.StatusBadGateway, status)
 		require.Nil(t, result)
 		require.Error(t, err)

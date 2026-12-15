@@ -33,6 +33,28 @@ const model: PricingModel = {
 }
 
 describe('image studio charge estimates', () => {
+  it('prices the selected output resolution with the current group rate and honors a fixed override', () => {
+    const banana = {
+      ...model,
+      model_name: 'nano-banana-3',
+      billing_mode: 'tiered_expr',
+      billing_expr:
+        'param("size") == "8K" ? tier("8K", fixed(0.3402)) * image_count : tier("1K", fixed(0.0336)) * image_count',
+    }
+    expect(getImageStudioQuote(banana, 0.5, {})).toMatchObject({
+      kind: 'fixed',
+      totalUSD: 0.0168,
+    })
+    expect(getImageStudioQuote(banana, 0.5, { size: '8K' })).toMatchObject({
+      kind: 'fixed',
+      totalUSD: 0.1701,
+    })
+    expect(
+      getImageStudioQuote({ ...model, model_name: 'nano-banana-3' }, 0.5, {
+        size: '8K',
+      })
+    ).toMatchObject({ kind: 'fixed', totalUSD: 0.125 })
+  })
   it('applies the effective group ratio to the requested number of compatible images', () => {
     expect(getImageStudioQuote(model, 0.5, { n: '3' })).toEqual({
       kind: 'fixed',

@@ -25,6 +25,9 @@ var (
 )
 
 func IsGeminiStudioModel(model string) bool {
+	if OpenDesignModel(model) != "" {
+		return false
+	}
 	name := strings.ToLower(model)
 	return strings.Contains(name, "gemini") || strings.Contains(name, "banana")
 }
@@ -120,7 +123,7 @@ func newImageKeyHTTPClient(proxySetting string) (*http.Client, error) {
 	return &http.Client{Transport: transport, Timeout: 10 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 }
 
-func ForwardImageStudioKey(ctx context.Context, base, modelName, key string, body []byte) (int, any, error) {
+func ForwardImageStudioKey(ctx context.Context, base, modelName, key string, body []byte, contentType string) (int, any, error) {
 	target, err := imageKeyTarget(base, modelName)
 	if err != nil {
 		return http.StatusBadRequest, nil, err
@@ -129,7 +132,10 @@ func ForwardImageStudioKey(ctx context.Context, base, modelName, key string, bod
 	if err != nil {
 		return http.StatusBadGateway, nil, errImageKeyConnect
 	}
-	return requestKeyImage(ctx, client, target, IsGeminiStudioModel(modelName), key, body)
+	if strings.HasPrefix(contentType, "multipart/form-data;") && OpenDesignModel(modelName) != "" {
+		target = strings.TrimSuffix(target, "/generations") + "/edits"
+	}
+	return requestKeyImage(ctx, client, target, modelName, key, body, contentType)
 }
 
 type studioImageData struct {
@@ -145,22 +151,27 @@ type studioInlineImage struct {
 // Return only the image fields consumed by the console. An upstream can
 // echo submitted credentials, request headers, or prompts in error details,
 // metadata and diagnostic messages; none belong in a dashboard response.
-func requestKeyImage(ctx context.Context, client *http.Client, target string, gemini bool, key string, body []byte) (int, any, error) {
+func requestKeyImage(ctx context.Context, client *http.Client, target, modelName, key string, body []byte, contentType string) (int, any, error) {
+	gemini := IsGeminiStudioModel(modelName)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
 		return http.StatusBadRequest, nil, errImageKeyAddress
 	}
-	// A lost generation response may have already been billed. Never give the
-	// transport a way to rewind and replay this non-idempotent POST.
-	req.GetBody = nil
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/json")
 	if gemini {
 		req.Header.Set("x-goog-api-key", key)
 	} else {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	resp, err := client.Do(req)
+	var resp *http.Response
+	if IsOpenDesignSeedream(req.URL, modelName) {
+		resp, err = SendOpenDesignSeedream(client, req)
+	} else {
+		// A lost response may have already been billed. Do not allow replay.
+		req.GetBody = nil
+		resp, err = client.Do(req)
+	}
 	if err != nil {
 		if errors.Is(err, errImageKeyAddress) {
 			return http.StatusBadRequest, nil, errImageKeyAddress

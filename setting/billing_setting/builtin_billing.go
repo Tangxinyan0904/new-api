@@ -12,6 +12,12 @@ const deepSeekFlashExpr = deepSeekPeak + ` ? tier("peak", p * 0.3 + cr * 0.006 +
 // Built-in token prices use actual USD per million tokens. Keep new model
 // defaults here instead of splitting them across the legacy ratio tables.
 var builtinBillingExpr = map[string]string{
+	// OpenDesign Images, per output. Unknown custom dimensions take the top
+	// tier. An administrator's configured rate always takes precedence.
+	// https://go.open-design.ai/zh/models/nano-banana-3/
+	"nano-banana-3": `param("size") == "1K" || param("size") == "1024x1024" || param("size") == "" ? tier("1K", fixed(0.0336)) * image_count : param("size") == "2K" ? tier("2K", fixed(0.0504)) * image_count : param("size") == "4K" ? tier("4K", fixed(0.113)) * image_count : tier("8K", fixed(0.3402)) * image_count`,
+	// https://go.open-design.ai/zh/models/seedream-5-5/ (2.61 MP threshold)
+	"seedream-5.5": `param("size") == "1K" || param("size") == "1.5K" || param("size") == "1024x1024" || param("size") == "" ? tier("standard", fixed(0.02)) * image_count : tier("2K", fixed(0.035)) * image_count`,
 	// https://developers.openai.com/api/docs/pricing (Standard, 2026-09-09).
 	// The Images API reports image output in output_tokens, normalized to c.
 	"gpt-image-2":            `tier("standard", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)`,

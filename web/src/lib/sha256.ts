@@ -16,12 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-// Hash UTF-8 text in a secure browser context.
-export async function sha256Hex(source: string): Promise<string | null> {
+// Hash UTF-8 text or exact request bytes in a secure browser context.
+export async function sha256Hex(
+  source: string | ArrayBuffer
+): Promise<string | null> {
   if (!globalThis.crypto?.subtle) return null
   const digest = await globalThis.crypto.subtle.digest(
     'SHA-256',
-    new TextEncoder().encode(source)
+    typeof source === 'string' ? new TextEncoder().encode(source) : source
   )
   return [...new Uint8Array(digest)]
     .map((byte) => byte.toString(16).padStart(2, '0'))

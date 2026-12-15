@@ -41,15 +41,90 @@ const counts = Array.from({ length: 10 }, (_, i) => String(i + 1))
 // A gateway response preference; this is never part of the model's paid request.
 export const STUDIO_IMAGE_ACCEPT = 'application/json; studio-images=inline'
 
+export function openDesignFamily(model: string) {
+  const name = model.split('/').at(-1) ?? ''
+  if (/^(?:nano[-_ ]?)?banana[-_ ]?3$/i.test(name)) return 'banana3'
+  if (/^seedream[-_ ]?5[.-]5$/i.test(name)) return 'seedream55'
+  return undefined
+}
+
 export const isGeminiImageModel = (model: string) =>
-  /gemini|banana/i.test(model)
+  !openDesignFamily(model) && /gemini|banana/i.test(model)
+
+export function referenceLimit(model: string): number {
+  switch (openDesignFamily(model)) {
+    case 'banana3':
+      return 14
+    case 'seedream55':
+      return 10
+    default:
+      return 0
+  }
+}
+
+export function validSeed(seed?: string): boolean {
+  return (
+    !seed ||
+    seed === '-1' ||
+    (/^\d{1,10}$/.test(seed) && Number(seed) <= 2147483647)
+  )
+}
 
 // Capabilities follow the model family. An unset field is left to the provider.
 export function imageParameters(
   model: string,
-  values: Record<string, string>
+  values: Record<string, string>,
+  references = 0
 ): ImageParameter[] {
   if (!model) return []
+  const family = openDesignFamily(model)
+  if (family) {
+    const banana = family === 'banana3'
+    const toggle = ['true', 'false']
+    const fields: ImageParameter[] = [
+      {
+        key: 'size',
+        label: 'Output resolution',
+        choices: banana ? ['1K', '2K', '4K', '8K'] : ['1K', '1.5K', '2K'],
+      },
+      {
+        key: 'aspect_ratio',
+        label: 'Aspect ratio',
+        choices: banana
+          ? extendedRatios
+          : ['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3', '21:9'],
+      },
+      { key: 'output_format', label: 'File format', choices: ['png', 'jpeg'] },
+      {
+        key: 'background',
+        label: 'Image background',
+        choices:
+          values.output_format === 'jpeg'
+            ? ['auto', 'opaque']
+            : ['auto', 'opaque', 'transparent'],
+      },
+    ]
+    if (banana) {
+      fields.push(
+        {
+          key: 'thinking_level',
+          label: 'Thinking level',
+          choices: ['minimal', 'medium', 'high'],
+        },
+        { key: 'web_search', label: 'Web search', choices: toggle },
+        { key: 'image_search', label: 'Image search', choices: toggle }
+      )
+      if (references === 1) {
+        fields.push({ key: 'task', label: 'Edit mode', choices: ['upscale'] })
+      }
+    } else {
+      fields.push(
+        { key: 'optimize_prompt', label: 'Optimize prompt', choices: toggle },
+        { key: 'watermark', label: 'Watermark', choices: toggle }
+      )
+    }
+    return fields
+  }
   if (isGeminiImageModel(model)) {
     const flash =
       /3\.1[-_. ]flash[-_. ]image|banana[-_. ]?2(?![.\d]|[-_ ]?lite)/i.test(
@@ -171,10 +246,12 @@ export function makeImageRequest(
   group: string,
   model: string,
   prompt: string,
-  values: Record<string, string>
+  values: Record<string, string>,
+  references = 0
 ) {
-  const params: Record<string, string | number> = {}
-  for (const field of imageParameters(model, values)) {
+  if (references > referenceLimit(model)) throw new Error('Invalid parameters')
+  const params: Record<string, string | number | boolean> = {}
+  for (const field of imageParameters(model, values, references)) {
     const value = values[field.key]
     if (!value || !field.choices.includes(value)) continue
     if (field.key === 'size' && value === 'custom') {
@@ -182,6 +259,8 @@ export function makeImageRequest(
         throw new Error('Invalid image dimensions.')
       }
       params.size = values.customSize
+    } else if (value === 'true' || value === 'false') {
+      params[field.key] = value === 'true'
     } else {
       params[field.key] = field.key === 'n' ? Number(value) : value
     }
@@ -199,14 +278,25 @@ export function makeImageRequest(
       },
     }
   }
-  if (supportsCompression(values.output_format) && values.compression?.trim()) {
+  const family = openDesignFamily(model)
+  if (family) {
+    // The size field is also the validated pricing input for multipart edits.
+    params.size ??= '1K'
+    if (family === 'seedream55' && values.seed) {
+      if (!validSeed(values.seed)) throw new Error('Invalid parameters')
+      params.seed = Number(values.seed)
+    }
+  } else if (
+    supportsCompression(values.output_format) &&
+    values.compression?.trim()
+  ) {
     if (!validCompression(values.compression)) {
       throw new Error('Invalid image compression.')
     }
     params.output_compression = Number(values.compression)
   }
   return {
-    path: `/pg/images/generations?${query}`,
+    path: `/pg/images/${references ? 'edits' : 'generations'}?${query}`,
     body: { model, prompt, ...params },
   }
 }

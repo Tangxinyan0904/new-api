@@ -331,23 +331,23 @@ it.each([200, 401])(
       access_expires_at: 2_000_000_000,
     }
     const open = vi.spyOn(XMLHttpRequest.prototype, 'open')
-    vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(
-      function (this: XMLHttpRequest) {
-        Object.defineProperties(this, {
-          status: { value: refreshStatus, configurable: true },
-          statusText: { value: 'Refresh response', configurable: true },
-          responseText: {
-            value: JSON.stringify({
-              success: refreshStatus === 200,
-              data: fresh,
-            }),
-            configurable: true,
-          },
-          readyState: { value: 4, configurable: true },
-        })
-        this.onloadend?.(new ProgressEvent('loadend'))
-      }
-    )
+    vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (
+      this: XMLHttpRequest
+    ) {
+      Object.defineProperties(this, {
+        status: { value: refreshStatus, configurable: true },
+        statusText: { value: 'Refresh response', configurable: true },
+        responseText: {
+          value: JSON.stringify({
+            success: refreshStatus === 200,
+            data: fresh,
+          }),
+          configurable: true,
+        },
+        readyState: { value: 4, configurable: true },
+      })
+      this.onloadend?.(new ProgressEvent('loadend'))
+    })
     let requests = 0
     api.defaults.adapter = async (config) => {
       requests++
@@ -395,52 +395,72 @@ it.each([200, 401])(
   }
 )
 
-it('never refreshes or replays a failed single-use authorization request', async () => {
-  useAuthStore.getState().auth.setBundle({
-    access_token: 'access',
-    token_type: 'Bearer',
-    access_expires_at: 2_000_000_000,
-    user: { id: 1, username: 'test-user', role: 1 },
-    session: {
-      sid: 'proof-session',
-      current: true,
-      login_method: 'password',
-      ip: '',
-      user_agent: '',
-      created_at: 1,
-      last_active_at: 1,
-      expires_at: 2_000_000_000,
-    },
-  })
-  const send = vi.spyOn(XMLHttpRequest.prototype, 'send')
-  const adapter = vi.fn<AxiosAdapter>(async (config) => {
-    throw new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, undefined, {
-      data: { message: 'Proof rejected' },
-      status: 401,
-      statusText: 'Unauthorized',
-      headers: {},
-      config,
+it.each(['json', 'multipart'])(
+  'preserves the %s body and never replays a failed single-use authorization request',
+  async (kind) => {
+    useAuthStore.getState().auth.setBundle({
+      access_token: 'access',
+      token_type: 'Bearer',
+      access_expires_at: 2_000_000_000,
+      user: { id: 1, username: 'test-user', role: 1 },
+      session: {
+        sid: 'proof-session',
+        current: true,
+        login_method: 'password',
+        ip: '',
+        user_agent: '',
+        created_at: 1,
+        last_active_at: 1,
+        expires_at: 2_000_000_000,
+      },
     })
-  })
-  api.defaults.adapter = adapter
-  const notify = vi.spyOn(toast, 'error').mockReturnValue('error')
-  await api
-    .post(
-      '/sensitive',
-      {},
-      {
+    const send = vi.spyOn(XMLHttpRequest.prototype, 'send')
+    const adapter = vi.fn<AxiosAdapter>(async (config) => {
+      throw new AxiosError(
+        'Unauthorized',
+        'ERR_BAD_REQUEST',
+        config,
+        undefined,
+        {
+          data: { message: 'Proof rejected' },
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: {},
+          config,
+        }
+      )
+    })
+    api.defaults.adapter = adapter
+    const notify = vi.spyOn(toast, 'error').mockReturnValue('error')
+    const body = kind === 'multipart' ? new FormData() : {}
+    if (body instanceof FormData) {
+      body.append(
+        'image[]',
+        new File(['bytes'], 'sample.png', { type: 'image/png' })
+      )
+    }
+    await api
+      .post('/sensitive', body, {
         singleUseAuthorization: true,
         skipErrorHandler: true,
         headers: { 'X-Security-Proof': 'test-proof' },
-      }
-    )
-    .catch(handleServerError)
-  expect(adapter).toHaveBeenCalledTimes(1)
-  expect(send).not.toHaveBeenCalled()
-  expect(notify.mock.calls.map(([message]) => message)).toEqual([
-    'Proof rejected',
-  ])
-})
+      })
+      .catch(handleServerError)
+    expect(adapter).toHaveBeenCalledTimes(1)
+    const sent = adapter.mock.calls[0][0]
+    expect(sent.headers.get('Authorization')).toBe('Bearer access')
+    if (kind === 'multipart') {
+      expect(sent.data).toBe(body)
+      expect(sent.headers.getContentType()).not.toBe('application/json')
+    } else {
+      expect(sent.data).toBe('{}')
+    }
+    expect(send).not.toHaveBeenCalled()
+    expect(notify.mock.calls.map(([message]) => message)).toEqual([
+      'Proof rejected',
+    ])
+  }
+)
 
 it('rejects an unsuccessful setting update so callers cannot proceed as if it saved, with one useful notification', async () => {
   const client = createAppQueryClient()

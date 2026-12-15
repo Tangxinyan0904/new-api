@@ -1,8 +1,12 @@
 package router
 
 import (
+	"bytes"
 	"fmt"
+	stdimage "image"
+	"image/png"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -48,7 +52,7 @@ func TestImageStudioUsesSessionGroupAndWallet(t *testing.T) {
 	require.NoError(t, personalToken.SetScopes([]string{"profile:read"}))
 	require.NoError(t, model.CreateUserAccessToken(h.userID, &personalToken, service.AccessTokenMaxPerUser))
 	gpt := h.newChannel(constant.ChannelTypeOpenAI, "image-upstream-token")
-	gpt.Group, gpt.Models = group, "gpt-image-1"
+	gpt.Group, gpt.Models = group, "gpt-image-1,nano-banana-3,seedream-5.5"
 	h.install(t, gpt)
 	gemini := h.newChannel(constant.ChannelTypeGemini, "gemini-upstream-token")
 	gemini.Group, gemini.Models = group, banana
@@ -88,12 +92,20 @@ func TestImageStudioUsesSessionGroupAndWallet(t *testing.T) {
 	}{
 		{"anonymous", image, group, "", openAIBody, 401},
 		{"personal token", image, group, personalKey, openAIBody, 403},
+		{"edit requires session", "/pg/images/edits", group, personalKey, openAIBody, 403},
+		{"anonymous edit", "/pg/images/edits", group, "", openAIBody, 401},
 		{"non-image group", image, "default", bundle.AccessToken, openAIBody, 403},
 		{"unauthorized image group", image, "Hidden生图", bundle.AccessToken, openAIBody, 403},
 		{"disabled model", image, group, bundle.AccessToken, `{"model":"unavailable","prompt":"a cat"}`, 403},
 		{"incorrect protocol", image, group, bundle.AccessToken, `{"model":"google/banana-preview","prompt":"a cat"}`, 400},
 		{"over-budget count", image, group, bundle.AccessToken, `{"model":"gpt-image-1","prompt":"a cat","n":11}`, 400},
 		{"over-budget dimensions", image, group, bundle.AccessToken, `{"model":"gpt-image-1","prompt":"a cat","size":"9999x9999"}`, 400},
+		{"Seedream invalid resolution", image, group, bundle.AccessToken, `{"model":"seedream-5.5","prompt":"a cat","size":"8K"}`, 400},
+		{"Seedream invalid seed", image, group, bundle.AccessToken, `{"model":"seedream-5.5","prompt":"a cat","seed":2147483648}`, 400},
+		{"Banana invalid protocol", "/pg/models/nano-banana-3:generateContent", group, bundle.AccessToken, geminiBody, 400},
+		{"Banana unsupported count", image, group, bundle.AccessToken, `{"model":"nano-banana-3","prompt":"a cat","n":2}`, 400},
+		{"Banana upscale without image", image, group, bundle.AccessToken, `{"model":"nano-banana-3","prompt":"a cat","task":"upscale"}`, 400},
+		{"opaque only JPEG", image, group, bundle.AccessToken, `{"model":"nano-banana-3","prompt":"a cat","background":"transparent","output_format":"jpeg"}`, 400},
 		{"text-only Gemini", geminiPath, group, bundle.AccessToken, `{"contents":[{"parts":[{"text":"hello"}]}],"generationConfig":{"responseModalities":["TEXT"]}}`, 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -126,10 +138,107 @@ func TestImageStudioUsesSessionGroupAndWallet(t *testing.T) {
 		assert.Empty(t, req.Header.Get("Cookie"))
 		assert.NotEqual(t, "Bearer "+bundle.AccessToken, req.Header.Get("Authorization"))
 	}
+	for _, tc := range []struct {
+		payload string
+		quota   int
+	}{
+		{`{"model":"nano-banana-3","prompt":"moon","n":1,"size":"8K","aspect_ratio":"8:1","web_search":false,"image_search":true,"thinking_level":"high"}`, 340200},
+		{`{"model":"seedream-5.5","prompt":"sky","n":1,"size":"1.5K","aspect_ratio":"3:4","seed":0,"optimize_prompt":false,"watermark":false}`, 20000},
+	} {
+		before := user.Quota
+		status, body := send(image, group, bundle.AccessToken, tc.payload)
+		require.Equal(t, http.StatusOK, status, body)
+		captured := h.upstream.captured()
+		got := captured[len(captured)-1]
+		assert.Equal(t, "/v1/images/generations", got.URL)
+		assert.JSONEq(t, tc.payload, got.Body)
+		require.NoError(t, model.DB.First(&user, h.userID).Error)
+		assert.Equal(t, tc.quota, before-user.Quota)
+	}
+	t.Run("edits use the session wallet and only forward validated reference files", func(t *testing.T) {
+		var pngData bytes.Buffer
+		require.NoError(t, png.Encode(&pngData, stdimage.NewRGBA(stdimage.Rect(0, 0, 2, 2))))
+		sendEdit := func(modelName string, data []byte, count int) (int, string) {
+			var b bytes.Buffer
+			form := multipart.NewWriter(&b)
+			for k, v := range map[string]string{"model": modelName, "prompt": "before and after", "size": "2K", "aspect_ratio": "16:9", "seed": "0", "watermark": "false", "base_url": "https://ignored.invalid", "parameters": "private", "images": "ignored"} {
+				require.NoError(t, form.WriteField(k, v))
+			}
+			for range count {
+				file, err := form.CreateFormFile("image[]", "private.png")
+				require.NoError(t, err)
+				_, err = file.Write(data)
+				require.NoError(t, err)
+			}
+			require.NoError(t, form.Close())
+			req, err := http.NewRequest("POST", h.gateway.URL+"/pg/images/edits?group="+url.QueryEscape(group), &b)
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			req.Header.Set("Authorization", "Bearer "+bundle.AccessToken)
+			resp, err := h.gateway.Client().Do(req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			reply, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			h.waitIdle(t)
+			return resp.StatusCode, string(reply)
+		}
+		before := user.Quota
+		calls := len(h.upstream.captured())
+		for _, bad := range []struct {
+			name  string
+			data  []byte
+			count int
+		}{
+			{"seedream-5.5", []byte("invalid file"), 1}, {"seedream-5.5", pngData.Bytes(), 11}, {"seedream-5.5", nil, 0}, {"gpt-image-1", pngData.Bytes(), 1},
+		} {
+			status, _ := sendEdit(bad.name, bad.data, bad.count)
+			assert.Equal(t, http.StatusBadRequest, status)
+		}
+		require.Len(t, h.upstream.captured(), calls)
+		status, reply := sendEdit("seedream-5.5", pngData.Bytes(), 2)
+		require.Equal(t, http.StatusOK, status, reply)
+		require.Len(t, h.upstream.captured(), calls+1)
+		req := h.upstream.captured()[calls]
+		assert.Equal(t, "/v1/images/edits", req.URL)
+		assert.NotContains(t, req.Body, "private")
+		assert.NotContains(t, req.Body, "ignored")
+		received := httptest.NewRequest("POST", req.URL, strings.NewReader(req.Body))
+		received.Header = req.Header
+		require.NoError(t, received.ParseMultipartForm(1<<20))
+		defer received.MultipartForm.RemoveAll()
+		require.Len(t, received.MultipartForm.File["image[]"], 2)
+		assert.Equal(t, "0", received.FormValue("seed"))
+		assert.Equal(t, "false", received.FormValue("watermark"))
+		assert.Equal(t, "16:9", received.FormValue("aspect_ratio"))
+		require.NoError(t, model.DB.First(&user, h.userID).Error)
+		assert.Equal(t, 35000, before-user.Quota)
+	})
+	t.Run("missing outputs refund the hold and a balance below the 8K tier blocks sending", func(t *testing.T) {
+		const payload = `{"model":"nano-banana-3","prompt":"night","size":"8K"}`
+		calls := len(h.upstream.captured())
+		before := user.Quota
+		h.upstream.respond = func(w http.ResponseWriter, _ int, _ capturedRequest) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"data":[{"revised_prompt":"no image"}]}`)
+		}
+		status, reply := send(image, group, bundle.AccessToken, payload)
+		assert.NotEqual(t, http.StatusOK, status, reply)
+		assert.Len(t, h.upstream.captured(), calls+1)
+		require.NoError(t, model.DB.First(&user, h.userID).Error)
+		assert.Equal(t, before, user.Quota)
+		require.NoError(t, model.DecreaseUserQuota(h.userID, user.Quota-340199, true))
+		status, reply = send(image, group, bundle.AccessToken, payload)
+		assert.NotEqual(t, http.StatusOK, status, reply)
+		assert.Len(t, h.upstream.captured(), calls+1)
+		require.NoError(t, model.DB.First(&user, h.userID).Error)
+		assert.Equal(t, 340199, user.Quota)
+	})
+	beforeReject := len(h.upstream.captured())
 	require.NoError(t, model.DecreaseUserQuota(h.userID, user.Quota, true))
 	status, failure := send(image, group, bundle.AccessToken, openAIBody)
 	require.NotEqual(t, http.StatusOK, status, failure)
-	assert.Len(t, h.upstream.captured(), 2, "insufficient funding cannot start an upstream generation")
+	assert.Len(t, h.upstream.captured(), beforeReject, "insufficient funding cannot start an upstream generation")
 }
 
 func TestListModelsSupportsOpenAIAndGeminiAuthentication(t *testing.T) {

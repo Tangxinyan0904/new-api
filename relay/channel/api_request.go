@@ -567,7 +567,17 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	}
 
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
-	resp, err := relayClient.Do(req)
+	var resp *http.Response
+	if (info.RelayMode == constant.RelayModeImagesEdits || info.RelayMode == constant.RelayModeImagesGenerations) &&
+		service.IsOpenDesignSeedream(req.URL, info.UpstreamModelName) {
+		resp, err = service.SendOpenDesignSeedream(&relayClient, req)
+		if err != nil {
+			// A Media job may already be running. Never submit it to a second channel.
+			return nil, types.NewErrorWithStatusCode(errors.New("OpenDesign image request failed"), types.ErrorCodeDoRequestFailed, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		}
+	} else {
+		resp, err = relayClient.Do(req)
+	}
 	if err != nil {
 		// A url.Error quotes the request URL, whose query may carry a
 		// credential: log its operation, the host and the cause only.

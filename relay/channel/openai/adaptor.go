@@ -586,7 +586,7 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 
 				// If multiple images, use image[] as the field name
 				fieldName := "image"
-				if len(imageFiles) > 1 {
+				if len(imageFiles) > 1 || service.OpenDesignModel(request.Model) != "" {
 					fieldName = "image[]"
 				}
 
@@ -645,6 +645,24 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 		return &requestBody, nil
 
 	default:
+		// The generic image DTO drops unknown fields when serialized. Forward
+		// only recognized OpenDesign options, including explicit false and 0.
+		if service.OpenDesignModel(request.Model) != "" && len(request.Extra) > 0 {
+			raw, err := common.Marshal(request)
+			if err != nil {
+				return nil, err
+			}
+			var fields map[string]common.RawMessage
+			if err := common.Unmarshal(raw, &fields); err != nil {
+				return nil, err
+			}
+			for _, key := range []string{"aspect_ratio", "seed", "optimize_prompt", "web_search", "image_search", "thinking_level", "task"} {
+				if v, ok := request.Extra[key]; ok {
+					fields[key] = v
+				}
+			}
+			return fields, nil
+		}
 		return request, nil
 	}
 }
