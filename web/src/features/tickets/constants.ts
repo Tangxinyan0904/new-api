@@ -34,8 +34,6 @@ export const TICKET_LIMITS = {
 /** Log type of a failed request (usage-logs LOG_TYPE_ENUM.ERROR). */
 export const TICKET_LOG_TYPE_ERROR = 5
 
-export const TICKET_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp']
-
 // labelKey values are i18n keys; render them with t(config.labelKey).
 export const TICKET_STATUSES: Record<
   TicketStatus,

@@ -2,6 +2,7 @@ package openai
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,7 +41,14 @@ func OpenaiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
 	}
 
-	info.UpdateImageCount(openaiImageResponseCount(responseBody))
+	count := openaiImageResponseCount(responseBody)
+	if count == 0 && (service.OpenDesignModel(info.OriginModelName) != "" ||
+		(info.ChannelMeta != nil && service.OpenDesignModel(info.UpstreamModelName) != "")) {
+		// No image was delivered. Treat a prompt-only success as a failure
+		// before writing the response or settling the wallet reservation.
+		return nil, types.NewOpenAIError(errors.New("OpenDesign image request failed"), types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+	}
+	info.UpdateImageCount(count)
 
 	// 写入新的 response body
 	service.IOCopyBytesGracefully(c, resp, responseBody)

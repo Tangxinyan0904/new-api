@@ -112,7 +112,7 @@ func IssueImageStudioRouteTicket(identity AuthIdentity, input ImageStudioRouteRe
 	}
 	if err != nil || hashErr != nil || len(bodyHash) != sha256.Size ||
 		imageStudioRouteOrigin(input.BaseURL) == "" || !strings.Contains(input.Group, "生图") ||
-		(inputPath != "/pg/images/generations" && !(strings.HasPrefix(inputPath, "/pg/models/") && strings.HasSuffix(inputPath, ":generateContent"))) {
+		(inputPath != "/pg/images/generations" && inputPath != "/pg/images/edits" && !(strings.HasPrefix(inputPath, "/pg/models/") && strings.HasSuffix(inputPath, ":generateContent"))) {
 		return nil, model.ErrAuthFlowInvalid
 	}
 	input.Path = inputPath
@@ -129,6 +129,18 @@ func IssueImageStudioRouteTicket(identity AuthIdentity, input ImageStudioRouteRe
 		return nil, err
 	}
 	return &ImageStudioRouteTicket{Ticket: token, Probe: flow.TokenHash, Confirmation: imageStudioRouteConfirmation(flow)}, nil
+}
+
+// HasStudioEditGrant is only a preflight for the larger multipart body.
+func HasStudioEditGrant(ticket, host, group string) bool {
+	flow, err := model.GetAuthFlow(ticket, model.AuthFlowMatch{Purpose: imageStudioRoutePurpose})
+	if err != nil {
+		return false
+	}
+	var grant imageStudioRouteGrant
+	origin, err := common.NormalizeOrigin("https://" + host)
+	return err == nil && common.UnmarshalJsonStr(flow.Payload, &grant) == nil &&
+		grant.Path == "/pg/images/edits" && grant.Group == group && imageStudioRouteOrigin(grant.BaseURL) == origin
 }
 
 // RedeemImageStudioRouteTicket consumes the exact paid operation once, after

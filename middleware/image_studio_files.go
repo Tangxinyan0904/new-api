@@ -13,7 +13,7 @@ import (
 // StudioImageFiles only negotiates the console response. Providers still see
 // an ordinary image generation request even when they do not support b64_json.
 func StudioImageFiles(c *gin.Context) {
-	if c.FullPath() == "/v1/images/edits" || c.GetHeader("Accept") != "application/json; studio-images=inline" {
+	if c.GetHeader("Accept") != "application/json; studio-images=inline" {
 		c.Next()
 		return
 	}

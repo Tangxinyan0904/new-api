@@ -20,7 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Only text-to-image fields are forwarded from the console. In particular,
+// Only allowlisted image fields are forwarded from the console. In particular,
 // plugin-specific billing overrides, arbitrary tools and remote asset URLs
 // cannot pass through an image studio request even on a passthrough channel.
 type studioImageRequest struct {
@@ -115,8 +115,20 @@ func ParseImageStudioPayload(body io.Reader, modelPath string, format types.Rela
 		modelName, payload = name, &req
 	case types.RelayFormatOpenAIImage:
 		var req studioImageRequest
-		if err := common.DecodeJsonBody(body, &req); err != nil {
+		raw, err := io.ReadAll(body)
+		if err != nil {
 			return "", nil, err
+		}
+		if err := common.Unmarshal(raw, &req); err != nil {
+			return "", nil, err
+		}
+		if service.OpenDesignModel(req.Model) != "" {
+			var design service.OpenDesignImage
+			if common.Unmarshal(raw, &design) != nil || design.Validate(0) != nil {
+				return "", nil, errors.New("invalid image generation parameters")
+			}
+			encoded, err := common.Marshal(design)
+			return design.Model, encoded, err
 		}
 		if !validStudioImageSize(req.Size) {
 			return "", nil, errors.New("invalid image size")
@@ -150,7 +162,17 @@ func ImageStudioAuth() gin.HandlerFunc {
 			writeDashboardAuthError(c, service.ErrAuthTokenInvalid)
 			return
 		}
-		reader := http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+		var limit int64 = 1 << 20
+		if c.Request.URL.Path == "/pg/images/edits" {
+			// Reject an unknown grant before buffering a large upload. Redemption
+			// below still checks the exact bytes, group, destination and session.
+			if !service.HasStudioEditGrant(tickets[0], c.Request.Host, c.Query("group")) {
+				writeDashboardAuthError(c, service.ErrAuthTokenInvalid)
+				return
+			}
+			limit = service.StudioEditBytes
+		}
+		reader := http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 		body, err := io.ReadAll(reader)
 		_ = reader.Close()
 		if err != nil {
@@ -189,14 +211,27 @@ func PrepareImageStudio(format types.RelayFormat) gin.HandlerFunc {
 			abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorGroupAccessDenied))
 			return
 		}
-		if c.ContentType() != gin.MIMEJSON {
+		edit := c.Request.URL.Path == "/pg/images/edits"
+		if (edit && c.ContentType() != gin.MIMEMultipartPOSTForm) || (!edit && c.ContentType() != gin.MIMEJSON) {
 			common.ApiErrorStatus(c, http.StatusUnsupportedMediaType, common.NewMessage("Invalid parameters"))
 			c.Abort()
 			return
 		}
-		reader := http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
-		defer reader.Close()
-		modelName, body, err := ParseImageStudioPayload(reader, c.Param("path"), format)
+		var modelName string
+		var body []byte
+		var err error
+		contentType := gin.MIMEJSON
+		if edit {
+			var input *service.StudioImageEdit
+			input, err = ReadStudioEdit(c)
+			if err == nil {
+				modelName, body, contentType = input.Model, input.Body, input.ContentType
+			}
+		} else {
+			reader := http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+			defer reader.Close()
+			modelName, body, err = ParseImageStudioPayload(reader, c.Param("path"), format)
+		}
 		if err != nil {
 			common.ApiErrorStatus(c, invalidRequestStatus(err), common.NewMessage("Invalid parameters"))
 			c.Abort()
@@ -217,13 +252,17 @@ func PrepareImageStudio(format types.RelayFormat) gin.HandlerFunc {
 		// upstream request. Leave the original request intact for outer logs.
 		original := c.Request
 		out := original.Clone(original.Context())
-		out.Header = http.Header{"Content-Type": {gin.MIMEJSON}}
+		out.MultipartForm, out.PostForm, out.Form = nil, nil, nil
+		out.Header = http.Header{"Content-Type": {contentType}}
 		for _, key := range []string{"Accept", "Accept-Language", "User-Agent", "X-Forwarded-For", "X-Real-IP"} {
 			if value := original.Header.Get(key); value != "" {
 				out.Header.Set(key, value)
 			}
 		}
 		out.URL.Path = "/v1/images/generations"
+		if edit {
+			out.URL.Path = "/v1/images/edits"
+		}
 		if format == types.RelayFormatGemini {
 			out.URL.Path = "/v1beta/models/" + modelName + ":generateContent"
 		}
@@ -234,7 +273,26 @@ func PrepareImageStudio(format types.RelayFormat) gin.HandlerFunc {
 		out.Body = io.NopCloser(bytes.NewReader(body))
 		out.ContentLength = int64(len(body))
 		c.Request = out
+		defer func() {
+			if out.MultipartForm != nil {
+				_ = out.MultipartForm.RemoveAll()
+			}
+		}()
 		defer func() { c.Request = original }()
 		c.Next()
 	}
+}
+
+func ReadStudioEdit(c *gin.Context) (*service.StudioImageEdit, error) {
+	limit := int64(service.StudioEditBytes)
+	if constant.MaxRequestBodyMB > 0 {
+		limit = min(limit, int64(constant.MaxRequestBodyMB)<<20)
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+	defer c.Request.Body.Close()
+	reader, err := c.Request.MultipartReader()
+	if err != nil {
+		return nil, err
+	}
+	return service.ParseStudioImageEdit(reader)
 }

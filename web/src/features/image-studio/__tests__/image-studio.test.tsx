@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
@@ -69,6 +76,172 @@ describe('image studio', () => {
     signedInUserID = 1
     window.localStorage.clear()
   })
+  it('sends Banana 3 through Images without changing older Banana or Gemini models', () => {
+    const model = 'nano-banana-3'
+    expect(
+      makeImageRequest('A', model, 'moon', {
+        size: '8K',
+        aspect_ratio: '8:1',
+        web_search: 'false',
+        image_search: 'true',
+        thinking_level: 'high',
+        quality: 'high',
+        n: '5',
+        output_format: 'png',
+      })
+    ).toEqual({
+      path: '/pg/images/generations?group=A',
+      body: {
+        model,
+        prompt: 'moon',
+        size: '8K',
+        aspect_ratio: '8:1',
+        web_search: false,
+        image_search: true,
+        thinking_level: 'high',
+        output_format: 'png',
+      },
+    })
+    expect(
+      readGeneratedImages({ data: [{ b64_json: 'eA==' }] }, model)
+    ).toHaveLength(1)
+    for (const alias of ['banana3', 'google/Nano-Banana-3']) {
+      expect(makeImageRequest('A', alias, 'moon', {}).path).toContain(
+        '/pg/images/'
+      )
+    }
+    for (const old of [
+      'gemini-3-pro-image-preview',
+      'nano-banana-2',
+      'banana-30',
+      'banana-pro',
+    ]) {
+      expect(makeImageRequest('A', old, 'moon', {}).path).toContain(
+        ':generateContent'
+      )
+    }
+  })
+
+  it('sends the Seedream profile and preserves false and zero without GPT fields', () => {
+    const model = 'seedream-5.5'
+    expect(
+      makeImageRequest('A', model, 'sky', {
+        size: '1.5K',
+        aspect_ratio: '3:4',
+        seed: '0',
+        optimize_prompt: 'false',
+        watermark: 'false',
+        output_format: 'jpeg',
+        compression: '90',
+        moderation: 'auto',
+        n: '2',
+      }).body
+    ).toEqual({
+      model,
+      prompt: 'sky',
+      size: '1.5K',
+      aspect_ratio: '3:4',
+      seed: 0,
+      optimize_prompt: false,
+      watermark: false,
+      output_format: 'jpeg',
+    })
+    expect(() =>
+      makeImageRequest('A', model, 'sky', { seed: '2147483648' })
+    ).toThrow()
+  })
+
+  it('supports reference paste, drop, removal and editing without persisting files or carrying them to another model', async () => {
+    const group = '生图'
+    const model = 'nano-banana-3'
+    const draftKey = 'image-studio-draft:v1:1'
+    window.localStorage.setItem(
+      draftKey,
+      JSON.stringify({ group, model, prompt: 'first' })
+    )
+    vi.mocked(getUserGroups).mockResolvedValue([
+      { value: group, label: group, ratio: 1 },
+    ])
+    vi.mocked(getUserModels).mockResolvedValue(
+      [model, 'seedream-5.5', 'gpt-image-2'].map((value) => ({
+        value,
+        label: value,
+      }))
+    )
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    client.setQueryData(STATUS_QUERY_KEY, { api_info: [] })
+    const user = userEvent.setup()
+    const first = new File(['data'], 'private.png', { type: 'image/png' })
+    const second = new File(['data'], 'other.png', { type: 'image/png' })
+    const page = render(
+      <QueryClientProvider client={client}>
+        <ImageStudio />
+      </QueryClientProvider>
+    )
+    try {
+      const output = await screen.findByLabelText('Output resolution')
+      await user.selectOptions(output, '8K')
+      expect(screen.queryByLabelText('Image quality')).toBeNull()
+      expect(screen.queryByLabelText('Edit mode')).toBeNull()
+      const picker = screen.getByRole('group', { name: /Reference images/ })
+      fireEvent.paste(screen.getByLabelText('Image prompt'), {
+        clipboardData: { files: [first] },
+      })
+      expect(within(picker).getByAltText('private.png')).toBeVisible()
+      await user.selectOptions(screen.getByLabelText('Edit mode'), 'upscale')
+      fireEvent.drop(picker, { dataTransfer: { files: [second] } })
+      expect(within(picker).getAllByRole('img')).toHaveLength(2)
+      expect(screen.queryByLabelText('Edit mode')).toBeNull()
+      await user.click(
+        within(picker).getByRole('button', { name: 'Remove image other.png' })
+      )
+      expect(screen.getByLabelText('Edit mode')).toHaveValue('')
+      expect(window.localStorage.getItem(draftKey)).not.toContain(first.name)
+      vi.mocked(api.post).mockResolvedValue({ data: { data: [] } })
+      await user.click(screen.getByRole('button', { name: 'Generate image' }))
+      await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1))
+      const [path, body] = vi.mocked(api.post).mock.calls[0]
+      expect(path).toContain('/pg/images/edits?group=')
+      expect(body).toBeInstanceOf(FormData)
+      const form = body as FormData
+      expect(form.get('size')).toBe('8K')
+      expect(form.getAll('image[]')).toHaveLength(1)
+      expect((form.get('image[]') as File).name).not.toContain('private')
+      const selector = screen.getByRole('combobox', { name: 'Model' })
+      await waitFor(() => expect(selector).toBeEnabled())
+      await user.click(selector)
+      await user.click(
+        await screen.findByRole('option', { name: 'seedream-5.5' })
+      )
+      expect(screen.queryByAltText('private.png')).toBeNull()
+      expect(screen.queryByRole('option', { name: '8K' })).toBeNull()
+      const seed = screen.getByLabelText('Random seed')
+      await user.type(seed, '2147483648')
+      expect(seed).toHaveAttribute('aria-invalid', 'true')
+      expect(
+        screen.getByRole('button', { name: 'Generate image' })
+      ).toBeDisabled()
+      await user.clear(seed)
+      await user.type(seed, '0')
+      expect(createImageStudioDraftStore(1).getState().draft.values.seed).toBe(
+        '0'
+      )
+      await user.click(selector)
+      await user.click(
+        await screen.findByRole('option', { name: 'gpt-image-2' })
+      )
+      expect(
+        screen.queryByRole('group', { name: /Reference images/ })
+      ).toBeNull()
+      expect(screen.getByLabelText('Image quality')).toBeVisible()
+    } finally {
+      page.unmount()
+      client.clear()
+    }
+  })
+
   it('shows the current group’s estimate as soon as a model is selected and updates it for the requested count', async () => {
     const fullPrice = '生图 A'
     const discount = '生图 B'

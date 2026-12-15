@@ -21,6 +21,8 @@ import { createStore } from 'zustand'
 
 import {
   imageParameters,
+  openDesignFamily,
+  validSeed,
   supportsCompression,
 } from '@/features/image-studio/parameters'
 
@@ -52,7 +54,16 @@ function readDraft(key: string): ImageStudioDraft {
       if (values.size === 'custom' && draft.values.customSize !== undefined) {
         values.customSize = draft.values.customSize
       }
+      const family = openDesignFamily(draft.model)
       if (
+        family === 'seedream55' &&
+        draft.values.seed &&
+        validSeed(draft.values.seed)
+      ) {
+        values.seed = draft.values.seed
+      }
+      if (
+        !family &&
         supportsCompression(values.output_format) &&
         draft.values.compression !== undefined
       ) {

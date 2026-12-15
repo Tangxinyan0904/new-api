@@ -25,10 +25,12 @@ import {
 } from 'lucide-react'
 import { useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { useStore } from 'zustand'
 
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
+import { ImageFilePicker } from '@/components/image-file-picker'
 import { SectionPageLayout } from '@/components/layout'
 import { LoadingState } from '@/components/loading-state'
 import { PasswordInput } from '@/components/password-input'
@@ -39,6 +41,7 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
 import { TitledCard } from '@/components/ui/titled-card'
 import { getUserGroups, getUserModels } from '@/features/playground/api'
+import { addImageFiles, pastedImages } from '@/lib/image-selection'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 import { createImageStudioDraftStore } from '@/stores/image-studio-draft-store'
@@ -47,7 +50,10 @@ import { generateImages } from './api'
 import { ImageResults } from './image-results'
 import { ModelSettings } from './model-settings'
 import {
+  openDesignFamily,
+  referenceLimit,
   supportsCompression,
+  validSeed,
   validCustomSize,
   validCompression,
 } from './parameters'
@@ -98,6 +104,9 @@ function StudioForm({ userID }: { userID: number }) {
   })
   const activeModel =
     allowedGroup && models.data?.some((m) => m.value === model) ? model : ''
+  const maxReferences = referenceLimit(activeModel)
+  const [references, setReferences] = useState<File[]>([])
+  const [dragging, setDragging] = useState(false)
   const submitting = useRef(false)
   const gallery = useStudioGallery(userID)
   const generation = useMutation({
@@ -122,15 +131,18 @@ function StudioForm({ userID }: { userID: number }) {
         prompt.trim(),
         values,
         requestURL,
-        apiKey
+        apiKey,
+        ...(references.length ? [references] : [])
       )
     },
     retry: false,
   })
   const busy = generation.isPending
-  const custom = values.size === 'custom'
+  const family = openDesignFamily(activeModel)
+  const custom = !family && values.size === 'custom'
   const sizeOK = !custom || validCustomSize(values.customSize ?? '')
   const compressionOK =
+    !!family ||
     !supportsCompression(values.output_format) ||
     validCompression(values.compression)
   const ready =
@@ -139,6 +151,8 @@ function StudioForm({ userID }: { userID: number }) {
     (!useGatewayKey || !!activeKey.trim()) &&
     sizeOK &&
     compressionOK &&
+    (family !== 'seedream55' || validSeed(values.seed)) &&
+    references.length <= maxReferences &&
     !busy &&
     !resolvingURL
   function changeValue(key: string, value: string) {
@@ -153,9 +167,29 @@ function StudioForm({ userID }: { userID: number }) {
     update({ values: next })
   }
   function changeRequestURL(url: string) {
+    setReferences([])
     setKeyEntry(null)
     update({ selectedURL: url })
     if (generation.isError) generation.reset()
+  }
+  function changeReferences(files: File[]) {
+    if (busy) return
+    setReferences(files)
+    if (files.length !== 1 && values.task) changeValue('task', '')
+  }
+  function addReferences(files: File[]) {
+    if (busy || !maxReferences) return
+    const result = addImageFiles(
+      references,
+      files,
+      maxReferences,
+      15 << 20,
+      32 << 20
+    )
+    if (result.error) toast.error(t(result.error.key, result.error.params))
+    if (result.accepted.length !== references.length) {
+      changeReferences(result.accepted)
+    }
   }
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -192,7 +226,39 @@ function StudioForm({ userID }: { userID: number }) {
         icon={<WandSparkles />}
         disableHoverEffect
       >
-        <form className='space-y-5' onSubmit={submit}>
+        <form
+          className='space-y-5'
+          onSubmit={submit}
+          onPaste={(event) => {
+            if (!maxReferences) return
+            const files = pastedImages(event)
+            if (files.length) {
+              event.preventDefault()
+              addReferences(files)
+            }
+          }}
+          onDragOver={(event) => {
+            if (!maxReferences || !event.dataTransfer.types.includes('Files')) {
+              return
+            }
+            event.preventDefault()
+            setDragging(!busy)
+          }}
+          onDragLeave={(event) => {
+            if (
+              !(event.relatedTarget instanceof Node) ||
+              !event.currentTarget.contains(event.relatedTarget)
+            ) {
+              setDragging(false)
+            }
+          }}
+          onDrop={(event) => {
+            if (!maxReferences || !event.dataTransfer.files.length) return
+            event.preventDefault()
+            setDragging(false)
+            addReferences([...event.dataTransfer.files])
+          }}
+        >
           <div className='studio-address min-w-0 space-y-2 [&_[data-slot=native-select-wrapper]]:w-full'>
             <Label htmlFor='studio-request-url'>{t('Request URL')}</Label>
             <NativeSelect
@@ -227,6 +293,7 @@ function StudioForm({ userID }: { userID: number }) {
                   const mode = event.currentTarget.value
                   if (mode !== 'account' && mode !== 'api-key') return
                   setKeyEntry(null)
+                  changeReferences([])
                   update({ authMode: mode })
                   if (generation.isError) generation.reset()
                 }}
@@ -283,9 +350,10 @@ function StudioForm({ userID }: { userID: number }) {
                 disabled={busy}
                 options={groups.data}
                 value={allowedGroup}
-                onValueChange={(v) =>
+                onValueChange={(v) => {
+                  setReferences([])
                   update({ group: v ?? '', model: '', values: {} })
-                }
+                }}
               />
             </div>
             <div className='min-w-0 space-y-2'>
@@ -297,7 +365,10 @@ function StudioForm({ userID }: { userID: number }) {
                 disabled={busy || !allowedGroup || !models.data?.length}
                 options={allowedGroup ? (models.data ?? []) : []}
                 value={activeModel}
-                onValueChange={(v) => update({ model: v ?? '', values: {} })}
+                onValueChange={(v) => {
+                  setReferences([])
+                  update({ model: v ?? '', values: {} })
+                }}
               />
               {allowedGroup && models.isFetching && (
                 <span role='status' className='text-muted-foreground text-xs'>
@@ -338,8 +409,32 @@ function StudioForm({ userID }: { userID: number }) {
               required
             />
           </div>
+          {maxReferences > 0 && (
+            <fieldset
+              data-dragging={dragging}
+              className='border-border data-[dragging=true]:bg-primary/5 data-[dragging=true]:border-primary min-w-0 rounded-xl border border-dashed px-3 pt-2 pb-3 transition-colors'
+            >
+              <legend className='px-1 text-sm font-medium'>
+                {t('Reference images')}{' '}
+                <span className='text-muted-foreground text-xs tabular-nums'>
+                  {references.length}/{maxReferences}
+                </span>
+              </legend>
+              <ImageFilePicker
+                value={references}
+                onAdd={addReferences}
+                onChange={changeReferences}
+                maxFiles={maxReferences}
+                disabled={busy}
+                hint={t(
+                  'Drop or paste PNG, JPEG or WebP images. Up to 15 MB each and 32 MB in total.'
+                )}
+              />
+            </fieldset>
+          )}
           {activeModel && (
             <ModelSettings
+              references={references.length}
               model={activeModel}
               values={values}
               disabled={busy}

@@ -1,9 +1,13 @@
 package controller
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -84,6 +88,30 @@ func TestImageStudioSuppliedKey(t *testing.T) {
 	r = submit(session.AccessToken, []string{key}, group, "gpt-image-2", base)
 	require.Equal(t, 400, r.Code)
 	assert.Contains(t, r.Body.String(), "This API address is not enabled")
+
+	t.Run("an edit cannot forward the supplied key to an unlisted address", func(t *testing.T) {
+		require.NoError(t, db.Create(&model.Ability{ChannelId: 1, Model: "nano-banana-3", Group: group, Enabled: true}).Error)
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		for name, value := range map[string]string{"base_url": "https://other.example.test", "model": "nano-banana-3", "group": group, "prompt": "private-prompt", "size": "4K", "task": "upscale"} {
+			require.NoError(t, writer.WriteField(name, value))
+		}
+		part, err := writer.CreateFormFile("image[]", "sample.png")
+		require.NoError(t, err)
+		require.NoError(t, png.Encode(part, image.NewRGBA(image.Rect(0, 0, 2, 1))))
+		require.NoError(t, writer.Close())
+		req := httptest.NewRequest(http.MethodPost, route, &body)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req.Header.Set("Authorization", "Bearer "+session.AccessToken)
+		req.Header.Set("X-Image-Studio-API-Key", key)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), "This API address is not enabled")
+		assert.Empty(t, req.Header.Get("X-Image-Studio-API-Key"))
+		assert.NotContains(t, rec.Body.String(), key)
+		assert.NotContains(t, rec.Body.String(), "private-prompt")
+	})
 }
 
 func TestImageStudioRouteTicket(t *testing.T) {
@@ -192,6 +220,41 @@ func TestImageStudioRouteTicket(t *testing.T) {
 	assert.Equal(t, 204, redeem("edge.test", group, payload, ticket))
 	assert.Empty(t, check("edge.test", issued.Probe))
 	assert.Equal(t, 401, redeem("edge.test", group, payload, ticket))
+
+	t.Run("edit grant binds all multipart bytes and rejects replay", func(t *testing.T) {
+		const path = "/pg/images/edits"
+		const raw = "--upload\r\nContent-Disposition: form-data; name=\"image[]\"; filename=\"a.png\"\r\n\r\nimage bytes\r\n--upload--\r\n"
+		engine.POST(path, middleware.ImageStudioAuth(), func(c *gin.Context) {
+			assert.Equal(t, member.Id, c.GetInt("id"))
+			data, err := c.GetRawData()
+			require.NoError(t, err)
+			assert.Equal(t, raw, string(data))
+			c.Status(http.StatusNoContent)
+		})
+		data, err := common.Marshal(service.ImageStudioRouteRequest{BaseURL: target, Path: path, Group: group, BodySHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(raw)))})
+		require.NoError(t, err)
+		req := httptest.NewRequest("POST", ticketEndpoint, bytes.NewReader(data))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+bundle.AccessToken)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var reply struct {
+			Data service.ImageStudioRouteTicket `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &reply))
+		for _, tc := range []struct {
+			body   string
+			status int
+		}{{raw + "x", 401}, {raw, 204}, {raw, 401}} {
+			req = httptest.NewRequest("POST", "https://edge.test"+path+"?group="+url.QueryEscape(group), strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "multipart/form-data; boundary=upload")
+			req.Header.Set("X-Image-Studio-Ticket", reply.Data.Ticket)
+			rec = httptest.NewRecorder()
+			engine.ServeHTTP(rec, req)
+			assert.Equal(t, tc.status, rec.Code)
+		}
+	})
 
 	overlap := issue(target, group, 200)
 	start := make(chan struct{})

@@ -45,6 +45,8 @@ func TestImageStudioPriceForSelectedGroup(t *testing.T) {
 		{Model: priced, Group: "chat", ChannelId: 3, Enabled: true},
 		{Model: "studio-price-private", Group: hidden, ChannelId: 2, Enabled: true},
 		{Model: unpriced, Group: group, ChannelId: 1, Enabled: true},
+		{Model: "nano-banana-3", Group: group, ChannelId: 1, Enabled: true},
+		{Model: "seedream-5.5", Group: group, ChannelId: 1, Enabled: true},
 	}).Error)
 	get := func(userGroup, selectedGroup, name string, allowUnset bool) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
@@ -78,6 +80,23 @@ func TestImageStudioPriceForSelectedGroup(t *testing.T) {
 		assert.NotContains(t, rec.Body.String(), "model_price")
 	}
 	assert.Equal(t, http.StatusOK, get("vip", group, unpriced, true).Code)
+	for _, name := range []string{"nano-banana-3", "seedream-5.5"} {
+		rec := get("default", group, name, false)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var quote struct {
+			Data struct {
+				Model model.Pricing `json:"model"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &quote))
+		assert.Equal(t, "tiered_expr", quote.Data.Model.BillingMode)
+		assert.Contains(t, quote.Data.Model.BillingExpr, `param("size")`)
+	}
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"nano-banana-3":0.125}`))
+	model.InvalidatePricingCache()
+	overridden := get("default", group, "nano-banana-3", false)
+	require.Equal(t, http.StatusOK, overridden.Code)
+	assert.Contains(t, overridden.Body.String(), `"model_price":0.125`)
 }
 
 func TestGetGroupRatiosListsBaseAndSpecialRatios(t *testing.T) {

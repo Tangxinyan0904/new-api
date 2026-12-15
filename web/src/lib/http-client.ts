@@ -151,6 +151,14 @@ api.interceptors.request.use(async (config) => {
     try {
       const headers = await getFreshAuthHeaders()
       for (const [name, value] of Object.entries(headers)) {
+        // Axios serializes FormData as JSON if we set the JSON default here.
+        // Let the browser set the boundary while retaining the fresh bearer.
+        if (
+          name.toLowerCase() === 'content-type' &&
+          config.data instanceof FormData
+        ) {
+          continue
+        }
         config.headers.set(name, value)
       }
     } catch (error) {

@@ -44,6 +44,43 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+it.each([true, false])(
+  'uses a multipart edit with a supplied key, same site %s',
+  async (sameSite) => {
+    vi.mocked(fetch).mockResolvedValue(
+      Response.json({ data: [{ b64_json: 'eA==' }] })
+    )
+    const reference = new File(['image'], 'my-file.png', { type: 'image/png' })
+    await generateImages(
+      '生图',
+      'nano-banana-3',
+      'blue',
+      { size: '2K', task: 'upscale' },
+      sameSite ? window.location.origin : address,
+      testKey,
+      [reference]
+    )
+    const [path, options] = vi.mocked(fetch).mock.calls[0]
+    expect(path).toBe(
+      sameSite ? '/v1/images/edits' : '/api/user/image-studio/key-generation'
+    )
+    const body = options?.body as FormData
+    expect(body.get('task')).toBe('upscale')
+    expect(body.get('base_url')).toBe(sameSite ? null : address)
+    expect(body.get('group')).toBe(sameSite ? null : '生图')
+    expect(body.getAll('image[]')).toHaveLength(1)
+    expect(options?.headers).not.toHaveProperty('Content-Type')
+    expect(options?.headers).toMatchObject(
+      sameSite
+        ? { Authorization: `Bearer ${testKey}` }
+        : {
+            'X-Image-Studio-API-Key': testKey,
+            Authorization: 'Bearer local-session-fixture',
+          }
+    )
+  }
+)
+
 it('submits a selected remote line through this site without a route ticket or cross-origin browser credentials', async () => {
   vi.mocked(fetch).mockResolvedValue(
     Response.json({ data: [{ b64_json: 'aA==' }] })

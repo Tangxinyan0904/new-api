@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { File as NodeFile } from 'node:buffer'
 import { createHash, webcrypto } from 'node:crypto'
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -65,6 +66,49 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn())
 })
 afterEach(() => vi.unstubAllGlobals())
+
+it('signs the exact multipart bytes sent for a cross-origin edit', async () => {
+  // jsdom supplies the DOM, but Response uses Node's native FormData brand.
+  const native = await new Response('', {
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  }).formData()
+  vi.stubGlobal('FormData', native.constructor)
+  vi.stubGlobal('File', NodeFile)
+  vi.mocked(api.post).mockResolvedValue({
+    data: { success: true, data: grant },
+  })
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(compatible())
+    .mockResolvedValueOnce(Response.json({ data: [{ b64_json: 'eA==' }] }))
+  const reference = new File(['pixel bytes'], 'private.png', {
+    type: 'image/png',
+  })
+  const imgs = await generateImages(
+    group,
+    'seedream-5.5',
+    'sky',
+    { size: '1.5K', watermark: 'false' },
+    remote,
+    undefined,
+    [reference]
+  )
+  expect(imgs).toHaveLength(1)
+  const [target, options] = vi.mocked(fetch).mock.calls[1]
+  expect(target).toContain('/pg/images/edits?group=')
+  const multipart = Buffer.from(options?.body as ArrayBuffer)
+  expect(multipart.toString()).toContain('name="image[]"')
+  expect(multipart.toString()).toContain('pixel bytes')
+  expect(multipart.toString()).not.toContain('private.png')
+  expect(options?.headers).toMatchObject({
+    'Content-Type': expect.stringContaining('multipart/form-data; boundary='),
+    'X-Image-Studio-Ticket': grant.ticket,
+  })
+  expect(options?.headers).not.toHaveProperty('Authorization')
+  expect(vi.mocked(api.post).mock.calls[0][1]).toMatchObject({
+    path: '/pg/images/edits',
+    body_sha256: createHash('sha256').update(multipart).digest('hex'),
+  })
+})
 
 it('keeps normal session authentication only on the current gateway', async () => {
   vi.mocked(api.post).mockResolvedValue({

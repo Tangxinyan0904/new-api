@@ -36,7 +36,8 @@ export async function submitWithImageKey(
   group: string,
   model: string,
   payload: ReturnType<typeof makeImageRequest>['body'],
-  enteredKey: string
+  enteredKey: string,
+  edit?: FormData
 ): Promise<ImageResponse> {
   if (window.isSecureContext === false) {
     throw new Error(i18next.t('Use HTTPS or localhost to enter an API key.'))
@@ -47,27 +48,35 @@ export async function submitWithImageKey(
   }
   const currentSite = base === window.location.origin
   let path: string
-  let body: string
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  let body: string | FormData
+  const headers: Record<string, string> = {}
+  if (!edit) headers['Content-Type'] = 'application/json'
   if (!isGeminiImageModel(model)) headers.Accept = STUDIO_IMAGE_ACCEPT
   if (currentSite) {
     path = isGeminiImageModel(model)
       ? `/v1beta/models/${encodeURIComponent(model)}:generateContent`
       : '/v1/images/generations'
     headers.Authorization = `Bearer ${key}`
-    body = JSON.stringify(payload)
+    if (edit) path = '/v1/images/edits'
+    body = edit ?? JSON.stringify(payload)
   } else {
     path = '/api/user/image-studio/key-generation'
     const session = await getFreshAuthHeaders()
     if (!session.Authorization) throw new Error(i18next.t('Session expired!'))
     headers.Authorization = session.Authorization
     headers['X-Image-Studio-API-Key'] = key
-    body = JSON.stringify({
-      base_url: configuredURL,
-      group,
-      model,
-      request: payload,
-    })
+    if (edit) {
+      edit.set('base_url', configuredURL)
+      edit.set('group', group)
+      body = edit
+    } else {
+      body = JSON.stringify({
+        base_url: configuredURL,
+        group,
+        model,
+        request: payload,
+      })
+    }
   }
 
   let response: Response
