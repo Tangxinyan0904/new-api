@@ -205,6 +205,67 @@ func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 	}
 }
 
+func TestCashbackRequiresOwnerAndWriteAccessAndCannotBeReplayed(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.UserAccessToken{}, &model.AuditLog{}, &model.CasbinRule{}, &model.UsageCashbackDay{}, &model.UserSession{}))
+	engine := gin.New()
+	SetApiRouter(engine)
+	owner := model.User{Username: "cash-owner", AffCode: "cash-owner", Role: common.RoleCommonUser, AuthVersion: 1, Quota: 20, Status: common.UserStatusEnabled, Group: "default"}
+	other := model.User{Username: "cash-other", AffCode: "cash-other", Role: common.RoleCommonUser, AuthVersion: 1, Quota: 30, Status: common.UserStatusEnabled, Group: "default"}
+	require.NoError(t, model.DB.Create(&owner).Error)
+	require.NoError(t, model.DB.Create(&other).Error)
+	suffix, err := common.GenerateRandomCharsKey(43)
+	require.NoError(t, err)
+	readKey := model.AccessTokenPrefix + suffix
+	token := model.UserAccessToken{Name: "wallet export", TokenHash: model.AccessTokenFingerprint(readKey), TokenHint: model.AccessTokenHint(readKey)}
+	require.NoError(t, token.SetScopes([]string{"wallet:read"}))
+	require.NoError(t, model.CreateUserAccessToken(owner.Id, &token, service.AccessTokenMaxPerUser))
+	session, err := service.CreateLoginSession(owner.Id, "password", "127.0.0.1", "activity-test")
+	require.NoError(t, err)
+	yesterday := model.ActivityDayStart(common.GetTimestamp()) - model.ActivityDaySeconds
+	require.NoError(t, model.DB.Create(&[]model.UsageCashbackDay{
+		{UserID: owner.Id, DayStart: yesterday, UsageQuota: 1600, RateBasisPoints: 500, DailyCapQuota: 60},
+		{UserID: other.Id, DayStart: yesterday, UsageQuota: 4400, RateBasisPoints: 1000},
+	}).Error)
+	body, err := common.Marshal(map[string]any{"user_id": other.Id, "reward_quota": 5000, "day_start": yesterday})
+	require.NoError(t, err)
+	send := func(method, path, key string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/api/user/"+path, strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, path := range []string{"activities", "cashback"} {
+		assert.Equal(t, http.StatusUnauthorized, send(http.MethodGet, path, "").Code)
+		assert.Equal(t, http.StatusOK, send(http.MethodGet, path, readKey).Code)
+	}
+	var result struct {
+		Success bool
+		Data    struct{ History []model.UsageCashbackDay }
+	}
+	require.NoError(t, common.Unmarshal(send(http.MethodGet, "cashback?user_id="+strconv.Itoa(other.Id), readKey).Body.Bytes(), &result))
+	require.True(t, result.Success)
+	require.Len(t, result.Data.History, 1)
+	assert.Equal(t, 1600, result.Data.History[0].UsageQuota)
+	assert.Equal(t, 60, result.Data.History[0].RewardQuota)
+	assert.Equal(t, http.StatusUnauthorized, send(http.MethodPost, "cashback/claim", "").Code)
+	assert.Equal(t, http.StatusForbidden, send(http.MethodPost, "cashback/claim", readKey).Code)
+	for _, want := range []bool{true, false} {
+		var claim struct{ Success bool }
+		res := send(http.MethodPost, "cashback/claim", session.AccessToken)
+		require.NoError(t, common.Unmarshal(res.Body.Bytes(), &claim))
+		require.Equal(t, want, claim.Success)
+	}
+	require.NoError(t, model.DB.First(&owner, owner.Id).Error)
+	require.NoError(t, model.DB.First(&other, other.Id).Error)
+	assert.Equal(t, 80, owner.Quota)
+	assert.Equal(t, 30, other.Quota)
+}
+
 func TestReadOnlyBillingAccessCannotMutateSharedAccounts(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.UpstreamBillingAccount{}, &model.UpstreamBillingAccountChannel{}))

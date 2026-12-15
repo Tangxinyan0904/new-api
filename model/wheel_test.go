@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -16,6 +17,18 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
+
+func TestCashbackSettingsRejectInvalidRatesLimitsAndWindows(t *testing.T) {
+	for _, config := range []string{
+		"null", "{}", `{"enabled":true,"rate_percent":0}`,
+		`{"enabled":true,"rate_percent":100.01}`, `{"enabled":true,"rate_percent":5.001}`,
+		`{"enabled":true,"rate_percent":1,"daily_cap_quota":-1}`,
+		`{"enabled":true,"rate_percent":1,"starts_at":100,"ends_at":99}`,
+	} {
+		_, err := operation_setting.ParseUsageCashbackConfig(config)
+		assert.Error(t, err, config)
+	}
+}
 
 func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
@@ -75,6 +88,8 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 			replayed, err = RechargeEpay(first.TradeNo, "alipay", "")
 			require.NoError(t, err)
 			assert.True(t, replayed)
+			require.NoError(t, db.First(&first, first.Id).Error)
+			assert.Equal(t, 4500, first.CreditedQuota)
 			account, err := GetWheelAccount(member.Id)
 			require.NoError(t, err)
 			assert.EqualValues(t, 0, account.Spins)
@@ -270,6 +285,86 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 			var wheelRows int64
 			require.NoError(t, db.Model(&WheelAccount{}).Where("user_id = ?", orphan.UserId).Count(&wheelRows).Error)
 			assert.Zero(t, wheelRows)
+
+			t.Run("activity windows and daily wallet claims", func(t *testing.T) {
+				require.NoError(t, db.AutoMigrate(&UsageCashbackDay{}))
+				original, err := common.Marshal(operation_setting.GetUsageCashbackConfig())
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, operation_setting.LoadUsageCashbackConfig(string(original))) })
+				require.Error(t, operation_setting.ValidateWheelConfig(`{"enabled":true,"starts_at":50,"ends_at":50,"prizes":[{"amount_usd":1,"weight":1}]}`))
+				require.NoError(t, operation_setting.LoadWheelConfig(`{"enabled":true,"ends_at":1,"prizes":[{"amount_usd":1,"weight":1}]}`))
+				credit(5000)
+				_, err = DrawWheel(staff.Id, 1, uuid.NewString())
+				require.Error(t, err)
+				paused, err := GetWheelAccount(staff.Id)
+				require.NoError(t, err)
+				assert.Equal(t, finished, paused)
+
+				day := time.Date(2026, 12, 10, 16, 0, 0, 0, time.UTC).Unix()
+				config := operation_setting.UsageCashbackConfig{Enabled: true, StartsAt: day + 100, EndsAt: day + 500, RatePercent: 5.25, DailyCapQuota: 30}
+				data, err := common.Marshal(config)
+				require.NoError(t, err)
+				require.NoError(t, operation_setting.LoadUsageCashbackConfig(string(data)))
+				for _, at := range []int64{day + 99, day + 100} {
+					require.NoError(t, recordUsageCashback(member.Id, 400, at))
+				}
+				config.RatePercent = 10
+				config.DailyCapQuota = 0
+				data, err = common.Marshal(config)
+				require.NoError(t, err)
+				require.NoError(t, operation_setting.LoadUsageCashbackConfig(string(data)))
+				for _, at := range []int64{day + 499, day + 500} {
+					require.NoError(t, recordUsageCashback(member.Id, 400, at))
+				}
+				// Two concurrent first settlements share one daily balance. The
+				// percentage is applied to their sum, prior to rounding.
+				settled := make(chan error, 2)
+				for _, charge := range []int{199, 201} {
+					go func() { settled <- recordUsageCashback(staff.Id, charge, day+499) }()
+				}
+				for range 2 {
+					assert.NoError(t, <-settled)
+				}
+				other, err := ListUsageCashback(staff.Id)
+				require.NoError(t, err)
+				require.Len(t, other, 1)
+				assert.Equal(t, 400, other[0].UsageQuota)
+				assert.Equal(t, 40, other[0].RewardQuota)
+				require.NoError(t, operation_setting.LoadUsageCashbackConfig(`{"enabled":false}`))
+				require.NoError(t, recordUsageCashback(member.Id, 400, day+200))
+				history, err := ListUsageCashback(member.Id)
+				require.NoError(t, err)
+				require.Len(t, history, 1)
+				assert.Equal(t, day, history[0].DayStart)
+				assert.Equal(t, 800, history[0].UsageQuota)
+				assert.Equal(t, 30, history[0].RewardQuota)
+				_, err = claimUsageCashback(member.Id, day, day+86399)
+				require.Error(t, err)
+				_, err = claimUsageCashback(member.Id, day, day+172800)
+				require.Error(t, err)
+				before := getUserQuotaForPaymentGuardTest(t, member.Id)
+				require.NoError(t, db.Model(&User{}).Where("id = ?", member.Id).Update("quota", common.MaxWalletQuota).Error)
+				_, err = claimUsageCashback(member.Id, day, day+86400)
+				require.Error(t, err)
+				require.NoError(t, db.Model(&User{}).Where("id = ?", member.Id).Update("quota", before).Error)
+				results := make(chan error, 2)
+				for range 2 {
+					go func() { _, err := claimUsageCashback(member.Id, day, day+86400); results <- err }()
+				}
+				wins := 0
+				for range 2 {
+					if <-results == nil {
+						wins++
+					}
+				}
+				require.Equal(t, 1, wins)
+				assert.Equal(t, before+30, getUserQuotaForPaymentGuardTest(t, member.Id))
+				history, err = ListUsageCashback(member.Id)
+				require.NoError(t, err)
+				assert.Equal(t, day+86400, history[0].ClaimedAt)
+				_, err = claimUsageCashback(member.Id, day, day+86400)
+				assert.Error(t, err)
+			})
 		})
 	}
 }

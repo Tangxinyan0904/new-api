@@ -126,6 +126,23 @@ it.each([
   }
 )
 
+it('groups all activity pages under the same sidebar preference', () => {
+  const { result } = sidebarFor()
+  const activity = result.current
+    .flatMap((g) => g.items)
+    .find((item) => item.title === 'Activity Center')
+  expect(activity?.items?.map((item) => item.url)).toEqual([
+    '/activities',
+    '/activities/wheel',
+    '/activities/cashback',
+    '/activities/invite',
+  ])
+  const hidden = sidebarFor({ personal: { activities: false } })
+  expect(
+    hidden.result.current.flatMap((g) => g.items).map((item) => item.title)
+  ).not.toContain('Activity Center')
+})
+
 describe('security sidebar visibility', () => {
   it('old configurations show Security & Access immediately after Profile and keep API Keys', () => {
     const { result } = sidebarFor(

@@ -123,31 +123,123 @@ func TestAffiliateRebateWithoutRateHistoryKeepsLegacyAggregateRounding(t *testin
 	assert.Equal(t, 3, summary.RechargeRebateQuota)
 }
 
-func TestDisabledAffiliateRebateFreezesEarnedRechargeRebate(t *testing.T) {
+func TestPausedInvitationActivityKeepsEarnedRewardsTransferable(t *testing.T) {
 	settings := defaultAffiliateTestSettings()
 	settings.RebateEnabled = false
 	setupAffiliateRebateSettingsFixture(t, settings)
-	accounts := createAffiliateRebateTestAccounts(t, "frozen-rebate", 300)
-	createCreemTopUp(t, accounts.invitee.Id, "frozen-rebate-topup", 20000, 1000)
+	accounts := createAffiliateRebateTestAccounts(t, "paused", 300)
+	createCreemTopUp(t, accounts.invitee.Id, "earned", 20000, 1000)
+	createAffiliateRateChange(t, 1100, false, 500)
+	createCreemTopUp(t, accounts.invitee.Id, "paused", 30000, 1200)
 
 	summary, err := GetAffiliateRebateSummary(accounts.owner.Id)
 	require.NoError(t, err)
 	assert.False(t, summary.RebateEnabled)
-	assert.Zero(t, summary.RechargeRebateQuota)
-	assert.Zero(t, summary.TotalInvitedRechargeQuota)
-	assert.Equal(t, 300, summary.TotalPendingQuota)
+	assert.Equal(t, 1000, summary.RechargeRebateQuota)
+	assert.Equal(t, 1300, summary.TotalPendingQuota)
 
 	request, err := CreateAffiliateTransferRequest(accounts.owner.Id)
 	require.NoError(t, err)
 	assert.Equal(t, 300, request.InviteRewardQuota)
-	assert.Zero(t, request.RechargeRebateQuota)
+	assert.Equal(t, 1000, request.RechargeRebateQuota)
 	require.NoError(t, ApproveAffiliateTransferRequest(request.Id, 1))
-
-	settings.RebateEnabled = true
-	applyAffiliateSettings(t, settings)
 	summary, err = GetAffiliateRebateSummary(accounts.owner.Id)
 	require.NoError(t, err)
-	assert.Equal(t, 1000, summary.RechargeRebateQuota, "frozen rebate becomes transferable again once re-enabled")
+	assert.Zero(t, summary.TotalPendingQuota)
+}
+
+func TestInvitationLimitPerFriendAndPeriodUsesOnlyActiveCompletedTopUps(t *testing.T) {
+	setupAffiliateRebateSettingsFixture(t, defaultAffiliateTestSettings())
+	accounts := createAffiliateRebateTestAccounts(t, "campaign", 0)
+	other := User{Username: "other-friend", AffCode: "other-friend", InviterId: accounts.owner.Id}
+	require.NoError(t, DB.Create(&other).Error)
+	friend := accounts.invitee.Id
+	require.NoError(t, DB.Create(&[]AffiliateRebateRateChange{
+		{EffectiveAt: 500, Enabled: true, RateBasisPoints: 500, StartsAt: 1000, EndsAt: 2000, InviteeCapQuota: 1000, Period: 1},
+		{EffectiveAt: 1200, Enabled: false, RateBasisPoints: 500, StartsAt: 1000, EndsAt: 2000, InviteeCapQuota: 1000, Period: 1},
+		{EffectiveAt: 1300, Enabled: true, RateBasisPoints: 1000, StartsAt: 1000, EndsAt: 2000, InviteeCapQuota: 1000, Period: 1},
+		{EffectiveAt: 2200, Enabled: true, RateBasisPoints: 500, StartsAt: 2300, EndsAt: 3000, InviteeCapQuota: 1000, Period: 2},
+	}).Error)
+	createCreemTopUp(t, friend, "early", 50000, 999)
+	createCreemTopUp(t, friend, "first", 15000, 1000)
+	createCreemTopUp(t, friend, "pause", 50000, 1200)
+	createCreemTopUp(t, friend, "resume", 50000, 1300)
+	createCreemTopUp(t, friend, "capped", 50000, 1400)
+	createCreemTopUp(t, other.Id, "other", 8000, 1999)
+	createCreemTopUp(t, other.Id, "at-end", 50000, 2000)
+	createCreemTopUp(t, friend, "new-period", 10000, 2300)
+	summary, err := GetAffiliateRebateSummary(accounts.owner.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 1000+800+500, summary.RechargeRebateQuota)
+	request, err := CreateAffiliateTransferRequest(accounts.owner.Id)
+	require.NoError(t, err)
+	detail, err := GetAffiliateTransferRequestDetail(request.Id)
+	require.NoError(t, err)
+	var amounts []int
+	for _, source := range detail.RechargeSources {
+		amounts = append(amounts, source.RebateQuota)
+	}
+	assert.Equal(t, []int{750, 250, 800, 500}, amounts)
+}
+
+func TestInvitationFirstPeriodIncludesRewardsBeforeACapIsSet(t *testing.T) {
+	setupAffiliateRebateSettingsFixture(t, defaultAffiliateTestSettings())
+	accounts := createAffiliateRebateTestAccounts(t, "uncapped", 0)
+	// Old orders lack a settlement snapshot. Preserve their pre-activity
+	// rewards separately from the first activity period.
+	createCreemTopUp(t, accounts.invitee.Id, "legacy", 1000, 500)
+	require.NoError(t, DB.Create(&[]AffiliateRebateRateChange{
+		{EffectiveAt: 2000, Enabled: true, RateBasisPoints: 500, Period: 1, InviteeCapQuota: 100},
+		{EffectiveAt: 3000, Enabled: true, RateBasisPoints: 500, Period: 1},
+		{EffectiveAt: 4000, Enabled: true, RateBasisPoints: 500, Period: 1, InviteeCapQuota: 100},
+		{EffectiveAt: 5000, Enabled: true, RateBasisPoints: 500, Period: 2, InviteeCapQuota: 100},
+	}).Error)
+	for _, payment := range []struct {
+		trade          string
+		at             int64
+		credited, want int
+	}{
+		{"uncapped", 1000, 1500, 50 + 75},
+		{"first-cap", 2000, 1000, 50 + 100},
+		{"removed-cap", 3000, 400, 50 + 120},
+		{"restored-cap", 4000, 1000, 50 + 120},
+		{"fresh-period", 5000, 5000, 50 + 120 + 100},
+	} {
+		require.NoError(t, DB.Create(&TopUp{UserId: accounts.invitee.Id, TradeNo: payment.trade, Amount: int64(payment.credited), CreditedQuota: payment.credited,
+			CompleteTime: payment.at, PaymentProvider: PaymentProviderCreem, Status: common.TopUpStatusSuccess}).Error)
+		summary, err := GetAffiliateRebateSummary(accounts.owner.Id)
+		require.NoError(t, err)
+		assert.Equal(t, payment.want, summary.RechargeRebateQuota, payment.trade)
+	}
+}
+
+func TestInvitationSameSecondPaymentAndPeriodChange(t *testing.T) {
+	setupAffiliateRebateSettingsFixture(t, defaultAffiliateTestSettings())
+	accounts := createAffiliateRebateTestAccounts(t, "same-second", 0)
+	require.NoError(t, DB.Create(&[]AffiliateRebateRateChange{
+		{EffectiveAt: 500, Enabled: true, RateBasisPoints: 500, Period: 1, InviteeCapQuota: 70},
+		{EffectiveAt: 1000, EffectiveNanos: 200, Enabled: false, RateBasisPoints: 500, Period: 1},
+		{EffectiveAt: 1000, EffectiveNanos: 400, Enabled: true, RateBasisPoints: 1000, Period: 2, InviteeCapQuota: 60},
+		{EffectiveAt: 1000, EffectiveNanos: 600, Enabled: true, RateBasisPoints: 1000, Period: 2, InviteeCapQuota: 100},
+	}).Error)
+	// ID order differs from settlement order. Editing a cap cannot re-award
+	// the truncated portion of an already credited payment.
+	for _, payment := range []struct {
+		trade        string
+		nanos, quota int
+	}{
+		{"later", 700, 100}, {"early", 100, 2000}, {"paused", 300, 3000}, {"first-in-period", 400, 1000},
+	} {
+		require.NoError(t, DB.Create(&TopUp{
+			UserId: accounts.invitee.Id, Amount: 1, PaymentProvider: PaymentProviderEpay,
+			Status: common.TopUpStatusSuccess, TradeNo: payment.trade,
+			CompleteTime: 1000, CompleteNanos: payment.nanos, CreditedQuota: payment.quota,
+		}).Error)
+	}
+	summary, err := GetAffiliateRebateSummary(accounts.owner.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 6100, summary.TotalInvitedRechargeQuota)
+	assert.Equal(t, 70+60+10, summary.RechargeRebateQuota)
 }
 
 func TestCreateAffiliateTransferRequestWithoutApprovalCreditsImmediately(t *testing.T) {
@@ -266,6 +358,34 @@ func TestUpdateAffiliateOptionsRecordsRateHistoryOnlyOnChange(t *testing.T) {
 	require.NoError(t, DB.Order("id asc").Find(&changes).Error)
 	require.Len(t, changes, 2)
 	assert.False(t, changes[1].Enabled)
+}
+
+func TestInvitationConcurrentPeriodResetAdvancesOnlyOnce(t *testing.T) {
+	setupAffiliateRebateSettingsFixture(t, defaultAffiliateTestSettings())
+	current := defaultAffiliateTestSettings()
+	current.InviteeCapQuota = 1000
+	require.NoError(t, UpdateAffiliateOptions(AffiliateOptionsUpdate{Setting: current}, 7))
+	current = operation_setting.GetAffiliateSetting()
+	require.Equal(t, 1, current.Period)
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, administrator := range []int{7, 8} {
+		go func() {
+			<-start
+			results <- UpdateAffiliateOptions(AffiliateOptionsUpdate{Setting: current, StartNewPeriod: true}, administrator)
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	require.NoError(t, first)
+	require.EqualError(t, second, "The invitation period has changed. Refresh the page and try again.")
+	var period Option
+	require.NoError(t, DB.Where(&Option{Key: "affiliate_setting.period"}).First(&period).Error)
+	assert.Equal(t, "2", period.Value)
+	assert.Equal(t, 2, operation_setting.GetAffiliateSetting().Period)
 }
 
 func TestUpdateAffiliateOptionsRejectsInvalidValues(t *testing.T) {

@@ -21,6 +21,61 @@ import { isAxiosError } from 'axios'
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
+import type { ScheduledActivity } from './schedule'
+
+export type ActivityName = 'wheel' | 'cashback' | 'invite'
+export type CashbackConfig = ScheduledActivity & {
+  rate_percent: number
+  daily_cap_quota: number
+}
+export interface ActivityCenter {
+  now: number
+  wheel: ScheduledActivity & { threshold_usd: number }
+  cashback: CashbackConfig
+  invite: ScheduledActivity & {
+    rate_percent: number
+    invitee_cap_quota: number
+    period: number
+  }
+}
+export interface CashbackDay {
+  day_start: number
+  usage_quota: number
+  rate_basis_points: number
+  daily_cap_quota: number
+  claimed_at: number
+  reward_quota: number
+}
+export interface CashbackState {
+  today_start: number
+  history: CashbackDay[]
+  config: CashbackConfig
+}
+
+export async function getActivityCenter(signal: AbortSignal) {
+  const { data } = await api.get<{ success: boolean; data: ActivityCenter }>(
+    '/api/user/activities',
+    { signal, disableDuplicate: true }
+  )
+  return requireServerSuccess(data).data
+}
+
+export async function getCashback(signal: AbortSignal) {
+  const { data } = await api.get<{ success: boolean; data: CashbackState }>(
+    '/api/user/cashback',
+    { signal, disableDuplicate: true }
+  )
+  return requireServerSuccess(data).data
+}
+
+export async function claimCashback(dayStart: number) {
+  const { data } = await api.post<{ success: boolean; data: CashbackDay }>(
+    '/api/user/cashback/claim',
+    { day_start: dayStart }
+  )
+  return requireServerSuccess(data).data
+}
+
 export const drawCounts = [1, 10, 20] as const
 export type DrawCount = (typeof drawCounts)[number]
 export type WheelPrize = { amount_usd: number; weight: number }

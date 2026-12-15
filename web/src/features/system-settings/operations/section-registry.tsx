@@ -26,6 +26,7 @@ import { UpdateCheckerSection } from '../maintenance/update-checker-section'
 import type { OperationsSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 import { ActivityWheelSettingsSection } from './activity-wheel-settings-section'
+import { UsageCashbackSettingsSection } from './usage-cashback-settings-section'
 
 const OPERATIONS_SECTIONS = [
   {
@@ -46,6 +47,13 @@ const OPERATIONS_SECTIONS = [
     titleKey: 'Prize wheel',
     build: (settings: OperationsSettings) => (
       <ActivityWheelSettingsSection value={settings.activity_wheel} />
+    ),
+  },
+  {
+    id: 'usage-cashback',
+    titleKey: 'Usage cashback',
+    build: (settings: OperationsSettings) => (
+      <UsageCashbackSettingsSection value={settings.activity_usage_cashback} />
     ),
   },
   {

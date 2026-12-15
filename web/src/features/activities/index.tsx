@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CircleDot, Gift, RotateCw, Ticket } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { ArrowLeft, CircleDot, Gift, RotateCw, Ticket } from 'lucide-react'
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ErrorState } from '@/components/error-state'
@@ -32,19 +35,106 @@ import { formatNumber } from '@/lib/format'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { drawCounts } from './api'
+import { drawCounts, getActivityCenter, type ActivityName } from './api'
+import { ActivityCards } from './components/activity-cards'
+import { CashbackActivity } from './components/cashback-activity'
+import { InvitationActivity } from './components/invitation-activity'
 import { PrizeWheel } from './components/prize-wheel'
 import { WheelResults } from './components/wheel-results'
+import { daySeconds } from './schedule'
 import { useWheelActivity } from './use-wheel-activity'
 
-export function Activities() {
+export function Activities({ event }: { event?: ActivityName } = {}) {
   const { t } = useTranslation()
   const userId = useAuthStore((s) => s.auth.user?.id)
+  const client = useQueryClient()
+  const directory = useQuery({
+    queryKey: ['activity-center', userId],
+    queryFn: ({ signal }) => getActivityCenter(signal),
+    enabled: userId != null,
+    staleTime: 0,
+    refetchOnWindowFocus: 'always',
+  })
+  const center = directory.data
+  const updatedAt = directory.dataUpdatedAt
+  // Wake only for the next schedule transition or Beijing midnight. Server
+  // timestamps keep the displayed day independent of the device clock.
+  useEffect(() => {
+    if (!center) return
+    const midnight =
+      center.now + daySeconds - ((center.now + 8 * 3600) % daySeconds)
+    const boundaries = [center.wheel, center.cashback, center.invite].flatMap(
+      ({ starts_at, ends_at }) => [starts_at, ends_at]
+    )
+    const next = Math.min(
+      midnight,
+      ...boundaries.filter((time) => time > center.now)
+    )
+    const delay =
+      (next - center.now) * 1000 - Math.max(0, Date.now() - updatedAt)
+    const timer = window.setTimeout(
+      () => {
+        for (const key of [
+          'activity-center',
+          'activity-wheel',
+          'activity-cashback',
+        ]) {
+          void client.invalidateQueries({ queryKey: [key, userId] })
+        }
+      },
+      Math.max(0, delay)
+    )
+    return () => window.clearTimeout(timer)
+  }, [center, client, userId, updatedAt])
+
+  const titles = {
+    wheel: t('Prize wheel'),
+    cashback: t('Usage cashback'),
+    invite: t('Invite & earn'),
+  }
+  const Detail =
+    event &&
+    {
+      wheel: WheelActivity,
+      cashback: CashbackActivity,
+      invite: InvitationActivity,
+    }[event]
   return (
     <SectionPageLayout>
-      <SectionPageLayout.Title>{t('Activity Center')}</SectionPageLayout.Title>
+      <SectionPageLayout.Title>
+        {event ? titles[event] : t('Activity Center')}
+      </SectionPageLayout.Title>
+      <SectionPageLayout.Actions>
+        {event && (
+          <Button
+            variant='outline'
+            size='sm'
+            role='link'
+            render={<Link to='/activities' />}
+          >
+            <ArrowLeft aria-hidden='true' />
+            {t('All activities')}
+          </Button>
+        )}
+      </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
-        {userId != null && <WheelActivity key={userId} userId={userId} />}
+        {directory.isLoading && <LoadingState />}
+        {directory.isError && !center && (
+          <ErrorState
+            description={getServerErrorMessage(directory.error)}
+            onRetry={() => void directory.refetch()}
+          />
+        )}
+        {center && userId != null && (
+          <div
+            className={
+              event ? 'mx-auto max-w-5xl space-y-5 pb-6' : 'mx-auto max-w-7xl'
+            }
+          >
+            <ActivityCards center={center} event={event} />
+            {Detail && <Detail key={userId} userId={userId} />}
+          </div>
+        )}
       </SectionPageLayout.Content>
     </SectionPageLayout>
   )

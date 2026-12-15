@@ -17,8 +17,10 @@ type WheelPrize struct {
 }
 
 type WheelConfig struct {
-	Enabled bool         `json:"enabled"`
-	Prizes  []WheelPrize `json:"prizes"`
+	StartsAt int64        `json:"starts_at,omitempty"`
+	EndsAt   int64        `json:"ends_at,omitempty"`
+	Enabled  bool         `json:"enabled"`
+	Prizes   []WheelPrize `json:"prizes"`
 }
 
 // Readers share an immutable prize pool, replaced as a whole on an option update.
@@ -33,8 +35,10 @@ func GetWheelConfig() WheelConfig {
 
 func parseWheelConfig(value string) (WheelConfig, error) {
 	var input struct {
-		Enabled *bool `json:"enabled"`
-		Prizes  []struct {
+		StartsAt int64 `json:"starts_at"`
+		EndsAt   int64 `json:"ends_at"`
+		Enabled  *bool `json:"enabled"`
+		Prizes   []struct {
 			AmountUSD *float64 `json:"amount_usd"`
 			Weight    int      `json:"weight"`
 		} `json:"prizes"`
@@ -42,7 +46,10 @@ func parseWheelConfig(value string) (WheelConfig, error) {
 	if len(value) > 8192 || common.UnmarshalJsonStr(value, &input) != nil || input.Enabled == nil || input.Prizes == nil || len(input.Prizes) > 32 || (*input.Enabled && len(input.Prizes) == 0) {
 		return WheelConfig{}, common.NewMessage("Configure up to 32 prizes and add at least one before enabling the wheel.")
 	}
-	result := WheelConfig{Enabled: *input.Enabled, Prizes: make([]WheelPrize, 0, len(input.Prizes))}
+	if err := ValidateActivityWindow(input.StartsAt, input.EndsAt); err != nil {
+		return WheelConfig{}, err
+	}
+	result := WheelConfig{Enabled: *input.Enabled, StartsAt: input.StartsAt, EndsAt: input.EndsAt, Prizes: make([]WheelPrize, 0, len(input.Prizes))}
 	for _, p := range input.Prizes {
 		if p.AmountUSD == nil || math.IsNaN(*p.AmountUSD) || math.IsInf(*p.AmountUSD, 0) || *p.AmountUSD < 0 || *p.AmountUSD > 1_000_000 || p.Weight < 1 || p.Weight > 1_000_000 {
 			return WheelConfig{}, common.NewMessage("Prize amounts must be between 0 and 1,000,000 USD and weights must be whole numbers from 1 to 1,000,000.")

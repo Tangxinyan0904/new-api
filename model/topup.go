@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"strconv"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -25,6 +26,10 @@ type TopUp struct {
 	CreateTime      int64   `json:"create_time"`
 	CompleteTime    int64   `json:"complete_time"`
 	Status          string  `json:"status"`
+	// Preserve both ordering within a second and the actual wallet credit.
+	// Rows created before activity periods keep their legacy conversion.
+	CompleteNanos int `json:"-"`
+	CreditedQuota int `json:"-"`
 }
 
 const (
@@ -132,6 +137,22 @@ func creditTopUpQuota(tx *gorm.DB, userId int, creditedQuota int, updates map[st
 	return ErrTopUpQuotaLimitExceeded
 }
 
+// All online providers finalize the pending order and credit its wallet
+// and wheel progress in the same transaction, including manual completion.
+func creditOnlineTopUp(tx *gorm.DB, order *TopUp, creditedQuota int, unit decimal.Decimal, updates map[string]any) error {
+	now := time.Now()
+	order.CompleteTime, order.CompleteNanos = now.Unix(), now.Nanosecond()
+	order.CreditedQuota = creditedQuota
+	order.Status = common.TopUpStatusSuccess
+	if err := tx.Save(order).Error; err != nil {
+		return err
+	}
+	if err := creditWheelProgress(tx, order, creditedQuota, unit); err != nil {
+		return err
+	}
+	return creditTopUpQuota(tx, order.UserId, creditedQuota, updates)
+}
+
 func (topUp *TopUp) Update() error {
 	var err error
 	err = DB.Save(topUp).Error
@@ -226,11 +247,6 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 		if quotaErr != nil || quotaToAdd <= 0 {
 			return ErrInvalidTopUpQuota
 		}
-		topUp.CompleteTime = common.GetTimestamp()
-		topUp.Status = common.TopUpStatusSuccess
-		if err := tx.Save(topUp).Error; err != nil {
-			return err
-		}
 		return creditOnlineTopUp(tx, topUp, quotaToAdd, unit, nil)
 	})
 	if err != nil {
@@ -274,13 +290,6 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 
 		if topUp.Status != common.TopUpStatusPending {
 			return errors.New("invalid top-up order status")
-		}
-
-		topUp.CompleteTime = common.GetTimestamp()
-		topUp.Status = common.TopUpStatusSuccess
-		err = tx.Save(topUp).Error
-		if err != nil {
-			return err
 		}
 
 		unit := walletQuotaUnit()
@@ -534,14 +543,6 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 			return ErrInvalidTopUpQuota
 		}
 
-		// 标记完成
-		topUp.CompleteTime = common.GetTimestamp()
-		topUp.Status = common.TopUpStatusSuccess
-		if err := tx.Save(topUp).Error; err != nil {
-			return err
-		}
-
-		// 增加用户额度（立即写库，保持一致性）
 		if err := creditOnlineTopUp(tx, topUp, quotaToAdd, unit, nil); err != nil {
 			return err
 		}
@@ -586,13 +587,6 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 
 		if topUp.Status != common.TopUpStatusPending {
 			return errors.New("invalid top-up order status")
-		}
-
-		topUp.CompleteTime = common.GetTimestamp()
-		topUp.Status = common.TopUpStatusSuccess
-		err = tx.Save(topUp).Error
-		if err != nil {
-			return err
 		}
 
 		// Creem 直接使用 Amount 作为充值额度（整数）
@@ -673,12 +667,6 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 			return ErrInvalidTopUpQuota
 		}
 
-		topUp.CompleteTime = common.GetTimestamp()
-		topUp.Status = common.TopUpStatusSuccess
-		if err := tx.Save(topUp).Error; err != nil {
-			return err
-		}
-
 		return creditOnlineTopUp(tx, topUp, quotaToAdd, unit, nil)
 	})
 
@@ -732,12 +720,6 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 		)
 		if err != nil || quotaToAdd <= 0 {
 			return ErrInvalidTopUpQuota
-		}
-
-		topUp.CompleteTime = common.GetTimestamp()
-		topUp.Status = common.TopUpStatusSuccess
-		if err := tx.Save(topUp).Error; err != nil {
-			return err
 		}
 
 		return creditOnlineTopUp(tx, topUp, quotaToAdd, unit, nil)

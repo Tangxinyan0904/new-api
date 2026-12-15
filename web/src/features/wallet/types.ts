@@ -261,6 +261,7 @@ export interface AffiliateInvitedUserSummary {
 }
 
 export interface AffiliateRebateSummary {
+  payment_compliance_confirmed?: boolean
   invited_users: AffiliateInvitedUserSummary[]
   invited_count: number
   total_invited_recharge_quota: number

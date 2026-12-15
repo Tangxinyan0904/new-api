@@ -118,11 +118,11 @@ func lockWheelAccount(tx *gorm.DB, userID int) (*WheelAccount, error) {
 	return &account, nil
 }
 
-// creditOnlineTopUp applies the wallet credit and its spin progress inside
-// the order's pending-to-success transaction. Subscription receipts have no
-// credited Amount. Redemptions and wheel prizes call creditTopUpQuota directly.
-func creditOnlineTopUp(tx *gorm.DB, order *TopUp, creditedQuota int, unit decimal.Decimal, updates map[string]any) error {
-	if order.Amount > 0 && operation_setting.GetWheelConfig().Enabled {
+// Only online top-ups with a credited amount earn spins. Subscription
+// receipts, redemptions, cashback and wheel prizes do not qualify.
+func creditWheelProgress(tx *gorm.DB, order *TopUp, creditedQuota int, unit decimal.Decimal) error {
+	config := operation_setting.GetWheelConfig()
+	if order.Amount > 0 && operation_setting.ActivityActive(config.Enabled, config.StartsAt, config.EndsAt, order.CompleteTime) {
 		switch order.PaymentProvider {
 		case PaymentProviderEpay, PaymentProviderStripe, PaymentProviderCreem, PaymentProviderWaffo, PaymentProviderWaffoPancake:
 			if !unit.IsPositive() || creditedQuota <= 0 || creditedQuota > common.MaxWalletQuota {
@@ -158,7 +158,7 @@ func creditOnlineTopUp(tx *gorm.DB, order *TopUp, creditedQuota int, unit decima
 			}
 		}
 	}
-	return creditTopUpQuota(tx, order.UserId, creditedQuota, updates)
+	return nil
 }
 
 func DrawWheel(userID, count int, requestID string) (*WheelDraw, error) {
@@ -185,7 +185,7 @@ func DrawWheel(userID, count int, requestID string) (*WheelDraw, error) {
 			return nil
 		}
 		config := operation_setting.GetWheelConfig()
-		if !config.Enabled {
+		if !operation_setting.ActivityActive(config.Enabled, config.StartsAt, config.EndsAt, common.GetTimestamp()) {
 			return common.NewMessage("The prize wheel is disabled.")
 		}
 		if account.Spins < int64(count) {

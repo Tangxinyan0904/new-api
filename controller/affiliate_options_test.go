@@ -24,7 +24,7 @@ type affiliateOptionsResponse struct {
 func setupAffiliateOptionsControllerTest(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := setupGeoIPOptionControllerTest(t)
-	require.NoError(t, db.AutoMigrate(&model.AffiliateRebateRateChange{}, &model.AuditLog{}))
+	require.NoError(t, db.AutoMigrate(&model.AffiliateRebateRateChange{}, &model.AuditLog{}, &model.SystemTask{}))
 
 	previous := operation_setting.GetAffiliateSetting()
 	previousInviter, previousInvitee := common.QuotaForInviter, common.QuotaForInvitee
@@ -108,6 +108,52 @@ func TestUpdateAffiliateOptionsSavesSettingsAndRateHistory(t *testing.T) {
 	var auditCount int64
 	require.NoError(t, db.Table("audit_logs").Where("action = ?", "affiliate.settings.update").Count(&auditCount).Error)
 	assert.EqualValues(t, 1, auditCount)
+}
+
+func TestInvitationPeriodChangesOnlyOnExplicitAdminRequest(t *testing.T) {
+	db := setupAffiliateOptionsControllerTest(t)
+	form := map[string]any{
+		"starts_at": 1000, "ends_at": 2000, "invitee_cap_quota": 1500, "period": 0,
+		"rebate_enabled": true, "rebate_rate_percent": 5, "min_transfer_quota": 0, "daily_request_limit": 1,
+		"require_approval": true, "forfeit_on_reject": false, "quota_for_inviter": 0, "quota_for_invitee": 0,
+	}
+	submit := func(want bool) {
+		t.Helper()
+		body, err := common.Marshal(form)
+		require.NoError(t, err)
+		result := putAffiliateOptions(t, string(body))
+		require.Equal(t, want, result.Success, result.Message)
+	}
+	submit(true)
+	saved := operation_setting.GetAffiliateSetting()
+	assert.Equal(t, 1, saved.Period)
+	assert.Equal(t, 1500, saved.InviteeCapQuota)
+	assert.EqualValues(t, 1000, saved.StartsAt)
+	form["period"] = 1
+	form["ends_at"] = 1000
+	submit(false)
+	form["ends_at"] = 3000
+	form["rebate_enabled"] = false
+	form["rebate_rate_percent"] = 5.51
+	submit(true)
+	assert.Equal(t, 1, operation_setting.GetAffiliateSetting().Period)
+	form["start_new_period"] = true
+	delete(form, "period")
+	submit(false)
+	form["period"] = 1
+	submit(true)
+	submit(false)
+	assert.Equal(t, 2, operation_setting.GetAffiliateSetting().Period)
+	var changes []model.AffiliateRebateRateChange
+	require.NoError(t, db.Order("id").Find(&changes).Error)
+	require.Len(t, changes, 3)
+	assert.Equal(t, 2, changes[2].Period)
+	assert.EqualValues(t, 3000, changes[2].EndsAt)
+	assert.Equal(t, 551, changes[2].RateBasisPoints)
+	var events []model.AuditLog
+	require.NoError(t, db.Where("action = ?", "affiliate.period.start").Find(&events).Error)
+	require.Len(t, events, 1)
+	assert.Contains(t, events[0].Content, "period 2")
 }
 
 func TestUpdateAffiliateOptionsRejectsIncompleteOrInvalidForms(t *testing.T) {

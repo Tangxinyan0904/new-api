@@ -309,6 +309,10 @@ export type BillingSettings = {
   'group_ratio_setting.recommended_groups': string
   'group_ratio_setting.group_group_ratio_wallet_display': string
   'affiliate_setting.rebate_enabled': boolean
+  'affiliate_setting.starts_at': number
+  'affiliate_setting.ends_at': number
+  'affiliate_setting.invitee_cap_quota': number
+  'affiliate_setting.period': number
   'affiliate_setting.rebate_rate_percent': number
   'affiliate_setting.min_transfer_quota': number
   'affiliate_setting.daily_request_limit': number
@@ -376,6 +380,7 @@ export type BillingSettings = {
 
 export type OperationsSettings = {
   activity_wheel: string
+  activity_usage_cashback: string
   'ticket_setting.admin_email': string
   SupportWebhookConfigured: boolean
   DefaultCollapseSidebar: boolean
@@ -475,6 +480,11 @@ export type UpdateGeoIPOptionsRequest = Omit<
   Partial<Pick<GeoIPSettings, 'geoip.maxmind_license_key'>>
 
 export type AffiliateOptionsRequest = {
+  starts_at: number
+  ends_at: number
+  period: number
+  invitee_cap_quota: number
+  start_new_period: boolean
   rebate_enabled: boolean
   rebate_rate_percent: number
   min_transfer_quota: number

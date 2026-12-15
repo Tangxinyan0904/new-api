@@ -130,7 +130,7 @@ export function SidebarModulesSection({
     personal: {
       activities: {
         title: t('Activity Center'),
-        description: t('Prize wheel'),
+        description: t('Prize wheel, usage cashback and invitation rewards'),
       },
       topup: {
         title: t('Wallet'),

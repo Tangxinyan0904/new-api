@@ -121,6 +121,7 @@ func TestSettleUserSubscriptionDelta(t *testing.T) {
 
 func TestBillingSessionSubscriptionSettleOverrunSwitchesPlanAndRejects(t *testing.T) {
 	setupSubscriptionSettleTables(t)
+	enableCashbackForSettlement(t)
 
 	const (
 		userID            = 902
@@ -192,6 +193,9 @@ func TestBillingSessionSubscriptionSettleOverrunSwitchesPlanAndRejects(t *testin
 		}
 	}
 	assert.Equal(t, planTotal, getSubscriptionUsed(t, subB.Id))
+	days, err := model.ListUsageCashback(userID)
+	require.NoError(t, err)
+	assert.Empty(t, days, "subscription charges cannot earn wallet cashback")
 
 	// Request 15 is rejected at pre-consume because both plans are full and wallet overflow is disabled.
 	_, apiErr := runRequest(2*requestsPerPlan + 1)

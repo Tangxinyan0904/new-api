@@ -24,7 +24,9 @@ func GetActivityWheel(c *gin.Context) {
 	}
 	config := operation_setting.GetWheelConfig()
 	common.ApiSuccess(c, gin.H{
-		"enabled":       config.Enabled,
+		"enabled":       operation_setting.ActivityActive(config.Enabled, config.StartsAt, config.EndsAt, common.GetTimestamp()),
+		"starts_at":     config.StartsAt,
+		"ends_at":       config.EndsAt,
 		"prizes":        config.Prizes,
 		"spins":         account.Spins,
 		"progress_usd":  account.ProgressUSD,

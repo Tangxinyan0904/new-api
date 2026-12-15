@@ -20,6 +20,8 @@ import {
   Activity,
   Box,
   Calculator,
+  CircleDollarSign,
+  CircleDot,
   ClipboardList,
   CreditCard,
   FileText,
@@ -146,8 +148,29 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
           },
           {
             title: t('Activity Center'),
-            url: '/activities',
             icon: Gift,
+            items: [
+              {
+                title: t('All activities'),
+                url: '/activities',
+                icon: LayoutDashboard,
+              },
+              {
+                title: t('Prize wheel'),
+                url: '/activities/wheel',
+                icon: CircleDot,
+              },
+              {
+                title: t('Usage cashback'),
+                url: '/activities/cashback',
+                icon: CircleDollarSign,
+              },
+              {
+                title: t('Invite & earn'),
+                url: '/activities/invite',
+                icon: Users,
+              },
+            ],
           },
           {
             title: t('Profile'),

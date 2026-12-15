@@ -62,6 +62,19 @@ test('renders the user-facing affiliate approval with formatted balance', () => 
   expect(content).toBe(`Administrator approved ${formatLogQuota(500)} balance`)
 })
 
+test('renders a cashback claim using the actual credited quota', () => {
+  const content = renderAuditContent(
+    {
+      op: {
+        action: 'activity.cashback.claim',
+        params: { quota: 750, usage_quota: 15000 },
+      },
+    },
+    (key, params) => key.replace('{{amount}}', String(params?.amount ?? ''))
+  )
+  expect(content).toBe(`Claimed ${formatLogQuota(750)} in usage cashback`)
+})
+
 test('renders an automatically credited rebate transfer with formatted balance', () => {
   const content = renderAuditContent(
     {

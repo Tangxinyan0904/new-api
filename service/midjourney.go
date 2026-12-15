@@ -130,6 +130,9 @@ func SettleMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.M
 			return false, err
 		}
 		if task.Quota > 0 {
+			if task.Status == "SUCCESS" {
+				model.RecordUsageCashback(task.UserId, task.Quota)
+			}
 			checkAndSendQuotaNotify(relayInfo, task.Quota, 0)
 		}
 		return true, nil
@@ -145,6 +148,9 @@ func SettleMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.M
 		return false, billingErr
 	}
 
+	if task.Status == "SUCCESS" {
+		model.RecordUsageCashback(task.UserId, task.Quota)
+	}
 	task.TokenId = 0
 	if result.TokenApplied {
 		task.TokenId = relayInfo.TokenId

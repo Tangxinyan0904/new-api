@@ -575,6 +575,7 @@
   "failed to deliver administrator webhook for %s %v": "管理员 Webhook 推送失败，类型 %s，编号 %v",
   "failed to load owner of %s %v": "无法加载申请人，类型 %s，编号 %v",
   "failed to notify owner of %s %v": "通知申请人失败，类型 %s，编号 %v",
+  "failed to record usage cashback for user %d: %s": "用户 %d 的调用返还统计写入失败：%s",
   "failed to send notice %s to user %d: %s": "向用户 %[2]d 发送通知 %[1]s 失败: %[3]s",
   "failed to send password reset email to %s: %s": "向 %s 发送密码重置邮件失败: %s",
   "failed to send quota notify to user %d: %s": "向用户 %d 发送额度通知失败: %s",

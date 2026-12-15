@@ -39,6 +39,7 @@ func InitOptionMap() {
 	orderLimit, _ := common.Marshal(operation_setting.GetOrderLimit())
 	common.OptionMap[operation_setting.OrderLimitOptionKey] = string(orderLimit)
 	common.OptionMap[operation_setting.WheelOptionKey] = `{"enabled":false,"prizes":[]}`
+	common.OptionMap[operation_setting.UsageCashbackOptionKey] = `{"enabled":false,"rate_percent":0,"daily_cap_quota":0,"starts_at":0,"ends_at":0}`
 
 	// 添加原有的系统配置
 	common.OptionMap["FileUploadPermission"] = strconv.Itoa(common.FileUploadPermission)
@@ -222,6 +223,8 @@ func LoadOptionsFromDatabase() error {
 	defer requestPolicyOptionMutex.Unlock()
 	passkeyOptionMutex.Lock()
 	defer passkeyOptionMutex.Unlock()
+	affiliateOptionMutex.Lock()
+	defer affiliateOptionMutex.Unlock()
 	options, err := AllOption()
 	if err != nil {
 		return err
@@ -275,6 +278,10 @@ func validateOptionValue(key string, value string) error {
 	}
 	if key == operation_setting.WheelOptionKey {
 		return operation_setting.ValidateWheelConfig(value)
+	}
+	if key == operation_setting.UsageCashbackOptionKey {
+		_, err := operation_setting.ParseUsageCashbackConfig(value)
+		return err
 	}
 	if key == "QuotaPerUnit" {
 		if wheel := operation_setting.GetWheelConfig(); wheel.Enabled {
@@ -366,7 +373,7 @@ func UpdateOption(key string, value string) error {
 	switch key {
 	case operation_setting.OrderLimitOptionKey, operation_setting.WheelOptionKey, operation_setting.WalletMinPreConsumeOptionKey,
 		operation_setting.InvoiceMinimumRechargeOptionKey, ratio_setting.RecommendedGroupsOption,
-		operation_setting.SupportWebhookOptionKey, operation_setting.TicketAdminEmailOptionKey:
+		operation_setting.SupportWebhookOptionKey, operation_setting.TicketAdminEmailOptionKey, operation_setting.UsageCashbackOptionKey:
 		return UpdateOptionsBulk(map[string]string{key: value})
 	case operation_setting.EpaySignTypeOptionKey, operation_setting.EpayMerchantPrivateKeyOptionKey, operation_setting.EpayPlatformPublicKeyOptionKey:
 		// The live gateway must only switch credentials or signing mode after commit.
@@ -540,6 +547,11 @@ func updateOptionMap(key string, value string) (err error) {
 	defer common.OptionMapRWMutex.Unlock()
 	if key == operation_setting.OrderLimitOptionKey {
 		if err := operation_setting.LoadOrderLimit(value); err != nil {
+			return err
+		}
+	}
+	if key == operation_setting.UsageCashbackOptionKey {
+		if err := operation_setting.LoadUsageCashbackConfig(value); err != nil {
 			return err
 		}
 	}

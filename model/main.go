@@ -361,6 +361,7 @@ func migrateDB() error {
 		&WheelAccount{},
 		&WheelDraw{},
 		&WheelGrant{},
+		&UsageCashbackDay{},
 		&AffiliateTransferRequest{},
 		&AffiliateRebateRateChange{},
 		&DistillationPenalty{},
