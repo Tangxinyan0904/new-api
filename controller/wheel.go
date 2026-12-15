@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
@@ -49,10 +50,15 @@ func DrawActivityWheel(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	result, err := model.DrawWheel(c.GetInt("id"), req.Count, id.String())
+	result, created, err := model.DrawWheel(c.GetInt("id"), req.Count, id.String())
 	if err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	if created && result.TotalQuota > 0 {
+		recordUserSecurityAudit(c, result.UserID, "activity.wheel.reward", map[string]any{
+			"draw_id": result.ID, "count": result.Count, "quota": result.TotalQuota, "amount": logger.LogQuota(result.TotalQuota),
+		})
 	}
 	common.ApiSuccess(c, result)
 }

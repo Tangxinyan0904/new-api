@@ -27,7 +27,6 @@ import { LoadingState } from '@/components/loading-state'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { TitledCard } from '@/components/ui/titled-card'
-import { refreshBalance } from '@/features/wallet/lib/refresh-balance'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { getServerErrorMessage } from '@/lib/server-error-message'
@@ -80,11 +79,14 @@ export function CashbackActivity({ userId }: { userId: number }) {
           }
       )
       toast.success(
-        t('{{amount}} added to your balance.', {
+        t('{{amount}} added to your activity credit.', {
           amount: formatActivityQuota(receipt.reward_quota),
         })
       )
-      void refreshBalance(userId).catch(() => undefined)
+      void client.invalidateQueries({ queryKey: ['activity-center', userId] })
+      void client.invalidateQueries({
+        queryKey: ['activity-rewards', 'history', userId],
+      })
     },
     onSettled: () => client.invalidateQueries({ queryKey }),
   })

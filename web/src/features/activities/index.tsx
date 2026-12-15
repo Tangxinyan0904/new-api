@@ -37,6 +37,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { drawCounts, getActivityCenter, type ActivityName } from './api'
 import { ActivityCards } from './components/activity-cards'
+import { ActivityCreditCard } from './components/activity-credit-card'
 import { CashbackActivity } from './components/cashback-activity'
 import { InvitationActivity } from './components/invitation-activity'
 import { PrizeWheel } from './components/prize-wheel'
@@ -128,9 +129,18 @@ export function Activities({ event }: { event?: ActivityName } = {}) {
         {center && userId != null && (
           <div
             className={
-              event ? 'mx-auto max-w-5xl space-y-5 pb-6' : 'mx-auto max-w-7xl'
+              event
+                ? 'mx-auto max-w-5xl space-y-5 pb-6'
+                : 'mx-auto max-w-7xl space-y-5 pb-6'
             }
           >
+            {event !== 'invite' && center.rewards && (
+              <ActivityCreditCard
+                key={userId}
+                userId={userId}
+                account={center.rewards}
+              />
+            )}
             <ActivityCards center={center} event={event} />
             {Detail && <Detail key={userId} userId={userId} />}
           </div>

@@ -161,14 +161,16 @@ func creditWheelProgress(tx *gorm.DB, order *TopUp, creditedQuota int, unit deci
 	return nil
 }
 
-func DrawWheel(userID, count int, requestID string) (*WheelDraw, error) {
+// DrawWheel reports a new draw separately from an idempotent replay so an
+// identical client retry never produces a second reward audit entry.
+func DrawWheel(userID, count int, requestID string) (*WheelDraw, bool, error) {
 	key, err := uuid.Parse(requestID)
 	if err != nil || key == uuid.Nil || userID <= 0 || (count != 1 && count != 10 && count != 20) {
-		return nil, common.NewMessage("Invalid parameters")
+		return nil, false, common.NewMessage("Invalid parameters")
 	}
 	requestID = key.String()
 	var draw WheelDraw
-	var newlyCredited int
+	var created bool
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		account, err := lockWheelAccount(tx, userID)
 		if err != nil {
@@ -210,26 +212,20 @@ func DrawWheel(userID, count int, requestID string) (*WheelDraw, error) {
 		if result.RowsAffected != 1 {
 			return common.NewMessage("Not enough spins.")
 		}
-		if totalQuota > 0 {
-			if err := creditTopUpQuota(tx, userID, totalQuota, nil); err != nil {
-				if errors.Is(err, ErrTopUpQuotaLimitExceeded) {
-					return ErrWalletQuotaLimitExceeded
-				}
-				return err
-			}
-		}
 		draw = WheelDraw{UserID: userID, RequestID: requestID, Count: count, Rewards: rewards, TotalUSD: totalUSD, TotalQuota: totalQuota}
 		if err := tx.Create(&draw).Error; err != nil {
 			return err
 		}
-		newlyCredited = totalQuota
+		created = true
+		if totalQuota > 0 {
+			return earnActivityReward(tx, userID, ActivityRewardWheel, draw.ID, totalQuota)
+		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	syncCreditUserQuotaCache(userID, newlyCredited, "prize wheel")
-	return &draw, nil
+	return &draw, created, nil
 }
 
 func drawWheelPrizes(prizes []operation_setting.WheelPrize, count int) ([]float64, float64, int, error) {

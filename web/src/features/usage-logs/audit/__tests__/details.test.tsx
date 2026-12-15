@@ -34,6 +34,7 @@ import zh from '@/i18n/locales/zh.json'
 import type { PermissionResourceDef } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import dayjs from '@/lib/dayjs'
+import { formatLogQuota } from '@/lib/format'
 
 import type { AuditLog } from '../api'
 import { AuditLogDetailsDialog } from '../components/audit-log-details-dialog'
@@ -102,6 +103,52 @@ it.each([
   const dialog = await screen.findByRole('dialog', { name: '日志详情' })
   expect(within(dialog).getByText(label)).toBeVisible()
   expect(within(dialog).getByText('literal-name (ID: 1)')).toBeVisible()
+})
+
+it('keeps an activity reviewer distinct from the recipient and displays the amounts in wallet units', async () => {
+  const i18n = createInstance()
+  await i18n.init({ lng: 'zh', resources: { zh } })
+  const action = 'activity.transfer.returned'
+  const op = {
+    action,
+    params: {
+      request_id: 12,
+      target_user_id: 42,
+      wheel_quota: 6250000,
+      cashback_quota: 1000000,
+      quota: 7250000,
+      amount: 'stale',
+      reason: '请确认奖励来源',
+    },
+  }
+  const recipient = {
+    ...entry,
+    username: 'member',
+    user_id: 42,
+    actor_role: 10,
+    action,
+    other: { op },
+  }
+  const detail = buildAuditDetails(recipient, i18n.t)
+  expect(detail.actor).toBe('管理员')
+  expect(detail.fields).toEqual(
+    expect.arrayContaining([
+      { label: '来源', value: '转入申请 #12' },
+      { label: '转盘奖金', value: formatLogQuota(6250000) },
+      { label: '调用返还', value: formatLogQuota(1000000) },
+      { label: '金额', value: formatLogQuota(7250000) },
+      { label: '驳回原因', value: '请确认奖励来源' },
+    ])
+  )
+  expect(detail.fields).toHaveLength(6)
+  const staff = buildAuditDetails(
+    {
+      ...recipient,
+      other: { op, admin_info: { admin_id: 7, admin_username: 'finance' } },
+    },
+    i18n.t
+  )
+  expect(staff.actor).toBe('finance (ID: 7)')
 })
 
 it('uses the returned authentication method for personal access records', async () => {

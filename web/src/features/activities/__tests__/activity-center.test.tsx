@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -27,6 +34,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { Activities } from '..'
 import { ActivityCards } from '../components/activity-cards'
+import { ActivityRewardTable } from '../components/activity-reward-table'
 import { CashbackActivity } from '../components/cashback-activity'
 import { activityDateTime, activityStatus, daySeconds } from '../schedule'
 
@@ -57,6 +65,17 @@ const previousDay = {
   reward_quota: 500_000,
 }
 const clients: QueryClient[] = []
+const transfer = {
+  id: 55,
+  user_id: 42,
+  username: 'test',
+  kind: 'transfer',
+  status: 'pending',
+  wheel_quota: 500_000,
+  cashback_quota: 250_000,
+  source_id: 4,
+  created_at: today,
+}
 
 afterEach(() => {
   clients.splice(0).forEach((c) => c.clear())
@@ -144,6 +163,127 @@ it('renders all schedules and links without fetching individual histories', asyn
   expect(screen.getByText('Ended')).toBeVisible()
   expect(get.mock.calls.map(([url]) => url)).toEqual(['/api/user/activities'])
 })
+
+it('requires confirmation of the current credit and keeps pending requests separate from new rewards', async () => {
+  useAuthStore.getState().auth.setUser({ id: 42, username: 'test', role: 1 })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true, data: transfer },
+  })
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data:
+        url === '/api/user/activities'
+          ? {
+              now: today,
+              wheel: { ...ongoing, threshold_usd: 50 },
+              cashback,
+              invite: {
+                ...ongoing,
+                rate_percent: 5,
+                invitee_cap_quota: 0,
+                period: 1,
+              },
+              rewards: post.mock.calls.length
+                ? {
+                    wheel_quota: 30,
+                    cashback_quota: 0,
+                    pending_quota: 750_000,
+                    revision: 6,
+                  }
+                : {
+                    wheel_quota: 500_000,
+                    cashback_quota: 250_000,
+                    pending_quota: 0,
+                    revision: 4,
+                  },
+            }
+          : { total: 1, items: [transfer] },
+    },
+  }))
+  showActivity(<Activities />)
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Request transfer' })
+  )
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Submit for approval' })
+  )
+  expect(
+    await screen.findByRole('button', { name: 'Awaiting approval' })
+  ).toBeDisabled()
+  expect(post).toHaveBeenCalledWith(
+    '/api/user/activity-rewards/transfer',
+    { revision: 4 },
+    { singleUseAuthorization: true }
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Credit history' }))
+  const history = within(await screen.findByRole('dialog'))
+  expect(await history.findByText('Pending approval')).toBeVisible()
+  expect(history.queryByRole('button', { name: 'Approve' })).toBeNull()
+  expect(
+    get.mock.calls
+      .filter(([url]) => url.includes('activity-rewards'))
+      .map(([url]) => url)
+  ).toEqual(['/api/user/activity-rewards/history'])
+})
+
+it.each([
+  ['approve', false, '', 'approved'],
+  ['reject', false, '', 'returned'],
+  ['reject', true, 'Duplicate', 'voided'],
+] as const)(
+  'reviews a pending activity transfer as %s (void %s)',
+  async (action, voidCredit, reason, status) => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 10 })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: { ...transfer, status } },
+    })
+    const get = vi.spyOn(api, 'get').mockImplementation(async () => ({
+      data: {
+        success: true,
+        data: post.mock.calls.length
+          ? { total: 0, items: [] }
+          : { total: 1, items: [transfer] },
+      },
+    }))
+    showActivity(<ActivityRewardTable review />)
+    const button = action === 'approve' ? 'Approve' : 'Reject'
+    fireEvent.click(await screen.findByRole('button', { name: button }))
+    expect(get.mock.calls[0]?.[0]).toBe('/api/user/activity-rewards/requests')
+    expect(get.mock.calls[0]?.[1]).toMatchObject({
+      params: { status: 'pending' },
+    })
+    const dialog = within(await screen.findByRole('alertdialog'))
+    if (action === 'reject') {
+      const checkbox = dialog.getByRole('checkbox')
+      expect(checkbox).not.toBeChecked()
+      if (voidCredit) {
+        fireEvent.click(checkbox)
+        const input = dialog.getByRole('textbox')
+        fireEvent.change(input, { target: { value: '   ' } })
+        expect(
+          dialog.getByRole('button', { name: 'Reject and void' })
+        ).toBeDisabled()
+        fireEvent.change(input, { target: { value: '  Duplicate  ' } })
+      }
+    }
+    expect(post).not.toHaveBeenCalled()
+    let confirm = 'Approve'
+    if (action === 'reject') {
+      confirm = voidCredit ? 'Reject and void' : 'Reject and return'
+    }
+    fireEvent.click(dialog.getByRole('button', { name: confirm }))
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        `/api/user/activity-rewards/requests/55/${action}`,
+        action === 'reject' ? { void: voidCredit, reason } : undefined,
+        { singleUseAuthorization: true }
+      )
+    )
+    await waitFor(() => expect(screen.queryByText('test')).toBeNull())
+  }
+)
 
 it('claims the last day after the event ends and uses the server award even when the rate changes', async () => {
   const receipt = { ...previousDay, claimed_at: today + 30 }

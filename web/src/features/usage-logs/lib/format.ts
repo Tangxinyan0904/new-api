@@ -580,6 +580,16 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'affiliate.period.start':
     'Started invitation period {{period}} and reset per-friend rebate caps',
   'activity.cashback.claim': 'Claimed {{amount}} in usage cashback',
+  'activity.wheel.reward':
+    'Wheel draw #{{draw_id}} earned {{amount}} in activity credit',
+  'activity.transfer.request':
+    'Requested transfer #{{request_id}} of {{amount}} in activity credit',
+  'activity.transfer.approved':
+    'Activity transfer #{{request_id}} approved. Credited {{amount}} to the wallet of user {{target_user_id}}',
+  'activity.transfer.returned':
+    'Activity transfer #{{request_id}} rejected. Returned {{amount}} to the activity credit of user {{target_user_id}}',
+  'activity.transfer.voided':
+    'Activity transfer #{{request_id}} rejected. Voided {{amount}} in activity credit for user {{target_user_id}}',
   // Prefill groups
   'prefill_group.create': 'Created a prefill group',
   'prefill_group.update': 'Updated a prefill group',
@@ -680,7 +690,7 @@ export function renderAuditContent(
   }
   const params = { ...op.params } as Record<string, unknown>
   if (
-    (op.action === 'activity.cashback.claim' ||
+    (op.action.startsWith('activity.') ||
       op.action === 'affiliate.transfer.approved_for_user' ||
       op.action === 'affiliate.transfer.auto_approved') &&
     typeof params.quota === 'number' &&

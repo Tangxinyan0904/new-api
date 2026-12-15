@@ -34,14 +34,16 @@ if (typeof document !== 'undefined' && document.compatMode !== 'CSS1Compat') {
 
 const { RebateApprovals } = await import('../index')
 
-test('renders the rebate approvals title in the active locale', async () => {
+test('keeps original rebate approvals separate under the localized activity approvals title', async () => {
   const i18n = createInstance()
   await i18n.init({
     lng: 'fr',
     resources: {
       fr: {
         translation: {
+          'Activity approvals': 'Approbations des activités',
           'Rebate Approvals': 'Approbation des remises',
+          'Activity credit approvals': 'Approbation des crédits d’activité',
         },
       },
     },
@@ -53,5 +55,7 @@ test('renders the rebate approvals title in the active locale', async () => {
     </I18nextProvider>
   )
 
+  expect(markup).toContain('Approbations des activités')
   expect(markup).toContain('Approbation des remises')
+  expect(markup).toContain('Approbation des crédits d’activité')
 })

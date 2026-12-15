@@ -30,6 +30,7 @@ export type CashbackConfig = ScheduledActivity & {
 }
 export interface ActivityCenter {
   now: number
+  rewards?: ActivityCredit
   wheel: ScheduledActivity & { threshold_usd: number }
   cashback: CashbackConfig
   invite: ScheduledActivity & {
@@ -38,6 +39,78 @@ export interface ActivityCenter {
     period: number
   }
 }
+
+export interface ActivityCredit {
+  wheel_quota: number
+  cashback_quota: number
+  pending_quota: number
+  revision: number
+}
+export type ReviewStatus = 'pending' | 'approved' | 'returned' | 'voided'
+export interface ActivityReward {
+  id: number
+  user_id: number
+  username?: string
+  display_name?: string
+  kind: 'wheel' | 'cashback' | 'transfer'
+  source_id: number
+  wheel_quota: number
+  cashback_quota: number
+  status: ReviewStatus | 'earned'
+  created_at: number
+  reviewed_at?: number
+  reviewed_by?: number
+  reason?: string
+}
+type RewardResult<T> = { success: boolean; data: T }
+
+export async function requestActivityTransfer(revision: number) {
+  const { data } = await api.post<RewardResult<ActivityReward>>(
+    '/api/user/activity-rewards/transfer',
+    { revision },
+    { singleUseAuthorization: true }
+  )
+  return requireServerSuccess(data).data
+}
+
+export async function listActivityRewards(
+  review: boolean,
+  page: number,
+  pageSize: number,
+  status: string,
+  signal: AbortSignal
+) {
+  const path = review ? 'requests' : 'history'
+  const { data } = await api.get<
+    RewardResult<{ items: ActivityReward[]; total: number }>
+  >(`/api/user/activity-rewards/${path}`, {
+    params: {
+      p: page,
+      page_size: pageSize,
+      status: review && status ? status : undefined,
+    },
+    signal,
+    disableDuplicate: true,
+  })
+  return requireServerSuccess(data).data
+}
+
+export async function reviewActivityTransfer(
+  id: number,
+  action: 'approve' | 'reject',
+  voidCredit: boolean,
+  reason: string
+) {
+  const { data } = await api.post<RewardResult<ActivityReward>>(
+    `/api/user/activity-rewards/requests/${id}/${action}`,
+    action === 'reject'
+      ? { void: voidCredit, reason: reason.trim() }
+      : undefined,
+    { singleUseAuthorization: true }
+  )
+  return requireServerSuccess(data).data
+}
+
 export interface CashbackDay {
   day_start: number
   usage_quota: number
