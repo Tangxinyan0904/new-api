@@ -16,46 +16,65 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createInstance } from 'i18next'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { I18nextProvider } from 'react-i18next'
+import { render, screen } from '@testing-library/react'
 import { describe, expect, test } from 'vitest'
 
-const { ApiKeyNotice } = await import('../api-key-notice')
-
-const i18n = createInstance()
-await i18n.init({
-  lng: 'en',
-  resources: { en: { translation: {} } },
-})
+import { ApiKeyNotice } from '../api-key-notice'
 
 describe('ApiKeyNotice', () => {
   test('hides an empty notice', () => {
-    expect(
-      renderToStaticMarkup(
-        <I18nextProvider i18n={i18n}>
-          <ApiKeyNotice notice={'  \n '} />
-        </I18nextProvider>
-      )
-    ).toBe('')
+    render(<ApiKeyNotice notice={'  \n '} />)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   test('renders configured plain text with line breaks preserved', () => {
-    const html = renderToStaticMarkup(
-      <I18nextProvider i18n={i18n}>
-        <ApiKeyNotice notice={'Keep this key private.\nRotate it regularly.'} />
-      </I18nextProvider>
+    render(
+      <ApiKeyNotice notice={'Keep this key private.\nRotate it regularly.'} />
     )
+    expect(screen.getByText('API Key Notice')).toHaveClass(
+      'text-sm',
+      'leading-5'
+    )
+    const body = screen
+      .getByRole('alert')
+      .querySelector('[data-slot="alert-description"]')
+    expect(body).toHaveClass(
+      'max-h-12',
+      'overflow-y-auto',
+      'text-sm',
+      'leading-5',
+      'break-words'
+    )
+    expect(body).not.toHaveClass('whitespace-pre-wrap')
+    expect(body).toHaveTextContent('Keep this key private.')
+    expect(body).toHaveTextContent('Rotate it regularly.')
+    expect(body?.querySelectorAll('br')).toHaveLength(1)
+  })
 
-    expect(html).toContain('API Key Notice')
-    expect(html).toContain('whitespace-pre-wrap')
-    expect(html).toContain('Keep this key private.\nRotate it regularly.')
-    expect(html).toMatch(
-      /data-slot="alert-title"[^>]*class="[^"]*text-sm[^"]*leading-5/
+  test('formats Markdown links and inline HTML together in the toolbar', () => {
+    render(
+      <ApiKeyNotice
+        notice={
+          '**Important** [Setup guide](/docs?page=agent-setup)\n<span style="color: red">Read first</span>'
+        }
+      />
     )
-    expect(html).toMatch(
-      /data-slot="alert-description"[^>]*class="[^"]*text-sm[^"]*leading-5[^"]*break-words/
-    )
-    expect(html).not.toContain('text-xs')
+    expect(screen.getByText('Important').tagName).toBe('STRONG')
+    const link = screen.getByRole('link', { name: 'Setup guide' })
+    expect(link).toHaveAttribute('href', '/docs?page=agent-setup')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(screen.getByText('Read first').style.color).toBe('red')
+  })
+
+  test('keeps HTML formatting but removes scripts, event handlers and unsafe links', () => {
+    const html =
+      '<b onclick="alert(1)">Notice</b><script>alert(2)</script><a href="javascript:alert(3)">Unsafe</a>'
+    render(<ApiKeyNotice notice={html} />)
+    const notice = screen.getByText('Notice')
+    expect(notice.tagName).toBe('B')
+    expect(notice).not.toHaveAttribute('onclick')
+    expect(screen.getByRole('alert').querySelector('script')).toBeNull()
+    expect(screen.getByText('Unsafe')).not.toHaveAttribute('href')
   })
 })

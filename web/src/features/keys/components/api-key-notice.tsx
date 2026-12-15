@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Megaphone } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { RichContent } from '@/components/rich-content'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { cn } from '@/lib/utils'
 
@@ -44,8 +45,12 @@ export function ApiKeyNotice(props: ApiKeyNoticeProps) {
       <AlertTitle className='text-sm leading-5'>
         {t('API Key Notice')}
       </AlertTitle>
-      <AlertDescription className='max-h-12 overflow-y-auto text-left text-sm leading-5 break-words whitespace-pre-wrap'>
-        {notice}
+      <AlertDescription className='max-h-12 min-w-0 overflow-y-auto text-left text-sm leading-5 break-words [contain:paint] [&_p:not(:last-child)]:mb-1'>
+        <RichContent
+          breaks
+          content={notice}
+          className='leading-5 [&_li]:my-0 [&_p]:my-0 [&_p]:leading-5'
+        />
       </AlertDescription>
     </Alert>
   )
