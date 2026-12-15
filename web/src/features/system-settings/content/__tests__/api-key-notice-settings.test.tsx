@@ -16,48 +16,70 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { createInstance } from 'i18next'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { I18nextProvider } from 'react-i18next'
-import { describe, expect, test, vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
-vi.mock('../../hooks/use-update-option', () => ({
-  useUpdateOption: () => ({
-    isPending: false,
-    mutateAsync: async () => ({ success: true }),
-  }),
-}))
+import { api } from '@/lib/api'
 
-const { ApiKeyNoticeSettings } = await import('../api-key-notice-settings')
+import { ApiKeyNoticeSettings } from '../api-key-notice-settings'
 
-const i18n = createInstance()
-await i18n.init({
-  lng: 'en',
-  resources: { en: { translation: {} } },
-})
+function renderSettings(value: string) {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ApiKeyNoticeSettings value={value} />
+    </QueryClientProvider>
+  )
+  return screen.getByRole('textbox', { name: 'API Key Notice' })
+}
+
+afterEach(() => vi.restoreAllMocks())
 
 describe('ApiKeyNoticeSettings', () => {
-  test('renders the saved value as a bounded plain-text setting', () => {
-    const html = renderToStaticMarkup(
-      <I18nextProvider i18n={i18n}>
-        <ApiKeyNoticeSettings value='Short operational notice' />
-      </I18nextProvider>
+  test('shows the same Markdown and HTML guidance as announcements', () => {
+    const editor = renderSettings('Short operational notice')
+    expect(editor).toHaveAccessibleDescription(
+      'Displayed beside the API key filters. Maximum 500 characters. Supports Markdown and HTML.'
     )
-
-    expect(html).toContain('API Key Notice')
-    expect(html).toContain('Displayed beside the API key filters.')
-    expect(html).toContain('Short operational notice')
-    expect(html).toContain('24 / 500')
-    expect(html).toContain('Save Settings')
+    expect(editor).toHaveAttribute(
+      'placeholder',
+      'Enter announcement content (supports Markdown/HTML)'
+    )
+    expect(editor).toHaveValue('Short operational notice')
+    expect(screen.getByText('24 / 500')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Save Settings' })).toBeDisabled()
   })
 
-  test('counts supplementary Unicode characters consistently with the API', () => {
-    const html = renderToStaticMarkup(
-      <I18nextProvider i18n={i18n}>
-        <ApiKeyNoticeSettings value='🔐🔐' />
-      </I18nextProvider>
+  test('saves the original Markdown and HTML without rendering or escaping the editor source', async () => {
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = userEvent.setup()
+    const editor = renderSettings('')
+    const source = '**Important**\n<a href="/docs">Guide</a>'
+    await user.click(editor)
+    await user.paste(source)
+    expect(editor).toHaveValue(source)
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    const save = screen.getByRole('button', { name: 'Save Settings' })
+    await user.click(save)
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith('/api/option/', {
+        key: 'console_setting.api_key_notice',
+        value: source,
+      })
     )
+    await waitFor(() => expect(save).toBeDisabled())
+  })
 
-    expect(html).toContain('2 / 500')
+  test('counts and limits supplementary Unicode characters consistently with the API', async () => {
+    const user = userEvent.setup()
+    const editor = renderSettings('🔐🔐')
+    expect(screen.getByText('2 / 500')).toBeVisible()
+    await user.clear(editor)
+    await user.paste('🔐'.repeat(501))
+    expect(editor).toHaveValue('🔐'.repeat(500))
+    expect(screen.getByText('500 / 500')).toBeVisible()
   })
 })

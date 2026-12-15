@@ -69,11 +69,16 @@ export function ApiKeyNoticeSettings(props: ApiKeyNoticeSettingsProps) {
           <FieldLabel htmlFor='api-key-notice'>
             {t('API Key Notice')}
           </FieldLabel>
-          <FieldDescription>
-            {t('Displayed beside the API key filters.')}
+          <FieldDescription id='api-key-notice-description'>
+            {t('Displayed beside the API key filters.')}{' '}
+            {t('Maximum 500 characters. Supports Markdown and HTML.')}
           </FieldDescription>
           <Textarea
             id='api-key-notice'
+            aria-describedby='api-key-notice-description'
+            placeholder={t(
+              'Enter announcement content (supports Markdown/HTML)'
+            )}
             value={draft}
             rows={3}
             onChange={(event) =>
