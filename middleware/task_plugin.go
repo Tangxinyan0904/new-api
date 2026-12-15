@@ -57,6 +57,27 @@ const (
 	maxTaskPluginFilenameBytes  = 255
 )
 
+// TaskPluginUploadLimits describes the multipart limits applied by this gateway.
+func TaskPluginUploadLimits() map[string]int {
+	bodyMB := constant.MaxRequestBodyMB
+	if bodyMB <= 0 {
+		bodyMB = 128
+	}
+	return map[string]int{
+		"max_files":   maxTaskPluginFiles,
+		"max_file_mb": taskPluginFileLimitMB(),
+		"max_body_mb": bodyMB,
+	}
+}
+
+func taskPluginFileLimitMB() int {
+	fileMB := constant.MaxFileDownloadMB
+	if fileMB <= 0 {
+		fileMB = 64
+	}
+	return fileMB
+}
+
 // NativeRouteCredential accepts, on the native routes of the built-in plugins
 // listed here, the vendor's official API-key form as the gateway token and
 // rewrites it into the Bearer form TokenAuth reads: Vidu's
@@ -1146,10 +1167,7 @@ func buildTaskPluginRouteRequest(c *gin.Context) (pluginruntime.RouteRequestCont
 		partCount := 0
 		fileCount := 0
 		fieldCount := 0
-		fileLimitMB := constant.MaxFileDownloadMB
-		if fileLimitMB <= 0 {
-			fileLimitMB = 64
-		}
+		fileLimitMB := taskPluginFileLimitMB()
 		for {
 			part, nextErr := reader.NextPart()
 			if nextErr == io.EOF {

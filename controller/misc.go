@@ -39,6 +39,12 @@ func TestStatus(c *gin.Context) {
 	return
 }
 
+// VideoStudioCapabilities publishes only transport limits. The static client
+// can be hosted on a different domain and must not send a token to probe them.
+func VideoStudioCapabilities(c *gin.Context) {
+	common.ApiSuccess(c, gin.H{"happywan_upload": middleware.TaskPluginUploadLimits()})
+}
+
 func GetStatus(c *gin.Context) {
 
 	cs := console_setting.GetConsoleSetting()

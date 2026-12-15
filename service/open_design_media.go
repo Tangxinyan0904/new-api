@@ -17,7 +17,7 @@ import (
 
 // Only the official Cloud API has the Media routes. A compatible gateway may
 // expose these model names but must receive an ordinary Images request.
-const openDesignOrigin = "https://amr-link.open-design.ai"
+const OpenDesignMediaOrigin = "https://amr-link.open-design.ai"
 
 var errDesignMedia = errors.New("OpenDesign image task did not return a usable result")
 var errDesignPollUnavailable = errors.New("OpenDesign image task status temporarily unavailable")
@@ -208,7 +208,7 @@ func (c designMediaClient) call(ctx context.Context, path string, input, output 
 		}
 		body = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, openDesignOrigin+"/api/v1/media"+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, OpenDesignMediaOrigin+"/api/v1/media"+path, body)
 	if err != nil {
 		return errDesignMedia
 	}
@@ -249,12 +249,16 @@ func (c designMediaClient) upload(ctx context.Context, file *multipart.FileHeade
 		return "", errDesignMedia
 	}
 	defer src.Close()
-	mimeType := "image/" + format
+	return c.uploadAsset(ctx, src, "image/"+format, file.Size)
+}
+
+// The signed storage PUT carries neither the channel key nor client headers.
+func (c designMediaClient) uploadAsset(ctx context.Context, src io.Reader, mimeType string, size int64) (string, error) {
 	var target struct {
 		ID  string `json:"asset_id"`
 		URL string `json:"upload_url"`
 	}
-	if err := c.call(ctx, "/uploads", map[string]any{"mime_type": mimeType, "size_bytes": file.Size}, &target); err != nil || !validDesignID(target.ID) {
+	if err := c.call(ctx, "/uploads", map[string]any{"mime_type": mimeType, "size_bytes": size}, &target); err != nil || !validDesignID(target.ID) {
 		return "", errDesignMedia
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target.URL, src)
@@ -262,7 +266,7 @@ func (c designMediaClient) upload(ctx context.Context, file *multipart.FileHeade
 		return "", errDesignMedia
 	}
 	req.Header.Set("Content-Type", mimeType)
-	req.ContentLength = file.Size
+	req.ContentLength = size
 	resp, err := c.uploads.Do(req)
 	if err != nil {
 		return "", errDesignMedia

@@ -75,6 +75,9 @@ type TaskAdaptor struct {
 	// multipartContentType is the Content-Type, with its boundary, of a
 	// multipart submit body.
 	multipartContentType string
+	// Only the OpenDesign HappyWan multipart path needs a signed upload
+	// between the reservation and the actual task submission.
+	openDesignUpload bool
 }
 
 func New(plugin *pluginruntime.LoadedPlugin) *TaskAdaptor { return &TaskAdaptor{plugin: plugin} }
@@ -110,6 +113,16 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 						return service.TaskErrorWrapperLocal(fmt.Errorf("decoder must not return renderer"), "plugin_request_invalid", http.StatusBadRequest)
 					}
 					if body, present := resolved["requestBody"]; present {
+						if a.plugin.Meta.Key == "opendesign-happywan" && pinned.Protocol == "openai_video" &&
+							strings.TrimRight(info.ChannelBaseUrl, "/") == service.OpenDesignMediaOrigin && len(protocolContext.Files) > 0 {
+							prepared, err := a.prepareOpenDesignVideo(c, body)
+							if err != nil {
+								return service.TaskErrorWrapperLocal(err, "plugin_request_invalid", http.StatusBadRequest)
+							}
+							body = prepared
+							a.files = slices.Clone(protocolContext.Files)
+							a.openDesignUpload = true
+						}
 						c.Set("task_request", body)
 					}
 					if requestBodyText != nil {
@@ -294,6 +307,26 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	descriptor, err := a.buildSubmit(c, info)
 	if err != nil {
 		return nil, err
+	}
+	if a.openDesignUpload {
+		input, ok := descriptor.Body.(map[string]any)
+		if !ok || input == nil || descriptor.URL != service.OpenDesignVideoTasks || descriptor.Method != http.MethodPost {
+			return nil, errors.New("invalid OpenDesign media task")
+		}
+		form, err := common.ParseMultipartFormReusable(c)
+		if err != nil {
+			return nil, err
+		}
+		defer form.RemoveAll()
+		client, err := service.GetHttpClientWithProxySettings(info.ChannelSetting.Proxy, info.ChannelSetting)
+		if err != nil {
+			return nil, errors.New("OpenDesign media client is not available")
+		}
+		payload, err := service.OpenDesignVideoBody(c.Request.Context(), client, descriptor.Headers["Authorization"], input, form.File)
+		if err != nil {
+			return nil, err
+		}
+		return bytes.NewReader(payload), nil
 	}
 	if descriptor.BodyType == "multipart" {
 		var form *multipart.Form
@@ -1527,6 +1560,30 @@ func (a *TaskAdaptor) buildSubmit(c *gin.Context, info *relaycommon.RelayInfo) (
 	return a.submit, nil
 }
 
+// This is the HappyWan decoder's private request object, never the raw JSON.
+// File handles are reopened after billing. Only metadata survives validation.
+func (a *TaskAdaptor) prepareOpenDesignVideo(c *gin.Context, body any) (any, error) {
+	params, ok := body.(map[string]any)
+	if !ok || params == nil {
+		return nil, errors.New("invalid HappyWan request")
+	}
+	form, err := common.ParseMultipartFormReusable(c)
+	if err != nil {
+		return nil, errors.New("invalid HappyWan form")
+	}
+	defer form.RemoveAll()
+	if len(form.File) == 0 {
+		return nil, errors.New("missing HappyWan files")
+	}
+	seconds, err := service.OpenDesignVideoInputSeconds(c.Request.Context(), form.File)
+	if err != nil {
+		return nil, err
+	}
+	prepared := maps.Clone(params)
+	prepared["signedUploads"] = map[string]any{"videoSeconds": seconds}
+	return prepared, nil
+}
+
 func (a *TaskAdaptor) submitContext(c *gin.Context, info *relaycommon.RelayInfo) map[string]any {
 	routeRequest := pluginruntime.RouteRequestContext{
 		Params:      map[string]string{},
@@ -1576,7 +1633,9 @@ func (a *TaskAdaptor) submitContext(c *gin.Context, info *relaycommon.RelayInfo)
 				}
 			}
 			requestHeaders = ClientRequestHeaders(c.Request.Header)
-			if strings.Contains(c.GetHeader("Content-Type"), "multipart/form-data") {
+			if a.openDesignUpload {
+				files = slices.Clone(a.files)
+			} else if strings.Contains(c.GetHeader("Content-Type"), "multipart/form-data") {
 				if form, err := common.ParseMultipartFormReusable(c); err == nil {
 					defer form.RemoveAll()
 					for field, headers := range form.File {

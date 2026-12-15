@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strings"
 	"testing"
@@ -26,6 +27,76 @@ func designResponse(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}
 }
 
+func TestHappyWanSignedUploads(t *testing.T) {
+	var pngData, form bytes.Buffer
+	require.NoError(t, png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 2, 2))))
+	w := multipart.NewWriter(&form)
+	// The input arrives out of order. An upload must retain its declared role.
+	for _, field := range []string{"last_frame", "first_frame"} {
+		part, err := w.CreatePart(textproto.MIMEHeader{
+			"Content-Disposition": {fmt.Sprintf(`form-data; name="%s"; filename="image.png"`, field)},
+			"Content-Type":        {"image/png"},
+		})
+		require.NoError(t, err)
+		_, err = part.Write(pngData.Bytes())
+		require.NoError(t, err)
+	}
+	require.NoError(t, w.Close())
+	parsed, err := multipart.NewReader(&form, w.Boundary()).ReadForm(1024)
+	require.NoError(t, err)
+	defer parsed.RemoveAll()
+	seconds, err := OpenDesignVideoInputSeconds(t.Context(), parsed.File)
+	require.NoError(t, err)
+	assert.Zero(t, seconds)
+	for _, tc := range []struct {
+		name, target     string
+		commitCode, puts int
+	}{
+		{"ordered frames", "https://cdn.example/upload", 204, 2},
+		{"no cleartext storage", "http://cdn.example/upload", 204, 0},
+		{"stop on failed commit", "https://cdn.example/upload", 400, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var puts, uploads int
+			api := &http.Client{Transport: designTransport(func(r *http.Request) (*http.Response, error) {
+				assert.Equal(t, "POST", r.Method)
+				assert.Equal(t, "amr-link.open-design.ai", r.URL.Host)
+				assert.Equal(t, "Bearer mock-key", r.Header.Get("Authorization"))
+				defer r.Body.Close()
+				if r.URL.Path == "/api/v1/media/uploads" {
+					uploads++
+					return designResponse(201, fmt.Sprintf(`{"asset_id":"im%d","upload_url":"%s?sig=private"}`, uploads, tc.target)), nil
+				}
+				assert.Equal(t, fmt.Sprintf("/api/v1/media/uploads/im%d/commit", puts), r.URL.Path)
+				return designResponse(tc.commitCode, `{"error":"private"}`), nil
+			})}
+			store := &http.Client{Transport: designTransport(func(r *http.Request) (*http.Response, error) {
+				puts++
+				assert.Equal(t, http.MethodPut, r.Method)
+				assert.Empty(t, r.Header.Get("Authorization"))
+				assert.Empty(t, r.Header.Get("Cookie"))
+				assert.Equal(t, int64(pngData.Len()), r.ContentLength)
+				body, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				assert.Equal(t, pngData.Bytes(), body)
+				return designResponse(200, ""), nil
+			})}
+			c := designMediaClient{api: api, uploads: store, authorization: "Bearer mock-key"}
+			got, err := c.videoBody(t.Context(), map[string]any{"model": "happywan", "watermark": false}, parsed.File)
+			assert.Equal(t, tc.puts, puts)
+			if tc.puts != 2 {
+				require.ErrorIs(t, err, errDesignVideoUpload)
+				assert.NotContains(t, err.Error(), "private")
+				assert.Nil(t, got)
+				assert.Equal(t, 1, uploads)
+				return
+			}
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"model":"happywan","watermark":false,"images":[{"role":"first_frame","asset_id":"im1"},{"role":"last_frame","asset_id":"im2"}]}`, string(got))
+		})
+	}
+}
+
 func TestOpenDesignMediaEdits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var original, formBody bytes.Buffer
@@ -41,7 +112,7 @@ func TestOpenDesignMediaEdits(t *testing.T) {
 			require.NoError(t, err)
 		}
 		require.NoError(t, w.Close())
-		req, err := http.NewRequest("POST", openDesignOrigin+"/v1/images/edits", &formBody)
+		req, err := http.NewRequest("POST", OpenDesignMediaOrigin+"/v1/images/edits", &formBody)
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", w.FormDataContentType())
 		const credential = "Bearer studio-fixture"
@@ -120,7 +191,7 @@ func TestOpenDesignGenerationContracts(t *testing.T) {
 		{"invalid URL", `{"model":"seedream-5.5","prompt":"sky","size":"1.5K"}`, `{"status":"succeeded","assets":[{"url":"http://localhost/f.png"}]}`, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req, err := http.NewRequest("POST", openDesignOrigin+"/v1/images/generations", strings.NewReader(tc.body))
+			req, err := http.NewRequest("POST", OpenDesignMediaOrigin+"/v1/images/generations", strings.NewReader(tc.body))
 			require.NoError(t, err)
 			assert.True(t, IsOpenDesignSeedream(req.URL, OpenDesignSeedream))
 			assert.False(t, IsOpenDesignSeedream(req.URL, OpenDesignBanana))
