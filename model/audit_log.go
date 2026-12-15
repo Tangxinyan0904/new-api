@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/gin-gonic/gin"
+	chdriver "gorm.io/driver/clickhouse"
 	"gorm.io/gorm"
 )
 
@@ -69,6 +70,14 @@ func AccessTokenFingerprint(token string) string {
 	return fmt.Sprintf("%x", digest)
 }
 
+// Compose's optional ClickHouse 24.8 predates native JSON string binding.
+// Its experimental JSON parser also converts true/false to 1/0. Preserve
+// the encoded metadata intact, including arbitrary nested audit parameters.
+func legacyClickHouseAudit(db *gorm.DB) bool {
+	dialect, ok := db.Dialector.(*chdriver.Dialector)
+	return ok && strings.HasPrefix(dialect.Version, "24.8.")
+}
+
 // RecordAuditLog captures safe request metadata only; raw URLs, query strings,
 // credentials and response/request bodies must never enter this table.
 func RecordAuditLog(c *gin.Context, entry AuditLog) {
@@ -123,6 +132,25 @@ func RecordAuditLog(c *gin.Context, entry AuditLog) {
 			logger.LogError(ctx, common.LogText("audit log write failed (request_id=%s): %v", entry.RequestId, err))
 			return
 		}
+		if legacyClickHouseAudit(LOG_DB) {
+			// The native batch driver cannot insert JSON on 24.8. Bind values
+			// and construct the envelope server-side without interpolating SQL.
+			err = LOG_DB.Exec(`INSERT INTO audit_logs (
+				event_id, user_id, username, actor_role, created_at, category, action,
+				token_ref, auth_method, ip, user_agent, method, route, status, success,
+				request_id, content, other
+			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+				CAST(toJSONString(map('_audit_json', ?)) AS JSON)
+				SETTINGS allow_experimental_json_type=1`,
+				entry.EventId, entry.UserId, entry.Username, entry.ActorRole, entry.CreatedAt,
+				entry.Category, entry.Action, entry.TokenRef, entry.AuthMethod, entry.Ip,
+				entry.UserAgent, entry.Method, entry.Route, entry.Status, entry.Success,
+				entry.RequestId, entry.Content, string(encoded)).Error
+			if err != nil {
+				logger.LogError(ctx, common.LogText("audit log write failed (request_id=%s): %v", entry.RequestId, err))
+			}
+			return
+		}
 		// The ClickHouse GORM insert callback passes structs to the native
 		// driver without resolving their Valuer. Bind this column's JSON
 		// encoding while retaining AuditOther in the domain and API models.
@@ -138,7 +166,8 @@ func RecordAuditLog(c *gin.Context, entry AuditLog) {
 
 func GetAuditLogs(filter AuditLogFilter, start, limit, viewerRole int) ([]*AuditLog, int64, error) {
 	query := LOG_DB.Model(&AuditLog{})
-	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+	legacyJSON := common.UsingLogDatabase(common.DatabaseTypeClickHouse) && legacyClickHouseAudit(LOG_DB)
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) && !legacyJSON {
 		// Decode native JSON through database/sql as text for AuditOther.Scan.
 		// Preserve numeric metadata instead of returning quoted Int64 values.
 		query = query.WithContext(clickhouse.Context(query.Statement.Context, clickhouse.WithSettings(clickhouse.Settings{
@@ -179,6 +208,9 @@ func GetAuditLogs(filter AuditLogFilter, start, limit, viewerRole int) ([]*Audit
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
+	}
+	if legacyJSON {
+		query = query.Select("* EXCEPT (other), toJSONString(other) AS other")
 	}
 	logs := make([]*AuditLog, 0)
 	if err := query.Order("created_at DESC").Order("event_id DESC").Offset(start).Limit(limit).Find(&logs).Error; err != nil {
@@ -252,7 +284,11 @@ func MigrateAuditLogs() error {
 	if !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return LOG_DB.AutoMigrate(&AuditLog{})
 	}
-	return LOG_DB.Exec(`CREATE TABLE IF NOT EXISTS audit_logs (
+	db := LOG_DB
+	if legacyClickHouseAudit(db) {
+		db = db.WithContext(clickhouse.Context(db.Statement.Context, clickhouse.WithSettings(clickhouse.Settings{"allow_experimental_json_type": 1})))
+	}
+	return db.Exec(`CREATE TABLE IF NOT EXISTS audit_logs (
 		id Int64 DEFAULT 0, event_id String, user_id Int64, username String, actor_role Int32,
 		created_at Int64, category String, action String, token_ref String,
 		auth_method String, ip String, user_agent String, method String, route String,

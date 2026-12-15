@@ -919,6 +919,15 @@ func verifyAuditRoleStorage(t *testing.T) {
 	assert.Equal(t, common.RoleRootUser, visible[0].ActorRole)
 }
 
+// Every simulated startup opens a fresh pool. Release each one before
+// t.TempDir removes the SQLite file, including on Windows.
+func closeAuditPoolOnCleanup(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	pool, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, pool.Close()) })
+}
+
 func verifyAuditJSONStorage(t *testing.T) {
 	t.Helper()
 	columns, err := model.LOG_DB.Migrator().ColumnTypes(&model.AuditLog{})
@@ -934,6 +943,7 @@ func verifyAuditJSONStorage(t *testing.T) {
 	metadata := model.AuditOther{
 		Op: &model.AuditOperation{Action: "channel.update", Params: model.AuditFields{
 			"id": 42, "name": "渠道", "changed_fields": []string{}, "large_id": uint64(9007199254740993),
+			"note":  "Friend's rebate? 5% \\ 10%\n更新",
 			"extra": map[string]any{"attempts": 0, "permitted": false, "ratio": 1.25, "targets": []int{1, 2}},
 		}},
 		AdminInfo: &model.AuditAdminInfo{AdminID: 1},
@@ -986,6 +996,9 @@ func verifyAuditJSONStorage(t *testing.T) {
 	assert.JSONEq(t, `{}`, string(empty))
 	for range 2 {
 		require.NoError(t, model.InitLogDB())
+		if model.LOG_DB != model.DB {
+			closeAuditPoolOnCleanup(t, model.LOG_DB)
+		}
 	}
 	entries, total, err = model.GetAuditLogs(filter, 0, 20, common.RoleRootUser)
 	require.NoError(t, err)
@@ -998,7 +1011,9 @@ func verifyAuditJSONStorage(t *testing.T) {
 
 func TestAuditOtherDatabaseEncoding(t *testing.T) {
 	const payload = `{"op":{"action":"channel.update","params":{"id":9007199254740993,"nested":{"count":0,"enabled":false}}},"admin_info":{"admin_id":1,"admin_username":"root","admin_role":100,"auth_method":"session"},"audit_info":{"method":"PUT","route":"/api/channel/","path":"/api/channel/","status":200,"success":false},"root_info":{"generation":18446744073709551615}}`
-	for _, input := range []any{payload, []byte(payload)} {
+	legacy, err := common.Marshal(map[string]string{"_audit_json": payload})
+	require.NoError(t, err)
+	for _, input := range []any{payload, []byte(payload), legacy} {
 		var other model.AuditOther
 		require.NoError(t, other.Scan(input))
 		require.NotNil(t, other.Op)
@@ -1079,6 +1094,7 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 					}
 					for range 2 {
 						require.NoError(t, model.InitDB())
+						closeAuditPoolOnCleanup(t, model.DB)
 						require.NoError(t, model.InitLogDB())
 					}
 					if !upgrade {
@@ -1191,8 +1207,10 @@ func TestIndependentAuditLogStores(t *testing.T) {
 				}
 				t.Setenv("LOG_SQL_DSN", isolatedDSN)
 				t.Setenv("LOG_SQL_CLICKHOUSE_TTL_DAYS", "7")
-				require.NoError(t, model.InitLogDB())
-				require.NoError(t, model.InitLogDB())
+				for range 2 {
+					require.NoError(t, model.InitLogDB())
+					closeAuditPoolOnCleanup(t, model.LOG_DB)
+				}
 				if upgrade {
 					var old model.Log
 					require.NoError(t, model.LOG_DB.Where("request_id = ?", "legacy-split-request").Take(&old).Error)

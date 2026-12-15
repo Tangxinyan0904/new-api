@@ -84,12 +84,24 @@ func (other *AuditOther) Scan(value any) error {
 	default:
 		return fmt.Errorf("unsupported audit metadata database type %T", value)
 	}
-	var decoded AuditOther
+	// The 24.8 ClickHouse envelope can still be present after a server
+	// upgrade. Unwrap it before applying per-viewer visibility rules.
+	var stored struct {
+		AuditOther
+		LegacyJSON string `json:"_audit_json"`
+	}
 	if len(data) > 0 {
-		if err := common.Unmarshal(data, &decoded); err != nil {
+		if err := common.Unmarshal(data, &stored); err != nil {
 			return err
 		}
 	}
-	*other = decoded
+	if stored.LegacyJSON != "" {
+		var decoded AuditOther
+		if err := common.UnmarshalJsonStr(stored.LegacyJSON, &decoded); err != nil {
+			return err
+		}
+		stored.AuditOther = decoded
+	}
+	*other = stored.AuditOther
 	return nil
 }
