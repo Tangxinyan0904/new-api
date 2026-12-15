@@ -34,6 +34,8 @@ type TitledCardProps = {
   description?: ReactNode
   icon?: ReactNode
   action?: ReactNode
+  /** Keep a short status or date alongside the title on narrow screens. */
+  inlineAction?: boolean
   children?: ReactNode
   disableHoverEffect?: boolean
   className?: string
@@ -50,6 +52,7 @@ export function TitledCard({
   description,
   icon,
   action,
+  inlineAction,
   children,
   disableHoverEffect,
   className,
@@ -84,7 +87,14 @@ export function TitledCard({
           headerClassName
         )}
       >
-        <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
+        <div
+          className={cn(
+            'flex gap-3',
+            inlineAction
+              ? 'flex-wrap items-center justify-between'
+              : 'flex-col sm:flex-row sm:items-start sm:justify-between'
+          )}
+        >
           <div className='flex min-w-0 items-center gap-3'>
             {icon != null && (
               <IconBadge
@@ -122,7 +132,12 @@ export function TitledCard({
             </div>
           </div>
           {action != null && (
-            <div className='mt-2 w-full shrink-0 sm:mt-0 sm:w-auto'>
+            <div
+              className={cn(
+                'shrink-0',
+                !inlineAction && 'mt-2 w-full sm:mt-0 sm:w-auto'
+              )}
+            >
               {action}
             </div>
           )}

@@ -12,6 +12,7 @@ import (
 )
 
 const (
+	affiliatePaymentOrder           = "CASE WHEN complete_time > 0 THEN complete_time ELSE create_time END ASC, COALESCE(complete_nanos, 0) ASC, id ASC"
 	AffiliateTransferStatusPending  = "pending"
 	AffiliateTransferStatusApproved = "approved"
 	AffiliateTransferStatusRejected = "rejected"
@@ -67,6 +68,10 @@ type AffiliateRebateSummary struct {
 	TodayRequestCount int     `json:"today_request_count"`
 	RebateEnabled     bool    `json:"rebate_enabled"`
 	RebateRatePercent float64 `json:"rebate_rate_percent"`
+	StartsAt          int64   `json:"starts_at"`
+	EndsAt            int64   `json:"ends_at"`
+	InviteeCapQuota   int     `json:"invitee_cap_quota"`
+	Period            int     `json:"period"`
 	MinTransferQuota  int     `json:"min_transfer_quota"`
 	DailyRequestLimit int     `json:"daily_request_limit"`
 	RequireApproval   bool    `json:"require_approval"`
@@ -140,6 +145,12 @@ func addAffiliateQuota(left int, right int) (int, error) {
 }
 
 func creditedTopUpQuota(topUp TopUp) (int, error) {
+	if topUp.CreditedQuota != 0 {
+		if topUp.CreditedQuota < 0 || topUp.CreditedQuota > common.MaxWalletQuota {
+			return 0, ErrInvalidTopUpQuota
+		}
+		return topUp.CreditedQuota, nil
+	}
 	switch topUp.PaymentProvider {
 	case PaymentProviderCreem:
 		return affiliateQuotaFromDecimal(decimal.NewFromInt(topUp.Amount))
@@ -180,44 +191,30 @@ func getAffiliateRebateSummaryWithDB(tx *gorm.DB, userId int, settings operation
 		return nil, err
 	}
 
-	// Top-ups are grouped by the rate in effect when they completed so that
-	// rate changes only affect later top-ups.
-	totalRechargeQuota := 0
-	creditedByBasisPoints := make(map[int]int)
+	totalRechargeQuota, grossRechargeRebateQuota := 0, 0
+	ledger := affiliateLedger{timeline: timeline}
 	if len(invitedIds) > 0 {
 		var topUps []TopUp
-		if err := tx.Where("user_id IN ? AND status = ?", invitedIds, common.TopUpStatusSuccess).Find(&topUps).Error; err != nil {
+		if err := tx.Where("user_id IN ? AND status = ?", invitedIds, common.TopUpStatusSuccess).Order(affiliatePaymentOrder).Find(&topUps).Error; err != nil {
 			return nil, err
 		}
 		for _, topUp := range topUps {
-			creditedQuota, err := creditedTopUpQuota(topUp)
+			credited, err := creditedTopUpQuota(topUp)
 			if err != nil {
 				return nil, err
 			}
-			totalRechargeQuota, err = addAffiliateQuota(totalRechargeQuota, creditedQuota)
+			totalRechargeQuota, err = addAffiliateQuota(totalRechargeQuota, credited)
 			if err != nil {
 				return nil, err
 			}
-			basisPoints := timeline.basisPointsAt(topUpRebateTime(topUp))
-			if basisPoints <= 0 {
-				continue
-			}
-			creditedByBasisPoints[basisPoints], err = addAffiliateQuota(creditedByBasisPoints[basisPoints], creditedQuota)
+			rebate, _, err := ledger.accrue(topUp, credited)
 			if err != nil {
 				return nil, err
 			}
-		}
-	}
-
-	grossRechargeRebateQuota := 0
-	for basisPoints, creditedQuota := range creditedByBasisPoints {
-		bucketRebateQuota, err := affiliateRebateQuota(creditedQuota, basisPoints)
-		if err != nil {
-			return nil, err
-		}
-		grossRechargeRebateQuota, err = addAffiliateQuota(grossRechargeRebateQuota, bucketRebateQuota)
-		if err != nil {
-			return nil, err
+			grossRechargeRebateQuota, err = addAffiliateQuota(grossRechargeRebateQuota, rebate)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	var requestedRechargeRebateQuota int
@@ -233,12 +230,6 @@ func getAffiliateRebateSummaryWithDB(tx *gorm.DB, userId int, settings operation
 	rebateQuota := 0
 	if grossRechargeRebateQuota > requestedRechargeRebateQuota {
 		rebateQuota = grossRechargeRebateQuota - requestedRechargeRebateQuota
-	}
-	// A disabled rebate freezes the earned amount: it is neither shown nor
-	// transferable until the rebate is enabled again.
-	if !settings.RebateEnabled {
-		rebateQuota = 0
-		totalRechargeQuota = 0
 	}
 	pendingQuota, err := addAffiliateQuota(user.AffQuota, rebateQuota)
 	if err != nil {
@@ -270,6 +261,10 @@ func getAffiliateRebateSummaryWithDB(tx *gorm.DB, userId int, settings operation
 		TodayRequestCount:         int(todayCount),
 		RebateEnabled:             settings.RebateEnabled,
 		RebateRatePercent:         settings.RebateRatePercent,
+		StartsAt:                  settings.StartsAt,
+		EndsAt:                    settings.EndsAt,
+		InviteeCapQuota:           settings.InviteeCapQuota,
+		Period:                    max(1, settings.Period),
 		MinTransferQuota:          settings.MinTransferQuota,
 		DailyRequestLimit:         settings.DailyRequestLimit,
 		RequireApproval:           settings.RequireApproval,
@@ -446,8 +441,9 @@ func GetAffiliateTransferRequestDetail(requestId int) (*AffiliateTransferRequest
 		if err != nil {
 			return nil, err
 		}
+		ledger := affiliateLedger{timeline: timeline}
 		var topUps []TopUp
-		if err := DB.Where("user_id IN ? AND status = ? AND (complete_time = 0 OR complete_time <= ?)", invitedIds, common.TopUpStatusSuccess, item.CreatedAt).Order("complete_time asc, id asc").Find(&topUps).Error; err != nil {
+		if err := DB.Where("user_id IN ? AND status = ? AND (CASE WHEN complete_time > 0 THEN complete_time ELSE create_time END) <= ?", invitedIds, common.TopUpStatusSuccess, item.CreatedAt).Order(affiliatePaymentOrder).Find(&topUps).Error; err != nil {
 			return nil, err
 		}
 		for _, topUp := range topUps {
@@ -458,8 +454,7 @@ func GetAffiliateTransferRequestDetail(requestId int) (*AffiliateTransferRequest
 			if creditedQuota <= 0 {
 				continue
 			}
-			basisPoints := timeline.basisPointsAt(topUpRebateTime(topUp))
-			fullRebateQuota, err := affiliateRebateQuota(creditedQuota, basisPoints)
+			fullRebateQuota, basisPoints, err := ledger.accrue(topUp, creditedQuota)
 			if err != nil {
 				return nil, err
 			}

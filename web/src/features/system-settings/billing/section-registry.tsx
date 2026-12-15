@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { parseCurrencyDisplayType } from '@/lib/currency'
+import { quotaUnitsToDollars } from '@/lib/format'
 
 import { CheckinSettingsSection } from '../general/checkin-settings-section'
 import { PricingSection } from '../general/pricing-section'
@@ -84,7 +85,14 @@ const BILLING_SECTIONS = [
     titleKey: 'Invitation Rebate',
     build: (settings: BillingSettings) => (
       <AffiliateSettingsSection
+        key={settings['affiliate_setting.period']}
         defaultValues={{
+          starts_at: settings['affiliate_setting.starts_at'],
+          ends_at: settings['affiliate_setting.ends_at'],
+          period: settings['affiliate_setting.period'],
+          cap_amount: String(
+            quotaUnitsToDollars(settings['affiliate_setting.invitee_cap_quota'])
+          ),
           rebate_enabled: settings['affiliate_setting.rebate_enabled'],
           rebate_rate_percent:
             settings['affiliate_setting.rebate_rate_percent'],

@@ -155,6 +155,9 @@ func SetApiRouter(router *gin.Engine) {
 				// Check-in routes
 				selfRoute.GET("/checkin", controller.GetCheckinStatus)
 				selfRoute.GET("/wheel", controller.GetActivityWheel)
+				selfRoute.GET("/activities", controller.GetActivityCenter)
+				selfRoute.GET("/cashback", controller.GetUsageCashback)
+				selfRoute.POST("/cashback/claim", middleware.UserCriticalRateLimit("cashback-claim"), controller.ClaimUsageCashback)
 				selfRoute.POST("/wheel/draw", middleware.UserCriticalRateLimit("wheel-draw"), controller.DrawActivityWheel)
 				selfRoute.POST("/checkin", middleware.TurnstileCheck(), controller.DoCheckin)
 

@@ -572,6 +572,14 @@ func TestWalletAdmissionIgnoresStaleBalanceSnapshots(t *testing.T) {
 
 func TestWalletMinimumHoldsFundsPerRequestAndSettlesOnlyUsage(t *testing.T) {
 	truncate(t)
+	// The insufficient-token path reads the remaining quota by key. Use
+	// the same SQLite column quoting as a server with a shared log DB.
+	t.Setenv("LOG_SQL_DSN", "")
+	previousMaster := common.IsMasterNode
+	common.IsMasterNode = false
+	t.Cleanup(func() { common.IsMasterNode = previousMaster })
+	require.NoError(t, model.InitLogDB())
+	enableCashbackForSettlement(t)
 	settings := operation_setting.GetQuotaSetting()
 	original, unit := *settings, common.QuotaPerUnit
 	t.Cleanup(func() { *settings, common.QuotaPerUnit = original, unit })
@@ -624,6 +632,23 @@ func TestWalletMinimumHoldsFundsPerRequestAndSettlesOnlyUsage(t *testing.T) {
 	third.Billing.Refund(ctx)
 	require.NoError(t, third.Billing.Settle(0))
 	check(170, -50)
+	days, err := model.ListUsageCashback(uid)
+	require.NoError(t, err)
+	require.Len(t, days, 1)
+	assert.Equal(t, 130, days[0].UsageQuota, "count the net settled cost once, never a wallet hold or a refund")
+	assert.Equal(t, 13, days[0].RewardQuota)
+}
+
+func enableCashbackForSettlement(t *testing.T) {
+	t.Helper()
+	require.NoError(t, model.DB.AutoMigrate(&model.UsageCashbackDay{}))
+	saved, err := common.Marshal(operation_setting.GetUsageCashbackConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		assert.NoError(t, operation_setting.LoadUsageCashbackConfig(string(saved)))
+		assert.NoError(t, model.DB.Where("user_id > 0").Delete(&model.UsageCashbackDay{}).Error)
+	})
+	require.NoError(t, operation_setting.LoadUsageCashbackConfig(`{"enabled":true,"rate_percent":10}`))
 }
 
 func TestRealtimeUsageIsCoveredByWalletMinimumUntilSessionEnds(t *testing.T) {

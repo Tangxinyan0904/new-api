@@ -333,6 +333,7 @@ func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {
 			truncate(t)
 
 			const userID, tokenID, channelID = 41, 41, 141
+			enableCashbackForSettlement(t)
 			const initialQuota, preConsumedQuota = 10_000, 5_000
 			const tokenRemain = 8_000
 			seedUser(t, userID, initialQuota)
@@ -376,6 +377,14 @@ func TestUpdateBatchTasksSettlesTieredUsageForTerminalStates(t *testing.T) {
 			require.NoError(t, model.DB.First(&persisted, task.ID).Error)
 			assert.Equal(t, testCase.status, persisted.Status)
 			assert.Equal(t, testCase.actualQuota, persisted.Quota)
+			days, err := model.ListUsageCashback(userID)
+			require.NoError(t, err)
+			if testCase.actualQuota == 0 {
+				assert.Empty(t, days)
+			} else {
+				require.Len(t, days, 1)
+				assert.Equal(t, testCase.actualQuota, days[0].UsageQuota)
+			}
 			var persistedData map[string]any
 			require.NoError(t, common.Unmarshal(persisted.Data, &persistedData))
 			assert.Equal(t, "must-be-preserved", persistedData["provider_payload"])

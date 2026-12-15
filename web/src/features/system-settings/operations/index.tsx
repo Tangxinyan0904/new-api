@@ -28,6 +28,8 @@ import {
 
 const defaultOperationsSettings: OperationsSettings = {
   activity_wheel: '{"enabled":false,"prizes":[]}',
+  activity_usage_cashback:
+    '{"enabled":false,"starts_at":0,"ends_at":0,"rate_percent":0,"daily_cap_quota":0}',
   'ticket_setting.admin_email': '',
   SupportWebhookConfigured: false,
   DefaultCollapseSidebar: false,

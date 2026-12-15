@@ -11,7 +11,6 @@ import { useState, useEffect, useCallback } from 'react'
 import { toast } from 'sonner'
 
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { getSelf } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   getServerMessage,
@@ -24,6 +23,7 @@ import {
   getAffiliateRebateSummary,
 } from '../api'
 import { generateAffiliateLink, markAffiliateTransferSubmitted } from '../lib'
+import { refreshBalance } from '../lib/refresh-balance'
 import type { AffiliateRebateSummary } from '../types'
 
 export function useAffiliate() {
@@ -93,7 +93,7 @@ export function useAffiliate() {
               ? i18next.t('Transferred to your balance')
               : i18next.t('Transfer request submitted'))
         )
-        void Promise.allSettled([getSelf(), refreshAffiliateData()])
+        void Promise.allSettled([refreshBalance(), refreshAffiliateData()])
         return true
       }
 

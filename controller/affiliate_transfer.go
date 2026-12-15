@@ -17,7 +17,10 @@ func GetAffiliateRebateSummary(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, summary)
+	common.ApiSuccess(c, struct {
+		*model.AffiliateRebateSummary
+		PaymentComplianceConfirmed bool `json:"payment_compliance_confirmed"`
+	}{summary, operation_setting.IsPaymentComplianceConfirmed()})
 }
 
 func CreateAffiliateTransferRequest(c *gin.Context) {
@@ -42,6 +45,11 @@ func CreateAffiliateTransferRequest(c *gin.Context) {
 }
 
 type affiliateOptionsUpdateRequest struct {
+	StartsAt          *int64   `json:"starts_at"`
+	EndsAt            *int64   `json:"ends_at"`
+	InviteeCapQuota   *int     `json:"invitee_cap_quota"`
+	Period            *int     `json:"period"`
+	StartNewPeriod    bool     `json:"start_new_period"`
 	RebateEnabled     *bool    `json:"rebate_enabled"`
 	RebateRatePercent *float64 `json:"rebate_rate_percent"`
 	MinTransferQuota  *int     `json:"min_transfer_quota"`
@@ -71,8 +79,24 @@ func UpdateAffiliateOptions(c *gin.Context) {
 		common.ApiErrorT(c, "Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")
 		return
 	}
+	current := operation_setting.GetAffiliateSetting()
+	if request.Period != nil && *request.Period != current.Period || request.StartNewPeriod && request.Period == nil {
+		common.ApiErrorT(c, "The invitation period has changed. Refresh the page and try again.")
+		return
+	}
+	if request.StartsAt != nil {
+		current.StartsAt = *request.StartsAt
+	}
+	if request.EndsAt != nil {
+		current.EndsAt = *request.EndsAt
+	}
+	if request.InviteeCapQuota != nil {
+		current.InviteeCapQuota = *request.InviteeCapQuota
+	}
 	update := model.AffiliateOptionsUpdate{
+		StartNewPeriod: request.StartNewPeriod,
 		Setting: operation_setting.AffiliateSetting{
+			StartsAt: current.StartsAt, EndsAt: current.EndsAt, InviteeCapQuota: current.InviteeCapQuota, Period: current.Period,
 			RebateEnabled:     *request.RebateEnabled,
 			RebateRatePercent: *request.RebateRatePercent,
 			MinTransferQuota:  *request.MinTransferQuota,
@@ -84,10 +108,18 @@ func UpdateAffiliateOptions(c *gin.Context) {
 		QuotaForInvitee: *request.QuotaForInvitee,
 	}
 	if err := model.UpdateAffiliateOptions(update, c.GetInt("id")); err != nil {
-		common.ApiErrorMsg(c, err.Error())
+		common.ApiError(c, err)
 		return
 	}
-	recordManageAudit(c, "affiliate.settings.update", map[string]any{
+	action, period := "affiliate.settings.update", max(1, current.Period)
+	if request.StartNewPeriod {
+		action = "affiliate.period.start"
+		period++
+	}
+	recordManageAudit(c, action, map[string]any{
+		"period":    period,
+		"starts_at": current.StartsAt, "ends_at": current.EndsAt, "invitee_cap_quota": current.InviteeCapQuota,
+		"start_new_period":    request.StartNewPeriod,
 		"rebate_enabled":      update.Setting.RebateEnabled,
 		"rebate_rate_percent": update.Setting.RebateRatePercent,
 		"min_transfer_quota":  update.Setting.MinTransferQuota,

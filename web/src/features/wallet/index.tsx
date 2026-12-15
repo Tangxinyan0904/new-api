@@ -23,14 +23,10 @@ import { SectionPageLayout } from '@/components/layout'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
-import { DEFAULT_CURRENCY_CONFIG } from '@/stores/system-config-store'
 
-import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
-import { TransferDialog } from './components/dialogs/transfer-dialog'
-import { TransferHistoryDialog } from './components/dialogs/transfer-history-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
 import { SpecialRatioRulesCard } from './components/special-ratio-rules-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
@@ -39,7 +35,6 @@ import { DEFAULT_DISCOUNT_RATE, PAYMENT_TYPES } from './constants'
 import {
   useTopupInfo,
   usePayment,
-  useAffiliate,
   useRedemption,
   useCreemPayment,
   useWaffoPayment,
@@ -76,8 +71,6 @@ export function Wallet(props: WalletProps) {
   >(null)
   const [paymentLoading, setPaymentLoading] = useState<string | null>(null)
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
-  const [transferDialogOpen, setTransferDialogOpen] = useState(false)
-  const [transferHistoryOpen, setTransferHistoryOpen] = useState(false)
   const [billingDialogOpen, setBillingDialogOpen] = useState(false)
   const [redemptionCode, setRedemptionCode] = useState('')
   const [creemDialogOpen, setCreemDialogOpen] = useState(false)
@@ -89,10 +82,6 @@ export function Wallet(props: WalletProps) {
   const { status } = useStatus()
   const { currency } = useSystemConfig()
   const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
-  const minimumTransferQuota =
-    currency?.quotaPerUnit && currency.quotaPerUnit > 0
-      ? currency.quotaPerUnit
-      : DEFAULT_CURRENCY_CONFIG.quotaPerUnit
 
   // Calculate effective exchange rate - when display type is USD, use rate of 1
   const effectiveUsdExchangeRate = useMemo(() => {
@@ -107,15 +96,6 @@ export function Wallet(props: WalletProps) {
     calculatePaymentAmount,
     processPayment,
   } = usePayment()
-  const {
-    affiliateLink,
-    loading: affiliateLoading,
-    refreshing: affiliateRefreshing,
-    rebateSummary,
-    refetch: refreshAffiliateData,
-    transferQuota,
-    transferring,
-  } = useAffiliate()
   const { redeeming, redeemCode } = useRedemption()
   const { processing: creemProcessing, processCreemPayment } = useCreemPayment()
   const { processing: waffoProcessing, processWaffoPayment } = useWaffoPayment()
@@ -235,15 +215,6 @@ export function Wallet(props: WalletProps) {
     }
   }
 
-  // Handle transfer
-  const handleTransfer = async () => {
-    const success = await transferQuota()
-    if (success) {
-      await fetchUser()
-    }
-    return success
-  }
-
   // Handle Creem product selection
   const handleCreemProductSelect = (product: CreemProduct) => {
     setSelectedCreemProduct(product)
@@ -354,24 +325,6 @@ export function Wallet(props: WalletProps) {
                 onAvailabilityChange={setShowSpecialRatioPanel}
               />
             </div>
-
-            <AffiliateRewardsCard
-              user={user}
-              affiliateLink={affiliateLink}
-              rebateSummary={rebateSummary}
-              minimumTransferQuota={
-                rebateSummary?.min_transfer_quota ?? minimumTransferQuota
-              }
-              onRefresh={refreshAffiliateData}
-              onTransfer={() => setTransferDialogOpen(true)}
-              onOpenTransferHistory={() => setTransferHistoryOpen(true)}
-              complianceConfirmed={
-                topupInfo?.payment_compliance_confirmed !== false
-              }
-              loading={affiliateLoading}
-              refreshing={affiliateRefreshing}
-              transferring={transferring}
-            />
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>
@@ -387,22 +340,6 @@ export function Wallet(props: WalletProps) {
         processing={processing || waffoProcessing || pancakeProcessing}
         discountRate={getDiscountRate()}
         usdExchangeRate={effectiveUsdExchangeRate}
-      />
-
-      <TransferDialog
-        open={transferDialogOpen}
-        onOpenChange={setTransferDialogOpen}
-        onConfirm={handleTransfer}
-        availableQuota={
-          rebateSummary?.total_pending_quota ?? user?.aff_quota ?? 0
-        }
-        requireApproval={rebateSummary?.require_approval ?? true}
-        transferring={transferring}
-      />
-
-      <TransferHistoryDialog
-        open={transferHistoryOpen}
-        onOpenChange={setTransferHistoryOpen}
       />
 
       <BillingHistoryDialog

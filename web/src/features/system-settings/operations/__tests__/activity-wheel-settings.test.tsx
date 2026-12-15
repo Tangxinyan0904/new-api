@@ -50,6 +50,27 @@ function renderSettings(prizes: { amount_usd: number; weight: number }[] = []) {
 
 afterEach(() => vi.restoreAllMocks())
 
+it('rejects an inverted window and saves Beijing dates as absolute timestamps', async () => {
+  const { put, form } = renderSettings()
+  const start = screen.getByLabelText('Activity starts (UTC+8)')
+  const end = screen.getByLabelText('Activity ends (UTC+8)')
+  fireEvent.change(start, { target: { value: '2026-12-10T08:00' } })
+  fireEvent.change(end, { target: { value: '2026-12-10T07:59' } })
+  fireEvent.submit(form)
+  expect(
+    await screen.findByText(
+      'The activity end time must be later than its start time.'
+    )
+  ).toBeVisible()
+  expect(put).not.toHaveBeenCalled()
+  fireEvent.change(end, { target: { value: '2026-12-11T08:00' } })
+  fireEvent.submit(form)
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  const saved = JSON.parse((put.mock.calls[0][1] as { value: string }).value)
+  expect(saved.starts_at).toBe(Date.UTC(2026, 11, 10) / 1000)
+  expect(saved.ends_at).toBe(Date.UTC(2026, 11, 11) / 1000)
+})
+
 it('saves the complete enabled pool with its weights, including a zero-dollar prize', async () => {
   const user = userEvent.setup()
   const { put, form } = renderSettings([{ amount_usd: 0.5, weight: 3 }])

@@ -59,6 +59,11 @@ func (s *BillingSession) Settle(actualQuota int) error {
 			return err
 		}
 		s.fundingSettled = true
+		// Task reservations can be revised or refunded after submission.
+		// They count only when a successful final result is settled.
+		if s.funding.Source() == BillingSourceWallet && s.relayInfo.TaskRelayInfo == nil {
+			model.RecordUsageCashback(s.relayInfo.UserId, actualQuota)
+		}
 	}
 	// 2) 调整令牌额度
 	var tokenErr error

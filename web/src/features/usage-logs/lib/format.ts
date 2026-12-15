@@ -577,6 +577,9 @@ const AUDIT_TEMPLATES: Record<string, string> = {
     'Rebate transfer of {{amount}} credited automatically',
   'affiliate.settings.update':
     'Updated invitation rebate settings: rebate {{rebate_enabled}}, rate {{rebate_rate_percent}}%',
+  'affiliate.period.start':
+    'Started invitation period {{period}} and reset per-friend rebate caps',
+  'activity.cashback.claim': 'Claimed {{amount}} in usage cashback',
   // Prefill groups
   'prefill_group.create': 'Created a prefill group',
   'prefill_group.update': 'Updated a prefill group',
@@ -677,7 +680,8 @@ export function renderAuditContent(
   }
   const params = { ...op.params } as Record<string, unknown>
   if (
-    (op.action === 'affiliate.transfer.approved_for_user' ||
+    (op.action === 'activity.cashback.claim' ||
+      op.action === 'affiliate.transfer.approved_for_user' ||
       op.action === 'affiliate.transfer.auto_approved') &&
     typeof params.quota === 'number' &&
     Number.isFinite(params.quota)

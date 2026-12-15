@@ -23,9 +23,12 @@ const (
 )
 
 type AffiliateSetting struct {
-	// RebateEnabled controls whether new top-ups earn a recharge rebate and
-	// whether already earned recharge rebate is visible and withdrawable.
-	RebateEnabled bool `json:"rebate_enabled"`
+	// Only new recharge rewards depend on the activity window.
+	RebateEnabled   bool  `json:"rebate_enabled"`
+	StartsAt        int64 `json:"starts_at"`
+	EndsAt          int64 `json:"ends_at"`
+	InviteeCapQuota int   `json:"invitee_cap_quota"`
+	Period          int   `json:"period"`
 	// RebateRatePercent applies to top-ups completed after it is saved.
 	RebateRatePercent float64 `json:"rebate_rate_percent"`
 	// MinTransferQuota is the smallest transferable amount; 0 means any
@@ -53,11 +56,19 @@ func init() {
 
 // GetAffiliateSetting returns a snapshot of the current invitation rebate settings.
 func GetAffiliateSetting() AffiliateSetting {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
 	return affiliateSetting
 }
 
 // ValidateAffiliateSetting checks administrator input before it is persisted.
 func ValidateAffiliateSetting(setting AffiliateSetting) error {
+	if err := ValidateActivityWindow(setting.StartsAt, setting.EndsAt); err != nil {
+		return err
+	}
+	if setting.InviteeCapQuota < 0 || setting.InviteeCapQuota > common.MaxWalletQuota || setting.Period < 0 {
+		return common.NewMessage("Invalid invitation reward limit or period.")
+	}
 	if _, err := AffiliateRebateBasisPoints(setting.RebateRatePercent); err != nil {
 		return err
 	}

@@ -33,8 +33,10 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { activityWindowValid } from '@/features/activities/schedule'
 import { toIntlLocale } from '@/i18n/languages'
 
+import { ActivityTimeFields } from '../components/activity-fields'
 import {
   SettingsForm,
   SettingsSwitchField,
@@ -52,6 +54,8 @@ const precisionError =
 
 const storedWheel = z.object({
   enabled: z.boolean(),
+  starts_at: z.number().int().nonnegative().default(0),
+  ends_at: z.number().int().nonnegative().default(0),
   prizes: z.array(z.object({ amount_usd: z.number(), weight: z.number() })),
 })
 
@@ -60,6 +64,8 @@ function readWheel(value: string) {
     const parsed = storedWheel.parse(JSON.parse(value))
     return {
       enabled: parsed.enabled,
+      starts_at: parsed.starts_at,
+      ends_at: parsed.ends_at,
       prizes: parsed.prizes.map((prize) => ({
         amount_usd: String(prize.amount_usd),
         weight: String(prize.weight),
@@ -93,6 +99,8 @@ function WheelPrizeForm(props: {
   const schema = z
     .object({
       enabled: z.boolean(),
+      starts_at: z.number().int().nonnegative(),
+      ends_at: z.number().int().nonnegative(),
       prizes: z
         .array(
           z.object({
@@ -111,6 +119,10 @@ function WheelPrizeForm(props: {
           })
         )
         .max(32, t(poolError)),
+    })
+    .refine(activityWindowValid, {
+      message: t('The activity end time must be later than its start time.'),
+      path: ['ends_at'],
     })
     .refine((value) => !value.enabled || value.prizes.length > 0, {
       message: t(poolError),
@@ -145,6 +157,8 @@ function WheelPrizeForm(props: {
         key: 'activity_wheel',
         value: JSON.stringify({
           enabled: values.enabled,
+          starts_at: values.starts_at || undefined,
+          ends_at: values.ends_at || undefined,
           prizes: values.prizes.map((prize) => ({
             amount_usd: Number(prize.amount_usd),
             weight: Number(prize.weight),
@@ -154,6 +168,7 @@ function WheelPrizeForm(props: {
       {
         onSuccess: () => {
           void client.invalidateQueries({ queryKey: ['activity-wheel'] })
+          void client.invalidateQueries({ queryKey: ['activity-center'] })
         },
       }
     )
@@ -182,6 +197,7 @@ function WheelPrizeForm(props: {
             </FormItem>
           )}
         />
+        <ActivityTimeFields disabled={updateOption.isPending} />
         <div className='space-y-3'>
           {prizes.fields.map((prize, index) => (
             <fieldset

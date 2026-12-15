@@ -29,7 +29,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
-import { formatQuota } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber, formatQuota } from '@/lib/format'
 
 import { getAffiliateTransferActionState } from '../lib/affiliate'
 import type { AffiliateRebateSummary, UserWalletData } from '../types'
@@ -61,7 +62,8 @@ export function AffiliateRewardsCard({
   refreshing,
   transferring,
 }: AffiliateRewardsCardProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [promotionText, setPromotionText] = useState<string | null>(null)
 
   if (loading) {
@@ -95,18 +97,12 @@ export function AffiliateRewardsCard({
   const totalPending = rebateSummary?.total_pending_quota ?? inviteReward
   const pendingRequest = Boolean(rebateSummary?.pending_request)
   const submittedToday = rebateSummary?.submitted_today ?? false
-  const rebateEnabled = rebateSummary?.rebate_enabled ?? true
   const requireApproval = rebateSummary?.require_approval ?? true
   const dailyRequestLimit = rebateSummary?.daily_request_limit ?? 0
   const dailyLimitReached =
     submittedToday && !pendingRequest && dailyRequestLimit > 0
   const programDescription = [
-    rebateEnabled
-      ? t(
-          'Invitation rewards and {{rate}}% recharge rebates are tracked separately.',
-          { rate: rebateSummary?.rebate_rate_percent ?? 5 }
-        )
-      : t('Invitation rewards can be transferred to your balance.'),
+    t('Invitation rewards can be transferred to your balance.'),
     requireApproval
       ? t('Transfer requests require admin approval.')
       : t('Transfers are credited to your balance immediately.'),
@@ -204,28 +200,16 @@ export function AffiliateRewardsCard({
           </div>
         </div>
 
-        <div
-          className={
-            rebateEnabled
-              ? 'grid grid-cols-2 gap-2 text-center sm:grid-cols-4'
-              : 'grid grid-cols-2 gap-2 text-center'
-          }
-        >
-          {(rebateEnabled
-            ? [
-                [t('Invitation Reward'), formatQuota(inviteReward)],
-                [t('Recharge Rebate'), formatQuota(rechargeRebate)],
-                [
-                  t('Invited Recharge'),
-                  formatQuota(rebateSummary?.total_invited_recharge_quota ?? 0),
-                ],
-                [t('Pending'), formatQuota(totalPending)],
-              ]
-            : [
-                [t('Invitation Reward'), formatQuota(inviteReward)],
-                [t('Pending'), formatQuota(totalPending)],
-              ]
-          ).map(([label, value]) => (
+        <div className='grid grid-cols-2 gap-2 text-center sm:grid-cols-4'>
+          {[
+            [t('Invitation Reward'), formatQuota(inviteReward)],
+            [t('Recharge Rebate'), formatQuota(rechargeRebate)],
+            [
+              t('Invited Recharge'),
+              formatQuota(rebateSummary?.total_invited_recharge_quota ?? 0),
+            ],
+            [t('Pending'), formatQuota(totalPending)],
+          ].map(([label, value]) => (
             <div
               key={label}
               className='bg-background/60 rounded-md border px-2 py-2'
@@ -298,7 +282,10 @@ export function AffiliateRewardsCard({
                 {t('Invited Users')}
               </span>
               <span className='text-xs font-medium tabular-nums'>
-                {rebateSummary?.invited_count ?? user?.aff_count ?? 0}
+                {formatNumber(
+                  rebateSummary?.invited_count ?? user?.aff_count ?? 0,
+                  locale
+                )}
               </span>
             </div>
             <div className='flex flex-wrap items-center gap-1.5'>
@@ -312,7 +299,7 @@ export function AffiliateRewardsCard({
               ))}
               {invitedUsers.length > 6 ? (
                 <StatusBadge
-                  label={`+${invitedUsers.length - 6}`}
+                  label={`+${formatNumber(invitedUsers.length - 6, locale)}`}
                   variant='neutral'
                   copyable={false}
                 />

@@ -36,6 +36,9 @@ import { Route as RankingsIndexRouteImport } from './routes/rankings/index'
 import { Route as SetupIndexRouteImport } from './routes/setup/index'
 import { Route as authUserResetRouteImport } from './routes/(auth)/user/reset'
 import { Route as AuthenticatedActivitiesIndexRouteImport } from './routes/_authenticated/activities/index'
+import { Route as AuthenticatedActivitiesCashbackRouteImport } from './routes/_authenticated/activities/cashback'
+import { Route as AuthenticatedActivitiesInviteRouteImport } from './routes/_authenticated/activities/invite'
+import { Route as AuthenticatedActivitiesWheelRouteImport } from './routes/_authenticated/activities/wheel'
 import { Route as AuthenticatedChannelCostsIndexRouteImport } from './routes/_authenticated/channel-costs/index'
 import { Route as AuthenticatedChannelStatusIndexRouteImport } from './routes/_authenticated/channel-status/index'
 import { Route as AuthenticatedChannelsIndexRouteImport } from './routes/_authenticated/channels/index'
@@ -221,6 +224,24 @@ const AuthenticatedActivitiesIndexRoute =
   AuthenticatedActivitiesIndexRouteImport.update({
     id: '/activities/',
     path: '/activities/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedActivitiesCashbackRoute =
+  AuthenticatedActivitiesCashbackRouteImport.update({
+    id: '/activities/cashback',
+    path: '/activities/cashback',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedActivitiesInviteRoute =
+  AuthenticatedActivitiesInviteRouteImport.update({
+    id: '/activities/invite',
+    path: '/activities/invite',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedActivitiesWheelRoute =
+  AuthenticatedActivitiesWheelRouteImport.update({
+    id: '/activities/wheel',
+    path: '/activities/wheel',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedChannelCostsIndexRoute =
@@ -551,6 +572,9 @@ export interface FileRoutesByFullPath {
   '/rankings/': typeof RankingsIndexRoute
   '/setup/': typeof SetupIndexRoute
   '/user/reset': typeof authUserResetRoute
+  '/activities/cashback': typeof AuthenticatedActivitiesCashbackRoute
+  '/activities/invite': typeof AuthenticatedActivitiesInviteRoute
+  '/activities/wheel': typeof AuthenticatedActivitiesWheelRoute
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
@@ -628,6 +652,9 @@ export interface FileRoutesByTo {
   '/rankings': typeof RankingsIndexRoute
   '/setup': typeof SetupIndexRoute
   '/user/reset': typeof authUserResetRoute
+  '/activities/cashback': typeof AuthenticatedActivitiesCashbackRoute
+  '/activities/invite': typeof AuthenticatedActivitiesInviteRoute
+  '/activities/wheel': typeof AuthenticatedActivitiesWheelRoute
   '/chat/$chatId': typeof AuthenticatedChatChatIdRoute
   '/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
@@ -709,6 +736,9 @@ export interface FileRoutesById {
   '/rankings/': typeof RankingsIndexRoute
   '/setup/': typeof SetupIndexRoute
   '/(auth)/user/reset': typeof authUserResetRoute
+  '/_authenticated/activities/cashback': typeof AuthenticatedActivitiesCashbackRoute
+  '/_authenticated/activities/invite': typeof AuthenticatedActivitiesInviteRoute
+  '/_authenticated/activities/wheel': typeof AuthenticatedActivitiesWheelRoute
   '/_authenticated/chat/$chatId': typeof AuthenticatedChatChatIdRoute
   '/_authenticated/dashboard/$section': typeof AuthenticatedDashboardSectionRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
@@ -789,6 +819,9 @@ export interface FileRouteTypes {
     | '/rankings/'
     | '/setup/'
     | '/user/reset'
+    | '/activities/cashback'
+    | '/activities/invite'
+    | '/activities/wheel'
     | '/chat/$chatId'
     | '/dashboard/$section'
     | '/errors/$error'
@@ -866,6 +899,9 @@ export interface FileRouteTypes {
     | '/rankings'
     | '/setup'
     | '/user/reset'
+    | '/activities/cashback'
+    | '/activities/invite'
+    | '/activities/wheel'
     | '/chat/$chatId'
     | '/dashboard/$section'
     | '/errors/$error'
@@ -946,6 +982,9 @@ export interface FileRouteTypes {
     | '/rankings/'
     | '/setup/'
     | '/(auth)/user/reset'
+    | '/_authenticated/activities/cashback'
+    | '/_authenticated/activities/invite'
+    | '/_authenticated/activities/wheel'
     | '/_authenticated/chat/$chatId'
     | '/_authenticated/dashboard/$section'
     | '/_authenticated/errors/$error'
@@ -1209,6 +1248,27 @@ declare module '@tanstack/react-router' {
       path: '/activities'
       fullPath: '/activities/'
       preLoaderRoute: typeof AuthenticatedActivitiesIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/activities/cashback': {
+      id: '/_authenticated/activities/cashback'
+      path: '/activities/cashback'
+      fullPath: '/activities/cashback'
+      preLoaderRoute: typeof AuthenticatedActivitiesCashbackRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/activities/invite': {
+      id: '/_authenticated/activities/invite'
+      path: '/activities/invite'
+      fullPath: '/activities/invite'
+      preLoaderRoute: typeof AuthenticatedActivitiesInviteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/activities/wheel': {
+      id: '/_authenticated/activities/wheel'
+      path: '/activities/wheel'
+      fullPath: '/activities/wheel'
+      preLoaderRoute: typeof AuthenticatedActivitiesWheelRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/channel-costs/': {
@@ -1663,6 +1723,9 @@ const AuthenticatedSystemSettingsRouteRouteWithChildren =
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedSystemSettingsRouteRoute: typeof AuthenticatedSystemSettingsRouteRouteWithChildren
   AuthenticatedChat2linkRoute: typeof AuthenticatedChat2linkRoute
+  AuthenticatedActivitiesCashbackRoute: typeof AuthenticatedActivitiesCashbackRoute
+  AuthenticatedActivitiesInviteRoute: typeof AuthenticatedActivitiesInviteRoute
+  AuthenticatedActivitiesWheelRoute: typeof AuthenticatedActivitiesWheelRoute
   AuthenticatedChatChatIdRoute: typeof AuthenticatedChatChatIdRoute
   AuthenticatedDashboardSectionRoute: typeof AuthenticatedDashboardSectionRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
@@ -1703,6 +1766,9 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSystemSettingsRouteRoute:
     AuthenticatedSystemSettingsRouteRouteWithChildren,
   AuthenticatedChat2linkRoute: AuthenticatedChat2linkRoute,
+  AuthenticatedActivitiesCashbackRoute: AuthenticatedActivitiesCashbackRoute,
+  AuthenticatedActivitiesInviteRoute: AuthenticatedActivitiesInviteRoute,
+  AuthenticatedActivitiesWheelRoute: AuthenticatedActivitiesWheelRoute,
   AuthenticatedChatChatIdRoute: AuthenticatedChatChatIdRoute,
   AuthenticatedDashboardSectionRoute: AuthenticatedDashboardSectionRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,

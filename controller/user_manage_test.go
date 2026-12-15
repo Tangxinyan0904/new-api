@@ -423,6 +423,41 @@ func TestAdminUserListShowsGrantedSpinsIndependentlyOfWallet(t *testing.T) {
 	assert.Equal(t, batch.Data.RequestID, state.Data.History[0].RequestID)
 }
 
+func TestCashbackClaimRecordsOnlyOneCreditAndAudit(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.UsageCashbackDay{}))
+	user := model.User{Username: "usage-bonus", AffCode: "usage-bonus", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: 20}
+	require.NoError(t, db.Create(&user).Error)
+	day := model.ActivityDayStart(common.GetTimestamp()) - model.ActivityDaySeconds
+	require.NoError(t, db.Create(&model.UsageCashbackDay{UserID: user.Id, DayStart: day, UsageQuota: 9000, RateBasisPoints: 550, DailyCapQuota: 400}).Error)
+	for _, expected := range []bool{true, false} {
+		response := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(response)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/user/cashback/claim", strings.NewReader(fmt.Sprintf(`{"day_start":%d}`, day)))
+		c.Set("id", user.Id)
+		c.Set("role", user.Role)
+		ClaimUsageCashback(c)
+		var payload struct {
+			Success bool
+			Data    model.UsageCashbackDay
+		}
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
+		require.Equal(t, expected, payload.Success)
+		if expected {
+			assert.Equal(t, 400, payload.Data.RewardQuota)
+			assert.Positive(t, payload.Data.ClaimedAt)
+		}
+	}
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 420, user.Quota)
+	var entries []model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("user_id = ? AND action = ?", user.Id, "activity.cashback.claim").Find(&entries).Error)
+	require.Len(t, entries, 1)
+	assert.Contains(t, entries[0].Content, "in usage cashback")
+	require.NotNil(t, entries[0].Other.Op)
+	assert.Equal(t, "400", auditParamJSON(t, entries[0].Other.Op.Params["quota"]))
+}
+
 func TestWheelSettingsRejectAnInvalidPoolWithoutReplacingTheActiveOne(t *testing.T) {
 	db := setupManageUserTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}))

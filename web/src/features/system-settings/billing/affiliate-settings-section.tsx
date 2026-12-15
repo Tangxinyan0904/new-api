@@ -18,13 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { ChangeEvent } from 'react'
+import { useState, type ChangeEvent } from 'react'
 import type { Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
@@ -36,9 +38,21 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { formatQuota } from '@/lib/format'
+import {
+  validActivityCap,
+  hasAtMostTwoDecimals,
+} from '@/features/activities/rewards'
+import { activityWindowValid } from '@/features/activities/schedule'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber, formatQuota, parseQuotaFromDollars } from '@/lib/format'
+import { handleServerError } from '@/lib/handle-server-error'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { updateAffiliateOptions } from '../api'
+import {
+  ActivityTimeFields,
+  ActivityCapField,
+} from '../components/activity-fields'
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
 import {
@@ -53,25 +67,33 @@ import { SettingsSection } from '../components/settings-section'
 import { useSettingsForm } from '../hooks/use-settings-form'
 import type { AffiliateOptionsRequest } from '../types'
 
-const hasAtMostTwoDecimals = (value: number) =>
-  Math.abs(Math.round(value * 100) - value * 100) < 1e-6
-
-const affiliateSchema = z.object({
-  rebate_enabled: z.boolean(),
-  rebate_rate_percent: z.coerce
-    .number()
-    .min(0)
-    .max(100)
-    .refine(hasAtMostTwoDecimals, {
-      message: 'Use at most two decimal places',
-    }),
-  min_transfer_quota: z.coerce.number().int().min(0),
-  daily_request_limit: z.coerce.number().int().min(0).max(100),
-  require_approval: z.boolean(),
-  forfeit_on_reject: z.boolean(),
-  quota_for_inviter: z.coerce.number().int().min(0),
-  quota_for_invitee: z.coerce.number().int().min(0),
-})
+const affiliateSchema = z
+  .object({
+    starts_at: z.number().int().nonnegative(),
+    ends_at: z.number().int().nonnegative(),
+    period: z.number().int().nonnegative(),
+    cap_amount: z
+      .string()
+      .refine(validActivityCap, 'Enter a valid non-negative amount.'),
+    rebate_enabled: z.boolean(),
+    rebate_rate_percent: z.coerce
+      .number()
+      .min(0)
+      .max(100)
+      .refine(hasAtMostTwoDecimals, {
+        message: 'Use at most two decimal places',
+      }),
+    min_transfer_quota: z.coerce.number().int().min(0),
+    daily_request_limit: z.coerce.number().int().min(0).max(100),
+    require_approval: z.boolean(),
+    forfeit_on_reject: z.boolean(),
+    quota_for_inviter: z.coerce.number().int().min(0),
+    quota_for_invitee: z.coerce.number().int().min(0),
+  })
+  .refine(activityWindowValid, {
+    message: 'The activity end time must be later than its start time.',
+    path: ['ends_at'],
+  })
 
 export type AffiliateSettingsFormValues = z.infer<typeof affiliateSchema>
 type NumberInputValue = number | ''
@@ -85,9 +107,31 @@ export function AffiliateSettingsSection({
   defaultValues,
   complianceConfirmed = true,
 }: AffiliateSettingsSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
-  const saveOptions = useMutation({ mutationFn: updateAffiliateOptions })
+  const [newPeriod, setNewPeriod] =
+    useState<AffiliateSettingsFormValues | null>(null)
+  const saveOptions = useMutation({
+    mutationFn: async (request: AffiliateOptionsRequest) =>
+      requireServerSuccess(await updateAffiliateOptions(request)),
+    onSuccess: async () => {
+      setNewPeriod(null)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['system-options'] }),
+        queryClient.invalidateQueries({ queryKey: ['activity-center'] }),
+      ])
+      toast.success(t('Setting updated successfully'))
+    },
+    onError: (error) => handleServerError(error, t('Failed to update setting')),
+  })
+  const toRequest = (
+    { cap_amount, ...settings }: AffiliateSettingsFormValues,
+    startNewPeriod: boolean
+  ): AffiliateOptionsRequest => ({
+    ...settings,
+    invitee_cap_quota: parseQuotaFromDollars(Number(cap_amount)),
+    start_new_period: startNewPeriod,
+  })
 
   const handleNumberChange =
     (onChange: (value: NumberInputValue) => void) =>
@@ -105,29 +149,15 @@ export function AffiliateSettingsSection({
       >,
       defaultValues,
       onSubmit: async (data) => {
-        const request: AffiliateOptionsRequest = { ...data }
-        const response = await saveOptions
-          .mutateAsync(request)
-          .catch((error: unknown) => {
-            toast.error(
-              error instanceof Error
-                ? error.message
-                : t('Failed to update setting')
-            )
-            throw error
-          })
-        if (!response.success) {
-          const message = response.message || t('Failed to update setting')
-          toast.error(message)
-          // Keep the form dirty so the administrator can correct and retry.
-          throw new Error(message)
-        }
-        await queryClient.invalidateQueries({ queryKey: ['system-options'] })
-        toast.success(t('Setting updated successfully'))
+        await saveOptions.mutateAsync(toRequest(data, false))
       },
     })
-
-  const rebateEnabled = form.watch('rebate_enabled')
+  // Failed saves are shown by the mutation and must leave the form dirty.
+  const save = () => handleSubmit().catch(() => undefined)
+  const period = formatNumber(
+    Math.max(1, defaultValues.period),
+    toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  )
 
   const renderNumberField = (
     name:
@@ -212,9 +242,15 @@ export function AffiliateSettingsSection({
       ) : null}
 
       <Form {...form}>
-        <SettingsForm onSubmit={handleSubmit}>
+        <SettingsForm
+          onSubmit={(event) => {
+            event.preventDefault()
+            void save()
+          }}
+          noValidate
+        >
           <SettingsPageFormActions
-            onSave={handleSubmit}
+            onSave={save}
             isSaving={saveOptions.isPending || isSubmitting}
           />
           <FormDirtyIndicator isDirty={isDirty} />
@@ -223,21 +259,47 @@ export function AffiliateSettingsSection({
               'rebate_enabled',
               t('Enable Recharge Rebate'),
               t(
-                'When disabled, new top-ups earn no rebate and earned rebate is frozen and hidden from wallets until it is enabled again.'
+                'Only completed top-ups during the activity earn rebates. Registration bonuses and transfers of earned rewards stay available.'
               )
             )}
-
-            {rebateEnabled
-              ? renderNumberField(
-                  'rebate_rate_percent',
-                  t('Rebate Rate (%)'),
-                  () =>
-                    t(
-                      'Percentage of invited users credited recharge paid to the inviter. A new rate only applies to top-ups completed after saving.'
-                    ),
-                  '0.01'
-                )
-              : null}
+          </SettingsFormGrid>
+          <ActivityTimeFields disabled={saveOptions.isPending} />
+          <SettingsFormGrid className='items-start'>
+            {renderNumberField(
+              'rebate_rate_percent',
+              t('Rebate Rate (%)'),
+              () =>
+                t(
+                  'Percentage of invited users credited recharge paid to the inviter. A new rate only applies to top-ups completed after saving.'
+                ),
+              '0.01'
+            )}
+            <ActivityCapField
+              label={t('Rebate cap per friend per period')}
+              disabled={saveOptions.isPending}
+            />
+            <SettingsFormGridItem span='full'>
+              <div className='flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3'>
+                <div className='min-w-0 flex-1 space-y-1'>
+                  <p className='text-sm font-medium'>
+                    {t('Period {{period}}', { period })}
+                  </p>
+                  <p className='text-muted-foreground text-sm'>
+                    {t(
+                      'Pausing, extending or editing the rate keeps each friend’s used allowance. Only starting a new period resets it.'
+                    )}
+                  </p>
+                </div>
+                <Button
+                  type='button'
+                  variant='outline'
+                  disabled={saveOptions.isPending || isSubmitting}
+                  onClick={form.handleSubmit((data) => setNewPeriod(data))}
+                >
+                  {t('Start a new period')}
+                </Button>
+              </div>
+            </SettingsFormGridItem>
 
             {renderNumberField(
               'min_transfer_quota',
@@ -295,6 +357,21 @@ export function AffiliateSettingsSection({
           </SettingsFormGrid>
         </SettingsForm>
       </Form>
+      <ConfirmDialog
+        open={newPeriod !== null}
+        onOpenChange={(open) => {
+          if (!open) setNewPeriod(null)
+        }}
+        title={t('Start a new invitation period?')}
+        desc={t(
+          'This saves the form and resets each friend’s rebate cap. Only future eligible top-ups count. Past orders and earned rewards stay unchanged.'
+        )}
+        confirmText={t('Start a new period')}
+        isLoading={saveOptions.isPending}
+        handleConfirm={() => {
+          if (newPeriod) saveOptions.mutate(toRequest(newPeriod, true))
+        }}
+      />
     </SettingsSection>
   )
 }

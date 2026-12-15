@@ -20,9 +20,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useReducedMotion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { getSelf } from '@/lib/api'
+import { refreshBalance } from '@/features/wallet/lib/refresh-balance'
 import { createWheelRequestId } from '@/lib/wheel-request-id'
-import { useAuthStore } from '@/stores/auth-store'
 
 import {
   drawWheel,
@@ -103,17 +102,7 @@ export function useWheelActivity(userId: number) {
       })
       await Promise.allSettled([
         client.invalidateQueries({ queryKey }),
-        getSelf().then((response) => {
-          const { auth } = useAuthStore.getState()
-          if (
-            auth.user?.id === userId &&
-            response.success &&
-            response.data?.id === userId &&
-            typeof response.data.quota === 'number'
-          ) {
-            auth.setUser({ ...auth.user, quota: response.data.quota })
-          }
-        }),
+        refreshBalance(userId),
       ])
     },
     onError: (error) => {
