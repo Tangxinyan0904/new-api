@@ -16,6 +16,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	_ "golang.org/x/image/webp"
 )
@@ -188,6 +189,7 @@ func CreateSelfInvoice(c *gin.Context) {
 		invoiceError(c, err)
 		return
 	}
+	service.NotifyInvoice(*item)
 	common.ApiSuccess(c, item)
 }
 
@@ -219,6 +221,7 @@ func ReviewInvoice(c *gin.Context) {
 		invoiceError(c, err)
 		return
 	}
+	service.NotifyInvoice(*item)
 	common.ApiSuccess(c, item)
 }
 

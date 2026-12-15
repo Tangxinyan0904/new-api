@@ -73,6 +73,7 @@ const OPERATIONS_SECTIONS = [
       <EmailSettingsSection
         defaultValues={{
           TicketAdminEmail: settings['ticket_setting.admin_email'],
+          SupportWebhookConfigured: settings.SupportWebhookConfigured,
           QuotaRemindEnabled: settings.QuotaRemindEnabled,
           QuotaRemindThreshold: settings.QuotaRemindThreshold,
           EmailProvider: settings.EmailProvider,

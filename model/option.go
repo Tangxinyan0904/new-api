@@ -328,6 +328,19 @@ func validateOptionValue(key string, value string) error {
 	if key == operation_setting.TicketAdminEmailOptionKey && value != "" && !common.ValidEmailRecipient(value) {
 		return common.NewMessage("Invalid email address")
 	}
+	if key == operation_setting.SupportWebhookConfiguredKey {
+		return common.NewMessage("Invalid parameters")
+	}
+	if key == operation_setting.SupportWebhookOptionKey {
+		hook, err := operation_setting.ParseSupportWebhook(value)
+		if err != nil || hook.URL == "" {
+			return err
+		}
+		fetch := system_setting.GetFetchSetting()
+		if err := common.ValidateURLWithFetchSetting(hook.URL, fetch.EnableSSRFProtection, fetch.AllowPrivateIp, fetch.DomainFilterMode, fetch.IpFilterMode, fetch.DomainList, fetch.IpList, fetch.AllowedPorts, fetch.ApplyIPFilterForDomain); err != nil {
+			return common.NewMessage("Webhook URL blocked by the server's network policy")
+		}
+	}
 	if key == operation_setting.ToolPriceOptionKey {
 		return operation_setting.ValidateToolPricesJSON(value)
 	}
@@ -352,7 +365,8 @@ func validateOptionValue(key string, value string) error {
 func UpdateOption(key string, value string) error {
 	switch key {
 	case operation_setting.OrderLimitOptionKey, operation_setting.WheelOptionKey, operation_setting.WalletMinPreConsumeOptionKey,
-		operation_setting.InvoiceMinimumRechargeOptionKey, ratio_setting.RecommendedGroupsOption:
+		operation_setting.InvoiceMinimumRechargeOptionKey, ratio_setting.RecommendedGroupsOption,
+		operation_setting.SupportWebhookOptionKey, operation_setting.TicketAdminEmailOptionKey:
 		return UpdateOptionsBulk(map[string]string{key: value})
 	case operation_setting.EpaySignTypeOptionKey, operation_setting.EpayMerchantPrivateKeyOptionKey, operation_setting.EpayPlatformPublicKeyOptionKey:
 		// The live gateway must only switch credentials or signing mode after commit.

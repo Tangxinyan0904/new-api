@@ -111,4 +111,11 @@ ticket.staff_reply_content: "{{.Username}} replied to ticket #{{.Id}} \"{{.Subje
 ticket.user_reply_subject: "Your ticket #{{.Id}} has a new reply"
 ticket.user_reply_content: "Support replied to your ticket #{{.Id}} \"{{.Subject}}\". View the reply at {{.Link}}"
 
+invoice.staff_new_subject: "New invoice request #{{.Id}}"
+invoice.staff_new_content: "User #{{.UserId}} submitted invoice request #{{.Id}} for CNY {{.Amount}}. Review the request at {{.Link}}"
+invoice.issued_subject: "Invoice issued for request #{{.Id}}"
+invoice.issued_content: "Your invoice for CNY {{.Amount}} has been issued. Sign in to download it from your request history at {{.Link}}"
+invoice.rejected_subject: "Invoice request #{{.Id}} was rejected"
+invoice.rejected_content: "Your invoice request for CNY {{.Amount}} was rejected. Sign in to see the reason in your request history at {{.Link}}"
+
 channel.notify_scheduled_subject: "Channel \"{{.Name}}\" (#{{.Id}}) plugin notification"

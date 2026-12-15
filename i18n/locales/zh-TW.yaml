@@ -112,4 +112,11 @@ ticket.staff_reply_content: "{{.Username}} 回覆了工單 #{{.Id}}「{{.Subject
 ticket.user_reply_subject: "你的工單 #{{.Id}} 有新回覆"
 ticket.user_reply_content: "客服回覆了你的工單 #{{.Id}}「{{.Subject}}」，查看回覆：{{.Link}}"
 
+invoice.staff_new_subject: "新發票申請 #{{.Id}}"
+invoice.staff_new_content: "使用者 #{{.UserId}} 提交了發票申請 #{{.Id}}，金額為人民幣 {{.Amount}} 元。請前往發票管理處理 {{.Link}}"
+invoice.issued_subject: "發票申請 #{{.Id}} 已開立"
+invoice.issued_content: "你申請的人民幣 {{.Amount}} 元發票已開立。請登入後在申請紀錄中下載發票 {{.Link}}"
+invoice.rejected_subject: "發票申請 #{{.Id}} 已駁回"
+invoice.rejected_content: "你提交的人民幣 {{.Amount}} 元發票申請已遭駁回。請登入後在申請紀錄中查看原因 {{.Link}}"
+
 channel.notify_scheduled_subject: "渠道「{{.Name}}」(#{{.Id}}) 外掛通知"

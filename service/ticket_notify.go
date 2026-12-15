@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"html"
 	"strconv"
 	"strings"
@@ -11,14 +12,17 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/bytedance/gopkg/util/gopool"
 )
 
-// NotifyTypeTicket is the notification type, and rate-limit bucket, of ticket
-// notices.
-const NotifyTypeTicket = "ticket"
+// Independent notification limits keep ticket traffic from suppressing invoices.
+const (
+	NotifyTypeTicket  = "ticket"
+	NotifyTypeInvoice = "invoice"
+)
 
 // NotifyTicketStaff tells every administrator who receives ticket notices
 // that a ticket was opened (isNew) or that its owner replied, each in their
@@ -30,26 +34,68 @@ func NotifyTicketStaff(ticket model.Ticket, username string, isNew bool) {
 func sendTicketStaffNotices(ticket model.Ticket, username string, isNew bool) {
 	params := ticketNotifyParams(ticket, username, "/ticket-management/")
 	subjectKey, contentKey := i18n.MsgTicketStaffReplySubject, i18n.MsgTicketStaffReplyContent
+	if isNew {
+		subjectKey, contentKey = i18n.MsgTicketStaffNewSubject, i18n.MsgTicketStaffNewContent
+	}
+	sendSupportStaffNotices(NotifyTypeTicket, authz.TicketRead, subjectKey, contentKey, params)
+}
+
+// NotifyInvoice is called only after the application or review has committed.
+func NotifyInvoice(app model.InvoiceApplication) {
+	if app.Status == model.InvoiceProcessing {
+		return
+	}
+	gopool.Go(func() { sendInvoiceNotices(app) })
+}
+
+func sendInvoiceNotices(app model.InvoiceApplication) {
+	// Never include contact details, invoice data, review notes or attachments.
+	base := strings.TrimRight(system_setting.ServerAddress, "/")
+	params := map[string]any{
+		"Id":     app.ID,
+		"Amount": fmt.Sprintf("%d.%02d", app.AmountCents/100, app.AmountCents%100),
+		"Link":   base + "/invoices",
+	}
+	switch app.Status {
+	case model.InvoicePending:
+		params["Link"] = base + "/invoice-management"
+		params["UserId"] = app.UserID
+		sendSupportStaffNotices(NotifyTypeInvoice, authz.InvoiceRead, i18n.MsgInvoiceStaffNewSubject, i18n.MsgInvoiceStaffNewContent, params)
+	case model.InvoiceIssued:
+		notifySupportOwner(app.UserID, NotifyTypeInvoice, i18n.MsgInvoiceIssuedSubject, i18n.MsgInvoiceIssuedContent, params)
+	case model.InvoiceRejected:
+		notifySupportOwner(app.UserID, NotifyTypeInvoice, i18n.MsgInvoiceRejectedSubject, i18n.MsgInvoiceRejectedContent, params)
+	}
+}
+
+func sendSupportStaffNotices(kind string, permission authz.Permission, subjectKey, contentKey string, params map[string]any) {
 	render := func(lang string) (string, string) {
 		return i18n.Translate(lang, subjectKey, params), i18n.Translate(lang, contentKey, params)
 	}
-	if !isNew {
-		notifyAdmins(NotifyTypeTicket, receivesTicketNotices, render, nil)
-		return
-	}
-	subjectKey, contentKey = i18n.MsgTicketStaffNewSubject, i18n.MsgTicketStaffNewContent
-	emailed := notificationMailboxes{}
+	targets := &adminNoticeTargets{mailboxes: notificationMailboxes{}, webhooks: map[string]bool{}}
 	var delivery sync.WaitGroup
 	if address := operation_setting.GetTicketAdminEmail(); common.ValidEmailRecipient(address) {
-		emailed[strings.ToLower(address)] = true
+		targets.mailboxes[strings.ToLower(address)] = true
 		delivery.Go(func() {
 			subject, content := render("")
 			if err := common.SendEmail(subject, address, content); err != nil {
-				common.SysLog(common.LogText("failed to email administrator for new ticket %d: %s", ticket.Id, err.Error()))
+				common.SysLog(common.LogText("failed to email administrator for %s %v", kind, params["Id"]))
 			}
 		})
 	}
-	notifyAdmins(NotifyTypeTicket, receivesTicketNotices, render, emailed)
+	if hook := operation_setting.GetSupportWebhook(); hook.URL != "" {
+		targets.webhooks[hook.URL] = true
+		delivery.Go(func() {
+			subject, content := render("")
+			if err := sendSupportWebhook(hook.URL, hook.Secret, dto.NewNotify(kind, subject, content, nil)); err != nil {
+				// HTTP transport errors may contain the full URL, including tokens.
+				common.SysLog(common.LogText("failed to deliver administrator webhook for %s %v", kind, params["Id"]))
+			}
+		})
+	}
+	notifyAdmins(kind, func(id, role int, setting dto.UserSetting) bool {
+		return receivesTicketNotices(role, setting) && authz.Can(id, role, permission)
+	}, render, targets)
 	delivery.Wait()
 }
 
@@ -66,22 +112,26 @@ func receivesTicketNotices(role int, setting dto.UserSetting) bool {
 // background.
 func NotifyTicketOwner(ticket model.Ticket) {
 	gopool.Go(func() {
-		owner, err := model.GetUserById(ticket.UserId, true)
-		if err != nil {
-			common.SysLog(common.LogText("failed to load owner of ticket %d: %s", ticket.Id, err.Error()))
-			return
-		}
-		setting := owner.GetSetting()
-		params := ticketNotifyParams(ticket, owner.Username, "/tickets/")
-		subject := i18n.Translate(setting.Language, i18n.MsgTicketUserReplySubject, params)
-		content := i18n.Translate(setting.Language, i18n.MsgTicketUserReplyContent, params)
-		if err := sendTicketOwnerNotice(owner.Id, owner.Email, setting, dto.NewNotify(NotifyTypeTicket, subject, content, nil)); err != nil {
-			common.SysLog(common.LogText("failed to notify owner of ticket %d: %s", ticket.Id, err.Error()))
-		}
+		params := ticketNotifyParams(ticket, "", "/tickets/")
+		notifySupportOwner(ticket.UserId, NotifyTypeTicket, i18n.MsgTicketUserReplySubject, i18n.MsgTicketUserReplyContent, params)
 	})
 }
 
-func sendTicketOwnerNotice(userID int, profileEmail string, setting dto.UserSetting, notice dto.Notify) error {
+func notifySupportOwner(userID int, kind, subjectKey, contentKey string, params map[string]any) {
+	owner, err := model.GetUserById(userID, false)
+	if err != nil {
+		common.SysLog(common.LogText("failed to load owner of %s %v", kind, params["Id"]))
+		return
+	}
+	setting := owner.GetSetting()
+	subject := i18n.Translate(setting.Language, subjectKey, params)
+	content := i18n.Translate(setting.Language, contentKey, params)
+	if err := sendSupportOwnerNotice(owner.Id, owner.Email, setting, dto.NewNotify(kind, subject, content, nil)); err != nil {
+		common.SysLog(common.LogText("failed to notify owner of %s %v", kind, params["Id"]))
+	}
+}
+
+func sendSupportOwnerNotice(userID int, profileEmail string, setting dto.UserSetting, notice dto.Notify) error {
 	profileEmail = strings.TrimSpace(profileEmail)
 	if !common.ValidEmailRecipient(profileEmail) {
 		profileEmail = ""
@@ -90,7 +140,7 @@ func sendTicketOwnerNotice(userID int, profileEmail string, setting dto.UserSett
 	if profileEmail == "" && prefersEmail {
 		return nil
 	}
-	// Both deliveries belong to the same reply and consume one notification.
+	// Both deliveries belong to the same event and consume one notification.
 	if err := reserveUserNotification(userID, notice.Type); err != nil {
 		return err
 	}

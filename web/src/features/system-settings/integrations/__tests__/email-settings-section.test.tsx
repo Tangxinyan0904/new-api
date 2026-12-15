@@ -31,6 +31,7 @@ import { EmailSettingsSection } from '../email-settings-section'
 type EmailValues = ComponentProps<typeof EmailSettingsSection>['defaultValues']
 const defaults: EmailValues = {
   TicketAdminEmail: '',
+  SupportWebhookConfigured: false,
   QuotaRemindEnabled: true,
   QuotaRemindThreshold: '0',
   EmailProvider: 'smtp',
@@ -85,7 +86,7 @@ describe('email delivery settings', () => {
         TicketAdminEmail: initial,
       })
       const mailbox = screen.getByRole('textbox', {
-        name: 'Admin email for new tickets',
+        name: 'Admin email for tickets and invoices',
       })
       expect(mailbox).toHaveValue(initial)
       await user.clear(mailbox)
@@ -103,7 +104,9 @@ describe('email delivery settings', () => {
     const request = vi.spyOn(api, 'put')
     const user = renderEmail()
     await user.type(
-      screen.getByRole('textbox', { name: 'Admin email for new tickets' }),
+      screen.getByRole('textbox', {
+        name: 'Admin email for tickets and invoices',
+      }),
       'invalid-address'
     )
     await user.click(screen.getByRole('button', { name: 'Save Changes' }))
@@ -111,6 +114,126 @@ describe('email delivery settings', () => {
       await screen.findByText('Enter a valid email or leave blank')
     ).toBeVisible()
     expect(request).not.toHaveBeenCalled()
+  })
+
+  it('enables a signed admin webhook independently of email and clears both inputs after saving', async () => {
+    const request = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = renderEmail({ EmailProvider: 'resend' })
+    const toggle = screen.getByRole('switch', { name: 'Admin Webhook' })
+    expect(toggle).not.toBeChecked()
+    expect(screen.queryByLabelText('Webhook URL')).not.toBeInTheDocument()
+    toggle.focus()
+    await user.keyboard(' ')
+    const url = screen.getByLabelText('Webhook URL')
+    const secret = screen.getByLabelText('Webhook secret')
+    expect(url.closest('[data-settings-form-span="full"]')).toHaveClass(
+      'lg:grid-cols-2',
+      'items-start'
+    )
+    expect(url).toHaveAttribute('type', 'password')
+    expect(secret).toHaveAttribute('type', 'password')
+    await user.type(url, 'https://alerts.example.com/hook?key=abc')
+    await user.type(secret, 'test-secret')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('/api/option/', {
+        key: 'ticket_setting.admin_webhook',
+        value: JSON.stringify({
+          url: 'https://alerts.example.com/hook?key=abc',
+          secret: 'test-secret',
+        }),
+      })
+    )
+    await waitFor(() => expect(secret).toHaveValue(''))
+    expect(url).toHaveValue('')
+    expect(toggle).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains saved credentials when editing the mailbox and clears the webhook only when switched off', async () => {
+    const request = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = renderEmail({ SupportWebhookConfigured: true })
+    const toggle = screen.getByRole('switch', { name: 'Admin Webhook' })
+    expect(toggle).toBeChecked()
+    expect(screen.getByLabelText('Webhook URL')).toHaveValue('')
+    const mailbox = screen.getByRole('textbox', {
+      name: 'Admin email for tickets and invoices',
+    })
+    await user.type(mailbox, 'support@example.com')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+    expect(request).toHaveBeenCalledWith('/api/option/', {
+      key: 'ticket_setting.admin_email',
+      value: 'support@example.com',
+    })
+    await user.clear(mailbox)
+    await user.click(toggle)
+    expect(toggle).toHaveAccessibleDescription(
+      'Saving will remove the Webhook URL and secret.'
+    )
+    expect(screen.queryByLabelText('Webhook secret')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('/api/option/', {
+        key: 'ticket_setting.admin_webhook',
+        value: '',
+      })
+    )
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    '',
+    'file:///config',
+    'https://me:pass@example.com',
+    'https://example.com/#part',
+  ])(
+    'rejects an invalid webhook address "%s" without saving',
+    async (value) => {
+      const request = vi.spyOn(api, 'put')
+      const user = renderEmail()
+      await user.click(screen.getByRole('switch', { name: 'Admin Webhook' }))
+      const url = screen.getByLabelText('Webhook URL')
+      if (value) await user.type(url, value)
+      await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+      await waitFor(() => expect(url).toHaveAttribute('aria-invalid', 'true'))
+      expect(request).not.toHaveBeenCalled()
+    }
+  )
+
+  it('requires the destination again before changing a saved signing secret', async () => {
+    const request = vi.spyOn(api, 'put')
+    const user = renderEmail({ SupportWebhookConfigured: true })
+    await user.type(screen.getByLabelText('Webhook secret'), 'new-secret')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(await screen.findByText('Webhook URL cannot be empty')).toBeVisible()
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('keeps a failed webhook replacement editable for retry', async () => {
+    const request = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: false, message: 'Blocked' } })
+    const user = renderEmail({ SupportWebhookConfigured: true })
+    const url = screen.getByLabelText('Webhook URL')
+    await user.type(url, 'https://new.example.com/hook')
+    const save = screen.getByRole('button', { name: 'Save Changes' })
+    await user.click(save)
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(save).toBeEnabled())
+    expect(url).toHaveValue('https://new.example.com/hook')
+    expect(request).toHaveBeenCalledWith('/api/option/', {
+      key: 'ticket_setting.admin_webhook',
+      value: JSON.stringify({
+        url: 'https://new.example.com/hook',
+        secret: '',
+      }),
+    })
   })
 
   it('keeps balance notifications editable when Resend is selected', async () => {
@@ -365,6 +488,9 @@ describe('email delivery settings', () => {
     expect(
       createEmailSchema((key) => key).safeParse({
         ...defaults,
+        SupportWebhookEnabled: false,
+        SupportWebhookURL: '',
+        SupportWebhookSecret: '',
         ResendSenderName: '',
         EmailProvider: 'both',
       }).success
@@ -374,6 +500,9 @@ describe('email delivery settings', () => {
   it('rejects line breaks in a Resend sender name', () => {
     const parsed = createEmailSchema((key) => key).safeParse({
       ...defaults,
+      SupportWebhookEnabled: false,
+      SupportWebhookURL: '',
+      SupportWebhookSecret: '',
       EmailProvider: 'resend',
       ResendSenderName: 'New API\r\nBcc: other@example.com',
     })
