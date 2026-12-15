@@ -55,9 +55,16 @@ import {
   parseResendSender,
   type EmailFormValues,
 } from './email-settings-schema'
+import { SupportNotificationFields } from './support-notification-fields'
 
 type EmailSettingsSectionProps = {
-  defaultValues: Omit<EmailFormValues, 'ResendSenderName'>
+  defaultValues: Omit<
+    EmailFormValues,
+    | 'ResendSenderName'
+    | 'SupportWebhookEnabled'
+    | 'SupportWebhookURL'
+    | 'SupportWebhookSecret'
+  >
 }
 
 type SmtpSecurityMode = 'none' | 'ssl_tls' | 'starttls'
@@ -80,6 +87,9 @@ export function EmailSettingsSection({
   const initialValues = useMemo(
     () => ({
       ...defaultValues,
+      SupportWebhookEnabled: defaultValues.SupportWebhookConfigured,
+      SupportWebhookURL: '',
+      SupportWebhookSecret: '',
       ...parseResendSender(defaultValues.ResendFrom),
       QuotaRemindThreshold: String(
         quotaUnitsToDollars(Number(defaultValues.QuotaRemindThreshold) || 0)
@@ -138,6 +148,20 @@ export function EmailSettingsSection({
         key: 'ticket_setting.admin_email',
         value: values.TicketAdminEmail,
       })
+    }
+    if (values.SupportWebhookEnabled && values.SupportWebhookURL) {
+      updates.push({
+        key: 'ticket_setting.admin_webhook',
+        value: JSON.stringify({
+          url: values.SupportWebhookURL,
+          secret: values.SupportWebhookSecret,
+        }),
+      })
+    } else if (
+      !values.SupportWebhookEnabled &&
+      values.SupportWebhookConfigured
+    ) {
+      updates.push({ key: 'ticket_setting.admin_webhook', value: '' })
     }
 
     if (values.EmailProvider === 'resend') {
@@ -231,6 +255,14 @@ export function EmailSettingsSection({
         await updateOption.mutateAsync(update)
         if (update.key === 'ResendApiKey') {
           form.setValue('ResendKeyConfigured', true)
+        }
+        if (update.key === 'ticket_setting.admin_webhook') {
+          form.setValue(
+            'SupportWebhookConfigured',
+            values.SupportWebhookEnabled
+          )
+          form.setValue('SupportWebhookURL', '')
+          form.setValue('SupportWebhookSecret', '')
         }
       }
       form.setValue('ResendApiKey', '')
@@ -589,24 +621,7 @@ export function EmailSettingsSection({
               />
             </>
           )}
-          <FormField
-            control={form.control}
-            name='TicketAdminEmail'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Admin email for new tickets')}</FormLabel>
-                <FormControl>
-                  <Input {...field} type='email' disabled={isSaving} />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Send new ticket alerts to this address. Leave blank to disable this mailbox.'
-                  )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+          <SupportNotificationFields disabled={isSaving} />
           <SettingsControlGroup>
             <FormField
               control={form.control}

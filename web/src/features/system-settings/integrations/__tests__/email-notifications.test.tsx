@@ -36,6 +36,7 @@ function Fixture() {
         <EmailSettingsSection
           defaultValues={{
             TicketAdminEmail: '',
+            SupportWebhookConfigured: false,
             EmailProvider: 'smtp',
             ResendApiKey: '',
             ResendKeyConfigured: false,

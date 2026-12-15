@@ -388,9 +388,9 @@ export function NotificationTab({
                   />
                   <SettingsSwitchField
                     controlId='ticketNotify'
-                    label={t('Ticket notifications')}
+                    label={t('Ticket and invoice notifications')}
                     description={t(
-                      'When a user opens a support ticket or replies to one'
+                      'Receive new tickets, user replies and invoice requests you have permission to view.'
                     )}
                     checked={ticketNotifyEnabled}
                     onCheckedChange={(checked) =>

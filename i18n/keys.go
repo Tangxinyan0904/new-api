@@ -134,4 +134,11 @@ const (
 	MsgTicketStaffReplyContent = "ticket.staff_reply_content"
 	MsgTicketUserReplySubject  = "ticket.user_reply_subject"
 	MsgTicketUserReplyContent  = "ticket.user_reply_content"
+
+	MsgInvoiceStaffNewSubject = "invoice.staff_new_subject"
+	MsgInvoiceStaffNewContent = "invoice.staff_new_content"
+	MsgInvoiceIssuedSubject   = "invoice.issued_subject"
+	MsgInvoiceIssuedContent   = "invoice.issued_content"
+	MsgInvoiceRejectedSubject = "invoice.rejected_subject"
+	MsgInvoiceRejectedContent = "invoice.rejected_content"
 )

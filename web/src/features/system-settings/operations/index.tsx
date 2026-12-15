@@ -29,6 +29,7 @@ import {
 const defaultOperationsSettings: OperationsSettings = {
   activity_wheel: '{"enabled":false,"prizes":[]}',
   'ticket_setting.admin_email': '',
+  SupportWebhookConfigured: false,
   DefaultCollapseSidebar: false,
   DemoSiteEnabled: false,
   SelfUseModeEnabled: false,

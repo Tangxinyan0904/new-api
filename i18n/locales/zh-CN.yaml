@@ -112,4 +112,11 @@ ticket.staff_reply_content: "{{.Username}} 回复了工单 #{{.Id}}「{{.Subject
 ticket.user_reply_subject: "你的工单 #{{.Id}} 有新回复"
 ticket.user_reply_content: "客服回复了你的工单 #{{.Id}}「{{.Subject}}」，查看回复：{{.Link}}"
 
+invoice.staff_new_subject: "新开票申请 #{{.Id}}"
+invoice.staff_new_content: "用户 #{{.UserId}} 提交了开票申请 #{{.Id}}，金额为人民币 {{.Amount}} 元。请前往发票管理处理 {{.Link}}"
+invoice.issued_subject: "开票申请 #{{.Id}} 已开票"
+invoice.issued_content: "你申请的人民币 {{.Amount}} 元发票已开具。请登录后在申请记录中下载发票 {{.Link}}"
+invoice.rejected_subject: "开票申请 #{{.Id}} 已驳回"
+invoice.rejected_content: "你提交的人民币 {{.Amount}} 元开票申请已被驳回。请登录后在申请记录中查看原因 {{.Link}}"
+
 channel.notify_scheduled_subject: "渠道“{{.Name}}” (#{{.Id}}) 插件通知"

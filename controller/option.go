@@ -83,6 +83,9 @@ func buildCompletionRatioMetaValue(optionValues map[string]string) string {
 }
 
 func isSensitiveOptionKey(key string) bool {
+	if key == operation_setting.SupportWebhookOptionKey {
+		return true
+	}
 	if key == operation_setting.EpayPlatformPublicKeyOptionKey {
 		return false
 	}
@@ -111,7 +114,7 @@ func GetOptions(c *gin.Context) {
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
 	for k, v := range common.OptionMap {
-		if k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == "ResendKeyConfigured" {
+		if k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == "ResendKeyConfigured" || k == operation_setting.SupportWebhookConfiguredKey {
 			continue
 		}
 		value := common.Interface2String(v)
@@ -128,6 +131,10 @@ func GetOptions(c *gin.Context) {
 	}
 	options = append(options, &model.Option{
 		Key: "ResendKeyConfigured", Value: strconv.FormatBool(strings.TrimSpace(common.OptionMap["ResendApiKey"]) != ""),
+	})
+	hook, _ := operation_setting.ParseSupportWebhook(common.OptionMap[operation_setting.SupportWebhookOptionKey])
+	options = append(options, &model.Option{
+		Key: operation_setting.SupportWebhookConfiguredKey, Value: strconv.FormatBool(hook.URL != ""),
 	})
 	common.OptionMapRWMutex.Unlock()
 	// Display the same effective expressions used by pricing and settlement,

@@ -251,15 +251,20 @@ describe('notifications a user receives', () => {
       const channel = screen.queryByRole('switch', {
         name: 'Channel notifications',
       })
+      const support = screen.queryByRole('switch', {
+        name: 'Ticket and invoice notifications',
+      })
       const upstream = screen.queryByRole('switch', {
         name: 'Upstream Model Updates',
       })
       if (row.channel === undefined) {
         expect(channel).not.toBeInTheDocument()
+        expect(support).not.toBeInTheDocument()
         expect(upstream).not.toBeInTheDocument()
         return
       }
       expect(channel?.getAttribute('aria-checked')).toBe(String(row.channel))
+      expect(support?.getAttribute('aria-checked')).toBe(String(row.channel))
       expect(upstream).not.toBeChecked()
     }
   )

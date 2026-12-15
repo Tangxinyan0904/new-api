@@ -18,6 +18,21 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import * as z from 'zod'
 
+function isValidWebhookURL(value: string): boolean {
+  if (!/^https?:\/\/[^/?#]+/i.test(value) || /[\s#\\]/.test(value)) {
+    return false
+  }
+  try {
+    const url = new URL(value)
+    const authority = value.slice(value.indexOf('//') + 2).split(/[/?]/, 1)[0]
+    return (
+      !authority.includes('@') && !authority.endsWith(':') && url.port !== '0'
+    )
+  } catch {
+    return false
+  }
+}
+
 export const createEmailSchema = (t: (key: string) => string) =>
   z
     .object({
@@ -28,6 +43,10 @@ export const createEmailSchema = (t: (key: string) => string) =>
           (email) => email === '' || z.regexes.email.test(email),
           t('Enter a valid email or leave blank')
         ),
+      SupportWebhookConfigured: z.boolean(),
+      SupportWebhookEnabled: z.boolean(),
+      SupportWebhookURL: z.string().trim(),
+      SupportWebhookSecret: z.string(),
       EmailProvider: z.enum(['smtp', 'resend']),
       ResendApiKey: z.string(),
       ResendKeyConfigured: z.boolean(),
@@ -51,6 +70,30 @@ export const createEmailSchema = (t: (key: string) => string) =>
       }, t('Must be greater than or equal to 0')),
     })
     .superRefine((values, context) => {
+      if (values.SupportWebhookEnabled) {
+        const url = values.SupportWebhookURL
+        const secret = values.SupportWebhookSecret
+        if (!url && (!values.SupportWebhookConfigured || secret)) {
+          context.addIssue({
+            code: 'custom',
+            path: ['SupportWebhookURL'],
+            message: t('Webhook URL cannot be empty'),
+          })
+        } else if (url && (url.length > 4096 || !isValidWebhookURL(url))) {
+          context.addIssue({
+            code: 'custom',
+            path: ['SupportWebhookURL'],
+            message: t('Invalid Webhook URL'),
+          })
+        }
+        if (secret.length > 256 || /\p{Cc}/u.test(secret)) {
+          context.addIssue({
+            code: 'custom',
+            path: ['SupportWebhookSecret'],
+            message: t('Invalid Webhook secret'),
+          })
+        }
+      }
       if (values.EmailProvider === 'resend') {
         if (!values.ResendKeyConfigured && !values.ResendApiKey.trim()) {
           context.addIssue({

@@ -20,7 +20,7 @@ import (
 // and other administrators do not. render builds the subject and content in
 // the recipient's saved language; an empty language means DEFAULT_LANGUAGE.
 func NotifyChannelWatchers(notifyType string, render func(lang string) (subject string, content string)) {
-	notifyAdmins(notifyType, func(role int, setting dto.UserSetting) bool {
+	notifyAdmins(notifyType, func(_ int, role int, setting dto.UserSetting) bool {
 		if setting.ChannelNotifyEnabled != nil {
 			return *setting.ChannelNotifyEnabled
 		}
@@ -32,15 +32,22 @@ func NotifyChannelWatchers(notifyType string, render func(lang string) (subject 
 // every administrator who enabled it. render builds the subject and content in
 // the recipient's saved language; an empty language means DEFAULT_LANGUAGE.
 func NotifyUpstreamModelUpdateWatchers(render func(lang string) (subject string, content string)) {
-	sentCount := notifyAdmins(dto.NotifyTypeChannelUpdate, func(_ int, setting dto.UserSetting) bool {
+	sentCount := notifyAdmins(dto.NotifyTypeChannelUpdate, func(_, _ int, setting dto.UserSetting) bool {
 		return setting.UpstreamModelUpdateNotifyEnabled
 	}, render, nil)
 	common.SysLog(common.LogText("upstream model update notifications sent: %d", sentCount))
 }
 
+// Support notices may already target a shared mailbox or webhook independently
+// of the administrators' own subscriptions.
+type adminNoticeTargets struct {
+	mailboxes notificationMailboxes
+	webhooks  map[string]bool
+}
+
 // notifyAdmins sends a notice to each enabled administrator for whom receives
 // returns true, and returns how many notices it sent.
-func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSetting) bool, render func(lang string) (subject string, content string), emailed notificationMailboxes) int {
+func notifyAdmins(notifyType string, receives func(id, role int, setting dto.UserSetting) bool, render func(lang string) (subject string, content string), targets *adminNoticeTargets) int {
 	var users []model.User
 	if err := model.DB.
 		Select("id", "email", "role", "status", "setting").
@@ -53,12 +60,15 @@ func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSet
 	sentCount := 0
 	for _, user := range users {
 		userSetting := user.GetSetting()
-		if !receives(user.Role, userSetting) {
+		if !receives(user.Id, user.Role, userSetting) {
 			continue
 		}
 		var recipients []string
-		if emailed != nil && (userSetting.NotifyType == "" || userSetting.NotifyType == dto.NotifyTypeEmail) {
-			recipients = emailed.remaining(notificationEmail(user.Email, userSetting))
+		if targets != nil && userSetting.NotifyType == dto.NotifyTypeWebhook && targets.webhooks[userSetting.WebhookUrl] {
+			continue
+		}
+		if targets != nil && (userSetting.NotifyType == "" || userSetting.NotifyType == dto.NotifyTypeEmail) {
+			recipients = targets.mailboxes.remaining(notificationEmail(user.Email, userSetting))
 			if len(recipients) == 0 {
 				continue
 			}
@@ -68,8 +78,11 @@ func notifyAdmins(notifyType string, receives func(role int, setting dto.UserSet
 			common.SysLog(common.LogText("failed to send notice %s to user %d: %s", notifyType, user.Id, err.Error()))
 			continue
 		}
+		if targets != nil && userSetting.NotifyType == dto.NotifyTypeWebhook {
+			targets.webhooks[userSetting.WebhookUrl] = true
+		}
 		for _, address := range recipients {
-			emailed[strings.ToLower(address)] = true
+			targets.mailboxes[strings.ToLower(address)] = true
 		}
 		subject, content := render(userSetting.Language)
 		if err := deliverUserNotification(user.Id, user.Email, userSetting, dto.NewNotify(notifyType, subject, content, nil)); err != nil {

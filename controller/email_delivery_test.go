@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -177,7 +178,7 @@ func TestEmailProviderOptionRejectsInvalidValues(t *testing.T) {
 func TestTicketAdminMailboxCanBeSetAndClearedButRejectsMultipleRecipients(t *testing.T) {
 	const key = "ticket_setting.admin_email"
 	db := setupTicketControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Option{}))
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}))
 	configureEmailDelivery(t, map[string]string{})
 
 	for _, tc := range []struct {
@@ -202,6 +203,53 @@ func TestTicketAdminMailboxCanBeSetAndClearedButRejectsMultipleRecipients(t *tes
 			assert.Equal(t, "support+new@example.com", saved.Value)
 		}
 	}
+}
+
+func TestSupportWebhookSettingsAreWriteOnlyAndValidated(t *testing.T) {
+	const key = "ticket_setting.admin_webhook"
+	db := setupTicketControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}))
+	configureEmailDelivery(t, map[string]string{})
+	fetch := system_setting.GetFetchSetting()
+	previous := *fetch
+	t.Cleanup(func() { *fetch = previous })
+	*fetch = system_setting.FetchSetting{EnableSSRFProtection: true, AllowedPorts: []string{"443"}}
+	save := func(key, value string) bool {
+		body, err := common.Marshal(OptionUpdateRequest{Key: key, Value: value})
+		require.NoError(t, err)
+		return callTicketHandler(t, UpdateOption, http.MethodPut, "/api/option/", ticketStaffID, nil, nil, nil, string(body)).Success
+	}
+	const url = "https://hooks.example.com/private-endpoint?key=token-value"
+	valid := `{"url":"` + url + `","secret":"signing-test-value"}`
+	require.True(t, save(key, valid))
+	t.Cleanup(func() { assert.True(t, save(key, "")) })
+	for _, invalid := range []string{
+		"invalid", "null", "{}", `{"url":"/relative"}`, `{"url":"ftp://hooks.example.com"}`,
+		`{"url":"https://user:pass@hooks.example.com"}`, `{"url":"https://localhost:99999"}`,
+		`{"url":"https://127.0.0.1/"}`, `{"url":"https://hooks.example.com/#fragment"}`,
+		`{"url":"https://hooks.example.com","secret":"key\r\nheader"}`,
+	} {
+		assert.False(t, save(key, invalid), invalid)
+	}
+	assert.False(t, save("SupportWebhookConfigured", "false"))
+	var stored model.Option
+	require.NoError(t, db.First(&stored, &model.Option{Key: key}).Error)
+	assert.JSONEq(t, valid, stored.Value)
+	hook := operation_setting.GetSupportWebhook()
+	assert.Equal(t, url, hook.URL)
+	assert.Equal(t, "signing-test-value", hook.Secret)
+	options := callTicketHandler(t, GetOptions, http.MethodGet, "/api/option/", ticketStaffID, nil, nil, nil, "")
+	require.True(t, options.Success)
+	assert.NotContains(t, string(options.Data), key)
+	assert.NotContains(t, string(options.Data), "private-endpoint")
+	assert.NotContains(t, string(options.Data), "signing-test-value")
+	assert.Contains(t, string(options.Data), `"key":"SupportWebhookConfigured","value":"true"`)
+	require.True(t, save(key, `{"url":"https://other.example.com/new"}`))
+	assert.Empty(t, operation_setting.GetSupportWebhook().Secret)
+	require.True(t, save(key, ""))
+	assert.Empty(t, operation_setting.GetSupportWebhook().URL)
+	options = callTicketHandler(t, GetOptions, http.MethodGet, "/api/option/", ticketStaffID, nil, nil, nil, "")
+	assert.Contains(t, string(options.Data), `"key":"SupportWebhookConfigured","value":"false"`)
 }
 
 func TestEmailProviderCannotActivateIncompleteResend(t *testing.T) {

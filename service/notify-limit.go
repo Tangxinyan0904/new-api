@@ -8,7 +8,6 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/bytedance/gopkg/util/gopool"
 )
 
 // notifyLimitStore is used for in-memory rate limiting when Redis is disabled
@@ -27,12 +26,13 @@ func getDuration() time.Duration {
 	return time.Duration(minute) * time.Minute
 }
 
-// startCleanupTask starts a background task to clean up expired entries
+// The hourly janitor lives for the entire process. It must not occupy a
+// shared worker after all notification deliveries have finished.
 func startCleanupTask() {
-	gopool.Go(func() {
-		for {
-			time.Sleep(time.Hour)
-			now := time.Now()
+	go func() {
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for now := range ticker.C {
 			notifyLimitStore.Range(func(key, value any) bool {
 				if limit, ok := value.(limitCount); ok {
 					if now.Sub(limit.Timestamp) >= getDuration() {
@@ -42,7 +42,7 @@ func startCleanupTask() {
 				return true
 			})
 		}
-	})
+	}()
 }
 
 // CheckNotificationLimit checks if the user has exceeded their notification limit

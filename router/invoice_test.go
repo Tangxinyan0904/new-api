@@ -13,8 +13,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
@@ -47,8 +50,46 @@ func invoiceHTTPForm(t *testing.T, fields map[string]string, uploads ...invoiceT
 	return &buf, w.FormDataContentType()
 }
 
+type invoiceTestMail struct {
+	To   []string
+	HTML string
+}
+
+type invoiceMailbox chan invoiceTestMail
+
+func (m invoiceMailbox) RoundTrip(req *http.Request) (*http.Response, error) {
+	defer req.Body.Close()
+	var message invoiceTestMail
+	if err := common.DecodeJson(req.Body, &message); err != nil {
+		return nil, err
+	}
+	m <- message
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"invoice-test"}`))}, nil
+}
+
 func TestInvoiceHTTPApplicationsAndPrivateFiles(t *testing.T) {
 	setupRelayRouterTestDB(t)
+	require.NoError(t, i18n.Init())
+	mailbox := make(invoiceMailbox, 4)
+	oldTransport, oldLimit, oldOptions := http.DefaultTransport, constant.NotifyLimitCount, common.OptionMap
+	http.DefaultTransport, constant.NotifyLimitCount = mailbox, 100
+	common.OptionMap = map[string]string{"EmailProvider": "resend", "ResendFrom": "notify@example.com", "ResendApiKey": "fixture"}
+	t.Cleanup(func() {
+		http.DefaultTransport, constant.NotifyLimitCount, common.OptionMap = oldTransport, oldLimit, oldOptions
+	})
+	expectNotice := func(t *testing.T, recipient, page string) {
+		t.Helper()
+		select {
+		case mail := <-mailbox:
+			assert.Equal(t, []string{recipient}, mail.To)
+			assert.Contains(t, mail.HTML, page)
+			assert.Contains(t, mail.HTML, "1.50")
+			assert.NotContains(t, mail.HTML, "Private business details")
+			assert.NotContains(t, mail.HTML, "buyer@example.test")
+		case <-time.After(5 * time.Second):
+			t.Fatalf("missing invoice email to %s", recipient)
+		}
+	}
 	const minimumKey = operation_setting.InvoiceMinimumRechargeOptionKey
 	previousSettings := operation_setting.GetInvoiceSettings()
 	previousUnit := common.QuotaPerUnit
@@ -62,7 +103,7 @@ func TestInvoiceHTTPApplicationsAndPrivateFiles(t *testing.T) {
 	engine := gin.New()
 	SetApiRouter(engine)
 	newUser := func(name string, role int) (int, string) {
-		user := model.User{Username: name, Role: role, AuthVersion: 1, Status: common.UserStatusEnabled, Group: "default", AffCode: name}
+		user := model.User{Username: name, Email: name + "@example.com", Role: role, AuthVersion: 1, Status: common.UserStatusEnabled, Group: "default", AffCode: name}
 		require.NoError(t, model.DB.Create(&user).Error)
 		bundle, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "invoice-test")
 		require.NoError(t, err)
@@ -126,6 +167,7 @@ func TestInvoiceHTTPApplicationsAndPrivateFiles(t *testing.T) {
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &created))
 	require.Equal(t, ownerID, created.Data.UserID)
 	require.Len(t, created.Data.Attachments, 1)
+	expectNotice(t, "i-root@example.com", "/invoice-management")
 	// A policy change is enforced on the next POST even when the client has
 	// a previous summary. The existing application and private receipt remain accessible.
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{minimumKey: "1.11"}))
@@ -182,6 +224,7 @@ func TestInvoiceHTTPApplicationsAndPrivateFiles(t *testing.T) {
 			res := send("POST", statusPath, finance, typ, body)
 			require.Equal(t, tc.want, res.Code, res.Body.String())
 			if tc.status == "issued" && tc.want == 200 {
+				expectNotice(t, "i-owner@example.com", "/invoices")
 				var reviewed struct{ Data model.InvoiceApplication }
 				require.NoError(t, common.Unmarshal(res.Body.Bytes(), &reviewed))
 				require.Len(t, reviewed.Data.Attachments, 2)
