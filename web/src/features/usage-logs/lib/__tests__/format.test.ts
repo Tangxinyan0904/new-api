@@ -75,6 +75,34 @@ test('renders a cashback claim using the actual credited quota', () => {
   expect(content).toBe(`Claimed ${formatLogQuota(750)} in usage cashback`)
 })
 
+test.each([
+  ['activity.wheel.reward', 'earned'],
+  ['activity.transfer.request', 'Requested'],
+  ['activity.transfer.approved', 'Credited'],
+  ['activity.transfer.returned', 'Returned'],
+  ['activity.transfer.voided', 'Voided'],
+])('renders %s using the actual amount and outcome', (action, outcome) => {
+  const text = renderAuditContent(
+    {
+      op: {
+        action,
+        params: {
+          draw_id: 31,
+          request_id: 31,
+          target_user_id: 42,
+          quota: 750,
+          amount: 'stale',
+        },
+      },
+    },
+    (key, params) =>
+      key.replaceAll(/{{(\w+)}}/g, (_, field) => String(params?.[field]))
+  )
+  expect(text).toContain(outcome)
+  expect(text).toContain('#31')
+  expect(text).toContain(formatLogQuota(750))
+})
+
 test('renders an automatically credited rebate transfer with formatted balance', () => {
   const content = renderAuditContent(
     {

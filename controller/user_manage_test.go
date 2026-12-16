@@ -341,7 +341,7 @@ func performManageUserRequest(t *testing.T, body string) *httptest.ResponseRecor
 
 func TestAdminUserListShowsGrantedSpinsIndependentlyOfWallet(t *testing.T) {
 	db := setupManageUserTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.WheelAccount{}, &model.WheelGrant{}, &model.WheelDraw{}))
+	require.NoError(t, db.AutoMigrate(&model.WheelAccount{}, &model.WheelGrant{}, &model.WheelDraw{}, &model.ActivityRewardAccount{}, &model.ActivityRewardRecord{}))
 	staff := model.User{Username: "wheel-staff", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, AffCode: "qa-staff"}
 	member := model.User{Username: "wheel-member", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: 800, AffCode: "qa-user"}
 	require.NoError(t, db.Create(&staff).Error)
@@ -421,11 +421,16 @@ func TestAdminUserListShowsGrantedSpinsIndependentlyOfWallet(t *testing.T) {
 	assert.Equal(t, 50, state.Data.Threshold)
 	require.Len(t, state.Data.History, 1)
 	assert.Equal(t, batch.Data.RequestID, state.Data.History[0].RequestID)
+	retry := httptest.NewRecorder()
+	router.ServeHTTP(retry, httptest.NewRequest(http.MethodPost, "/api/user/wheel/draw", strings.NewReader(`{"count":20,"request_id":"6609580b-39ea-4730-b80a-ba8717f56e23"}`)))
+	assert.Contains(t, retry.Body.String(), `"success":true`)
+	require.NoError(t, model.LOG_DB.Model(&model.AuditLog{}).Where("user_id = ? AND action = ?", member.Id, "activity.wheel.reward").Count(&auditCount).Error)
+	assert.EqualValues(t, 1, auditCount)
 }
 
 func TestCashbackClaimRecordsOnlyOneCreditAndAudit(t *testing.T) {
 	db := setupManageUserTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.UsageCashbackDay{}))
+	require.NoError(t, db.AutoMigrate(&model.UsageCashbackDay{}, &model.ActivityRewardAccount{}, &model.ActivityRewardRecord{}))
 	user := model.User{Username: "usage-bonus", AffCode: "usage-bonus", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: 20}
 	require.NoError(t, db.Create(&user).Error)
 	day := model.ActivityDayStart(common.GetTimestamp()) - model.ActivityDaySeconds
@@ -449,13 +454,127 @@ func TestCashbackClaimRecordsOnlyOneCreditAndAudit(t *testing.T) {
 		}
 	}
 	require.NoError(t, db.First(&user, user.Id).Error)
-	assert.Equal(t, 420, user.Quota)
+	assert.Equal(t, 20, user.Quota, "claiming a reward does not credit the wallet")
 	var entries []model.AuditLog
 	require.NoError(t, model.LOG_DB.Where("user_id = ? AND action = ?", user.Id, "activity.cashback.claim").Find(&entries).Error)
 	require.Len(t, entries, 1)
 	assert.Contains(t, entries[0].Content, "in usage cashback")
 	require.NotNil(t, entries[0].Other.Op)
 	assert.Equal(t, "400", auditParamJSON(t, entries[0].Other.Op.Params["quota"]))
+}
+
+func TestActivityRewardTransferAudit(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.UsageCashbackDay{}, &model.ActivityRewardAccount{}, &model.ActivityRewardRecord{}))
+	user := model.User{Username: "reward-user", DisplayName: "Rewards", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AffCode: "act-user", AffQuota: 100, Quota: 20}
+	admin := model.User{Username: "reward-admin", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, AffCode: "act-adm"}
+	require.NoError(t, db.Create(&user).Error)
+	require.NoError(t, db.Create(&admin).Error)
+	require.NoError(t, db.Create(&model.ActivityRewardAccount{UserID: user.Id, WheelQuota: 200, CashbackQuota: 100, Revision: 1}).Error)
+	engine := gin.New()
+	me := engine.Group("/self", func(c *gin.Context) { c.Set("id", user.Id); c.Set("role", user.Role); c.Set("username", user.Username) })
+	me.GET("/activities", GetActivityCenter)
+	me.POST("/transfer", RequestActivityTransfer)
+	me.POST("/claim", ClaimUsageCashback)
+	me.GET("/history", ListSelfActivityRewards)
+	staff := engine.Group("/admin", func(c *gin.Context) {
+		c.Set("id", admin.Id)
+		c.Set("role", admin.Role)
+		c.Set("username", admin.Username)
+	})
+	staff.GET("/requests", ListActivityTransfers)
+	staff.POST("/:id/approve", ApproveActivityTransfer)
+	staff.POST("/:id/reject", RejectActivityTransfer)
+	call := func(method, path, body string, ok bool) common.RawMessage {
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		var result struct {
+			Success bool
+			Data    common.RawMessage
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+		require.Equal(t, ok, result.Success, rec.Body.String())
+		return result.Data
+	}
+	var center struct{ Rewards model.ActivityRewardAccount }
+	require.NoError(t, common.Unmarshal(call("GET", "/self/activities", "", true), &center))
+	assert.Equal(t, 200, center.Rewards.WheelQuota)
+	var request model.ActivityRewardRecord
+	require.NoError(t, common.Unmarshal(call("POST", "/self/transfer", fmt.Sprintf(`{"revision":1,"user_id":%d,"quota":9999}`, admin.Id), true), &request))
+	require.Equal(t, user.Id, request.UserID)
+	assert.Equal(t, model.ActivityRewardPending, request.Status)
+	assert.Equal(t, 200, request.WheelQuota)
+	assert.Equal(t, 100, request.CashbackQuota)
+	call("POST", "/self/transfer", `{"revision":1}`, false)
+	var queue struct {
+		Total int
+		Items []model.ActivityRewardReviewItem
+	}
+	require.NoError(t, common.Unmarshal(call("GET", "/admin/requests?status=pending", "", true), &queue))
+	require.Len(t, queue.Items, 1)
+	assert.Equal(t, user.Username, queue.Items[0].Username)
+	assert.Equal(t, request.ID, queue.Items[0].ID)
+	first := fmt.Sprintf("/admin/%d", request.ID)
+	call("POST", first+"/reject", `{"void":true,"reason":" "}`, false)
+	call("POST", first+"/reject", fmt.Sprintf(`{"void":true,"reason":"%s"}`, strings.Repeat("字", 256)), false)
+	call("POST", first+"/reject", `{"reason":"please check"}`, true)
+	call("POST", first+"/approve", "", false)
+	var self struct {
+		Total int
+		Items []model.ActivityRewardRecord
+	}
+	require.NoError(t, common.Unmarshal(call("GET", fmt.Sprintf("/self/history?user_id=%d", admin.Id), "", true), &self))
+	require.Len(t, self.Items, 1)
+	assert.Equal(t, "please check", self.Items[0].Reason)
+	assert.Equal(t, model.ActivityRewardReturned, self.Items[0].Status)
+	assert.Zero(t, self.Items[0].ReviewedBy)
+	require.NoError(t, common.Unmarshal(call("GET", "/self/activities", "", true), &center))
+	require.NoError(t, common.Unmarshal(call("POST", "/self/transfer", fmt.Sprintf(`{"revision":%d}`, center.Rewards.Revision), true), &request))
+	next := fmt.Sprintf("/admin/%d/approve", request.ID)
+	call("POST", next, "", true)
+	call("POST", next, "", false)
+	day := model.ActivityDayStart(common.GetTimestamp()) - model.ActivityDaySeconds
+	require.NoError(t, db.Create(&model.UsageCashbackDay{UserID: user.Id, DayStart: day, UsageQuota: 9000, RateBasisPoints: 500}).Error)
+	call("POST", "/self/claim", fmt.Sprintf(`{"day_start":%d}`, day), true)
+	require.NoError(t, common.Unmarshal(call("GET", "/self/activities", "", true), &center))
+	require.NoError(t, common.Unmarshal(call("POST", "/self/transfer", fmt.Sprintf(`{"revision":%d}`, center.Rewards.Revision), true), &request))
+	call("POST", fmt.Sprintf("/admin/%d/reject", request.ID), `{"void":true,"reason":"  invalid reward  "}`, true)
+	require.NoError(t, common.Unmarshal(call("GET", "/admin/requests?status=voided", "", true), &queue))
+	require.Len(t, queue.Items, 1)
+	assert.Equal(t, "invalid reward", queue.Items[0].Reason)
+	assert.Equal(t, admin.Id, queue.Items[0].ReviewedBy)
+	require.NoError(t, common.Unmarshal(call("GET", "/self/history", "", true), &self))
+	require.Len(t, self.Items, 4)
+	assert.Equal(t, model.ActivityRewardVoided, self.Items[0].Status)
+	assert.Equal(t, "invalid reward", self.Items[0].Reason)
+	logs, total, err := model.GetAuditLogs(model.AuditLogFilter{UserId: user.Id, SelfView: true, Category: model.AuditCategoryOperation}, 0, 10, user.Role)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, total)
+	for _, log := range logs {
+		assert.Nil(t, log.Other.AdminInfo)
+		assert.Empty(t, log.Ip)
+		assert.Empty(t, log.UserAgent)
+	}
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, 320, user.Quota)
+	assert.Equal(t, 100, user.AffQuota, "affiliate credit is independent")
+	for _, entry := range []struct {
+		action string
+		userID int
+		count  int64
+	}{
+		{"activity.transfer.request", user.Id, 3},
+		{"activity.transfer.approved", user.Id, 1},
+		{"activity.transfer.approved", admin.Id, 1},
+		{"activity.transfer.returned", user.Id, 1},
+		{"activity.transfer.returned", admin.Id, 1},
+		{"activity.transfer.voided", admin.Id, 1},
+		{"activity.transfer.voided", user.Id, 1},
+	} {
+		var count int64
+		require.NoError(t, model.LOG_DB.Model(&model.AuditLog{}).Where("action = ? AND user_id = ?", entry.action, entry.userID).Count(&count).Error)
+		assert.Equal(t, entry.count, count, entry.action)
+	}
 }
 
 func TestWheelSettingsRejectAnInvalidPoolWithoutReplacingTheActiveOne(t *testing.T) {

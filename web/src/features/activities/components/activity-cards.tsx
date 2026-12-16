@@ -52,13 +52,16 @@ export function ActivityCards({
       headline: t('One spin per {{amount}}', {
         amount: formatPricingAmount(wheel.threshold_usd),
       }),
-      description: t('Earn spins from online top-ups and win wallet credit.'),
+      description: t('Earn spins from online top-ups and win activity credit.'),
       rules: [
         t(
           'Only the amount credited by online top-ups during the activity counts.'
         ),
         t(
           'Spin during the activity. Unused spins and progress carry over when it reopens.'
+        ),
+        t(
+          'Rewards go to your activity credit. Request a transfer to your wallet for administrator approval.'
         ),
       ],
     },
@@ -70,7 +73,7 @@ export function ActivityCards({
       headline: t('{{rate}}% cashback', {
         rate: formatNumber(cashback.rate_percent, locale),
       }),
-      description: t('Claim yesterday’s wallet cashback today.'),
+      description: t('Claim yesterday’s cashback as activity credit.'),
       rules: [
         t('Daily cap per user {{amount}}', {
           amount: cap(cashback.daily_cap_quota),
@@ -83,6 +86,9 @@ export function ActivityCards({
         ),
         t(
           'Claim once on the next day before midnight Beijing time, including after the last activity day. Unclaimed cashback expires.'
+        ),
+        t(
+          'Rewards go to your activity credit. Request a transfer to your wallet for administrator approval.'
         ),
       ],
     },

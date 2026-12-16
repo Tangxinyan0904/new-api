@@ -19,6 +19,17 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  // Activity credit reviews and audit messages
+  'Activity credit does not match the pending request.',
+  'An activity transfer is already pending.',
+  'No activity credit is available.',
+  'This activity transfer is no longer pending.',
+  'User does not exist or is disabled.',
+  'Wheel draw #{{draw_id}} earned {{amount}} in activity credit',
+  'Requested transfer #{{request_id}} of {{amount}} in activity credit',
+  'Activity transfer #{{request_id}} approved. Credited {{amount}} to the wallet of user {{target_user_id}}',
+  'Activity transfer #{{request_id}} rejected. Returned {{amount}} to the activity credit of user {{target_user_id}}',
+  'Activity transfer #{{request_id}} rejected. Voided {{amount}} in activity credit for user {{target_user_id}}',
   'Generic / Gemini',
   'GPT',
   'Cache reads',

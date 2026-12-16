@@ -18,9 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
 
+import { activityDateTime } from '@/features/activities/schedule'
 import { loginMethodLabel } from '@/features/security/components/login-session-utils'
 import type { PermissionResourceDef } from '@/lib/admin-permissions'
 import dayjs from '@/lib/dayjs'
+import { formatLogQuota } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 
 import { renderAuditContent } from '../../lib/format'
@@ -469,6 +471,18 @@ export function buildAuditDetails(
   if (actorId) {
     actor = actorName ? `${actorName} (ID: ${actorId})` : `ID: ${actorId}`
   }
+  // In a recipient's copy, the reviewer identity is private. The owner
+  // of that log entry is the applicant, not the administrator.
+  if (
+    [
+      'activity.transfer.approved',
+      'activity.transfer.returned',
+      'activity.transfer.voided',
+    ].includes(action) &&
+    !admin.admin_id
+  ) {
+    actor = t('Admin')
+  }
   let actorRole = ''
   if ([1, 10, 100].includes(entry.actor_role)) {
     actorRole = AUDIT_ROLE_NAMES[entry.actor_role]
@@ -499,6 +513,52 @@ export function buildAuditDetails(
   }
 
   const fields: AuditDetailField[] = []
+  if (action.startsWith('activity.')) {
+    if (typeof params.request_id === 'number') {
+      fields.push({
+        label: t('Source'),
+        value: t('Activity transfer #{{id}}', { id: params.request_id }),
+      })
+      delete params.request_id
+    }
+    if (typeof params.draw_id === 'number') {
+      fields.push({
+        label: t('Source'),
+        value: t('Wheel draw #{{id}}', { id: params.draw_id }),
+      })
+      delete params.draw_id
+    }
+    if (
+      typeof params.day_start === 'number' &&
+      params.day_start > 0 &&
+      params.day_start <= 253_402_271_999 // Latest supported Beijing activity timestamp
+    ) {
+      fields.push({
+        label: t('Date'),
+        value: activityDateTime(params.day_start).slice(0, 10),
+      })
+      delete params.day_start
+    }
+    for (const [key, label] of [
+      ['usage_quota', t('Usage amount')],
+      ['wheel_quota', t('Wheel winnings')],
+      ['cashback_quota', t('Usage cashback')],
+      ['quota', t('Amount')],
+    ] as const) {
+      const value = params[key]
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        fields.push({ label, value: formatLogQuota(value) })
+        delete params[key]
+        if (key === 'quota') delete params.amount
+      }
+    }
+    if (typeof params.reason === 'string') {
+      if (params.reason) {
+        fields.push({ label: t('Rejection reason'), value: params.reason })
+      }
+      delete params.reason
+    }
+  }
   if (
     Array.isArray(params.changed_fields) &&
     params.changed_fields.every((field) => typeof field === 'string')

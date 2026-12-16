@@ -91,6 +91,11 @@ var auditContentTemplates = map[string]string{
 	"affiliate.settings.update":            "Updated invitation rebate settings: rebate ${rebate_enabled}, rate ${rebate_rate_percent}%",
 	"affiliate.period.start":               "Started invitation period ${period} and reset per-friend rebate caps",
 	"activity.cashback.claim":              "Claimed ${amount} in usage cashback",
+	"activity.wheel.reward":                "Wheel draw #${draw_id} earned ${amount} in activity credit",
+	"activity.transfer.request":            "Requested transfer #${request_id} of ${amount} in activity credit",
+	"activity.transfer.approved":           "Activity transfer #${request_id} approved. Credited ${amount} to the wallet of user ${target_user_id}",
+	"activity.transfer.returned":           "Activity transfer #${request_id} rejected. Returned ${amount} to the activity credit of user ${target_user_id}",
+	"activity.transfer.voided":             "Activity transfer #${request_id} rejected. Voided ${amount} in activity credit for user ${target_user_id}",
 }
 
 func recordPasskeyDomainAudit(c *gin.Context, change *model.PasskeyDomainChange, confirmed bool, err error) {

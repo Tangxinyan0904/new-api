@@ -20,7 +20,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useReducedMotion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { refreshBalance } from '@/features/wallet/lib/refresh-balance'
 import { createWheelRequestId } from '@/lib/wheel-request-id'
 
 import {
@@ -102,7 +101,10 @@ export function useWheelActivity(userId: number) {
       })
       await Promise.allSettled([
         client.invalidateQueries({ queryKey }),
-        refreshBalance(userId),
+        client.invalidateQueries({ queryKey: ['activity-center', userId] }),
+        client.invalidateQueries({
+          queryKey: ['activity-rewards', 'history', userId],
+        }),
       ])
     },
     onError: (error) => {

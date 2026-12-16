@@ -232,7 +232,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: CreditCard,
           },
           {
-            title: t('Rebate Approvals'),
+            title: t('Activity approvals'),
             url: '/rebate-approvals',
             icon: ReceiptText,
           },

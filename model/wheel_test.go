@@ -71,6 +71,7 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 			initCol()
 			common.QuotaPerUnit, common.RedisEnabled = 100, false
 			require.NoError(t, db.AutoMigrate(&User{}, &TopUp{}, &Log{}, &WheelAccount{}, &WheelDraw{}, &WheelGrant{}, &InvoiceAdjustment{}))
+			require.NoError(t, db.AutoMigrate(&ActivityRewardAccount{}, &ActivityRewardRecord{}))
 			// Each matrix database is disposable; use unique users and orders so
 			// the same suite can run again against it.
 			member := User{Username: uuid.NewString()[:16], AffCode: uuid.NewString()[:8], Status: common.UserStatusEnabled, Role: common.RoleCommonUser}
@@ -126,7 +127,7 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 			start := make(chan struct{})
 			var wg sync.WaitGroup
 			for i := range draws {
-				wg.Go(func() { <-start; draws[i], errs[i] = DrawWheel(member.Id, 10, drawKey) })
+				wg.Go(func() { <-start; draws[i], _, errs[i] = DrawWheel(member.Id, 10, drawKey) })
 			}
 			close(start)
 			wg.Wait()
@@ -136,14 +137,15 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, draws[0].ID, draws[1].ID)
 			require.Len(t, draws[0].Rewards, 10)
 			assert.Equal(t, 12.5, draws[0].TotalUSD)
-			assert.Equal(t, 7350, getUserQuotaForPaymentGuardTest(t, member.Id))
+			assert.Equal(t, 6100, getUserQuotaForPaymentGuardTest(t, member.Id), "an award is not spendable until approved")
 			require.NoError(t, operation_setting.LoadWheelConfig(inactive))
-			replay, err := DrawWheel(member.Id, 10, drawKey)
+			replay, created, err := DrawWheel(member.Id, 10, drawKey)
+			assert.False(t, created)
 			require.NoError(t, err)
 			assert.Equal(t, draws[0], replay)
-			_, err = DrawWheel(member.Id, 1, drawKey)
+			_, _, err = DrawWheel(member.Id, 1, drawKey)
 			assert.Error(t, err)
-			_, err = DrawWheel(member.Id, 1, uuid.NewString())
+			_, _, err = DrawWheel(member.Id, 1, uuid.NewString())
 			assert.Error(t, err)
 			history, err := ListWheelDraws(member.Id)
 			require.NoError(t, err)
@@ -158,7 +160,7 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			common.QuotaPerUnit = common.MaxWalletQuota
 			require.NoError(t, operation_setting.LoadWheelConfig(`{"enabled":true,"prizes":[{"amount_usd":1,"weight":1}]}`))
-			_, err = DrawWheel(member.Id, 1, uuid.NewString())
+			_, _, err = DrawWheel(member.Id, 1, uuid.NewString())
 			require.ErrorIs(t, err, ErrWalletQuotaLimitExceeded)
 			counts, err := WheelSpinCounts([]int{member.Id, staff.Id})
 			require.NoError(t, err)
@@ -172,7 +174,7 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 			_, err = GrantWheelSpins(member.Id, staff.Id, 19, uuid.NewString())
 			require.NoError(t, err)
 			for i := range draws {
-				wg.Go(func() { draws[i], errs[i] = DrawWheel(member.Id, 20, uuid.NewString()) })
+				wg.Go(func() { draws[i], _, errs[i] = DrawWheel(member.Id, 20, uuid.NewString()) })
 			}
 			wg.Wait()
 			succeeded := 0
@@ -191,7 +193,7 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			assert.Zero(t, account.Spins)
 			assert.EqualValues(t, 1, account.ProgressUSD)
-			assert.Equal(t, 7350, getUserQuotaForPaymentGuardTest(t, member.Id))
+			assert.Equal(t, 6100, getUserQuotaForPaymentGuardTest(t, member.Id))
 			history, err = ListWheelDraws(member.Id)
 			require.NoError(t, err)
 			require.Len(t, history, 2)
@@ -294,7 +296,7 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 				require.Error(t, operation_setting.ValidateWheelConfig(`{"enabled":true,"starts_at":50,"ends_at":50,"prizes":[{"amount_usd":1,"weight":1}]}`))
 				require.NoError(t, operation_setting.LoadWheelConfig(`{"enabled":true,"ends_at":1,"prizes":[{"amount_usd":1,"weight":1}]}`))
 				credit(5000)
-				_, err = DrawWheel(staff.Id, 1, uuid.NewString())
+				_, _, err = DrawWheel(staff.Id, 1, uuid.NewString())
 				require.Error(t, err)
 				paused, err := GetWheelAccount(staff.Id)
 				require.NoError(t, err)
@@ -343,10 +345,6 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 				_, err = claimUsageCashback(member.Id, day, day+172800)
 				require.Error(t, err)
 				before := getUserQuotaForPaymentGuardTest(t, member.Id)
-				require.NoError(t, db.Model(&User{}).Where("id = ?", member.Id).Update("quota", common.MaxWalletQuota).Error)
-				_, err = claimUsageCashback(member.Id, day, day+86400)
-				require.Error(t, err)
-				require.NoError(t, db.Model(&User{}).Where("id = ?", member.Id).Update("quota", before).Error)
 				results := make(chan error, 2)
 				for range 2 {
 					go func() { _, err := claimUsageCashback(member.Id, day, day+86400); results <- err }()
@@ -358,13 +356,124 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 					}
 				}
 				require.Equal(t, 1, wins)
-				assert.Equal(t, before+30, getUserQuotaForPaymentGuardTest(t, member.Id))
+				assert.Equal(t, before, getUserQuotaForPaymentGuardTest(t, member.Id))
+				earned, err := GetActivityRewardAccount(member.Id)
+				require.NoError(t, err)
+				assert.Equal(t, 1250, earned.WheelQuota)
+				assert.Equal(t, 30, earned.CashbackQuota)
 				history, err = ListUsageCashback(member.Id)
 				require.NoError(t, err)
 				assert.Equal(t, day+86400, history[0].ClaimedAt)
 				_, err = claimUsageCashback(member.Id, day, day+86400)
 				assert.Error(t, err)
+				testActivityRewardTransfers(t, db, member.Id, staff.Id, *earned, before)
 			})
 		})
 	}
+}
+
+func testActivityRewardTransfers(t *testing.T, db *gorm.DB, userID, staffID int, earned ActivityRewardAccount, wallet int) {
+	t.Helper()
+	page := &common.PageInfo{Page: 1, PageSize: 20}
+	history, total, err := ListUserActivityRewards(userID, page)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, total, "only a winning batch and a claimed day earn credit")
+	require.Len(t, history, 2)
+	assert.Equal(t, ActivityRewardCashback, history[0].Kind)
+	assert.Equal(t, ActivityRewardWheel, history[1].Kind)
+	_, err = ReviewActivityTransfer(history[0].ID, staffID, ActivityRewardApproved, "")
+	require.Error(t, err, "an earning cannot be reviewed as a pending transfer")
+	request, err := RequestActivityTransfer(userID, earned.Revision)
+	require.NoError(t, err)
+	assert.Equal(t, 1250, request.WheelQuota)
+	assert.Equal(t, 30, request.CashbackQuota)
+	// A rejected request must always fit back into the user's activity
+	// account, even if more rewards arrive while the request is pending.
+	require.NoError(t, operation_setting.LoadWheelConfig(`{"enabled":true,"prizes":[{"amount_usd":1,"weight":1}]}`))
+	common.QuotaPerUnit = common.MaxWalletQuota
+	_, _, err = DrawWheel(userID, 1, uuid.NewString())
+	common.QuotaPerUnit = 100
+	require.ErrorIs(t, err, ErrWalletQuotaLimitExceeded)
+	require.NoError(t, operation_setting.LoadWheelConfig(`{"enabled":true,"prizes":[{"amount_usd":1.25,"weight":1}]}`))
+	_, _, err = DrawWheel(userID, 1, uuid.NewString())
+	require.NoError(t, err)
+	held, err := GetActivityRewardAccount(userID)
+	require.NoError(t, err)
+	assert.Equal(t, 1280, held.PendingQuota)
+	assert.Equal(t, 125, held.WheelQuota)
+	assert.Zero(t, held.CashbackQuota)
+	_, err = RequestActivityTransfer(userID, held.Revision)
+	require.Error(t, err, "only one pending application per user")
+	_, err = ReviewActivityTransfer(request.ID, staffID, ActivityRewardVoided, "  ")
+	require.Error(t, err)
+	returned, err := ReviewActivityTransfer(request.ID, staffID, ActivityRewardReturned, "check again")
+	require.NoError(t, err)
+	assert.Equal(t, ActivityRewardReturned, returned.Status)
+	assert.Equal(t, "check again", returned.Reason)
+	_, err = ReviewActivityTransfer(request.ID, staffID, ActivityRewardApproved, "")
+	require.Error(t, err)
+	restored, err := GetActivityRewardAccount(userID)
+	require.NoError(t, err)
+	assert.Equal(t, 1375, restored.WheelQuota)
+	assert.Equal(t, 30, restored.CashbackQuota)
+	assert.Zero(t, restored.PendingQuota)
+	assert.Equal(t, wallet, getUserQuotaForPaymentGuardTest(t, userID))
+	_, err = RequestActivityTransfer(userID, earned.Revision)
+	require.Error(t, err, "a stale confirmation cannot include new rewards")
+
+	requests := make(chan *ActivityRewardRecord, 2)
+	for range 2 {
+		go func() { r, _ := RequestActivityTransfer(userID, restored.Revision); requests <- r }()
+	}
+	first, second := <-requests, <-requests
+	require.NotEqual(t, first == nil, second == nil)
+	if first == nil {
+		first = second
+	}
+	require.NoError(t, db.Model(&User{}).Where("id = ?", userID).UpdateColumn("status", common.UserStatusDisabled).Error)
+	_, err = ReviewActivityTransfer(first.ID, staffID, ActivityRewardApproved, "")
+	require.Error(t, err)
+	assert.Equal(t, wallet, getUserQuotaForPaymentGuardTest(t, userID))
+	require.NoError(t, db.Model(&User{}).Where("id = ?", userID).UpdateColumn("status", common.UserStatusEnabled).Error)
+	require.NoError(t, db.Model(&User{}).Where("id = ?", userID).UpdateColumn("quota", common.MaxWalletQuota).Error)
+	_, err = ReviewActivityTransfer(first.ID, staffID, ActivityRewardApproved, "")
+	require.ErrorIs(t, err, ErrWalletQuotaLimitExceeded)
+	held, err = GetActivityRewardAccount(userID)
+	require.NoError(t, err)
+	assert.Equal(t, 1405, held.PendingQuota)
+	require.NoError(t, db.Model(&User{}).Where("id = ?", userID).UpdateColumn("quota", wallet).Error)
+	_, _, err = DrawWheel(userID, 1, uuid.NewString())
+	require.NoError(t, err)
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := ReviewActivityTransfer(first.ID, staffID, ActivityRewardApproved, "")
+			results <- err
+		}()
+	}
+	require.NotEqual(t, (<-results) == nil, (<-results) == nil)
+	assert.Equal(t, wallet+1405, getUserQuotaForPaymentGuardTest(t, userID))
+	remaining, err := GetActivityRewardAccount(userID)
+	require.NoError(t, err)
+	assert.Equal(t, 125, remaining.WheelQuota)
+	assert.Zero(t, remaining.PendingQuota)
+	last, err := RequestActivityTransfer(userID, remaining.Revision)
+	require.NoError(t, err)
+	voided, err := ReviewActivityTransfer(last.ID, staffID, ActivityRewardVoided, "  duplicate  ")
+	require.NoError(t, err)
+	assert.Equal(t, "duplicate", voided.Reason)
+	assert.Equal(t, staffID, voided.ReviewedBy)
+	assert.Positive(t, voided.ReviewedAt)
+	remaining, err = GetActivityRewardAccount(userID)
+	require.NoError(t, err)
+	assert.Zero(t, remaining.WheelQuota+remaining.CashbackQuota+remaining.PendingQuota)
+	assert.Equal(t, wallet+1405, getUserQuotaForPaymentGuardTest(t, userID))
+	history, total, err = ListUserActivityRewards(userID, page)
+	require.NoError(t, err)
+	require.EqualValues(t, 7, total)
+	assert.Equal(t, ActivityRewardVoided, history[0].Status)
+	assert.Zero(t, history[0].ReviewedBy)
+	_, total, err = ListUserActivityRewards(staffID, page)
+	require.NoError(t, err)
+	assert.Zero(t, total, "activity logs are scoped to the authenticated user")
 }

@@ -101,7 +101,7 @@ func claimUsageCashback(userID int, dayStart, now int64) (*UsageCashbackDay, err
 	var receipt UsageCashbackDay
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		// A conditional write acquires the SQLite writer lock too. Only its
-		// winner is allowed to credit the balance, in this same transaction.
+		// winner can add activity credit in this same transaction.
 		result := tx.Model(&UsageCashbackDay{}).Where("user_id = ? AND day_start = ? AND claimed_at = 0", userID, dayStart).UpdateColumn("claimed_at", now)
 		if result.Error != nil {
 			return result.Error
@@ -124,15 +124,10 @@ func claimUsageCashback(userID int, dayStart, now int64) (*UsageCashbackDay, err
 			}
 			return err
 		}
-		err := creditTopUpQuota(tx, userID, receipt.RewardQuota, nil)
-		if errors.Is(err, ErrTopUpQuotaLimitExceeded) {
-			return ErrWalletQuotaLimitExceeded
-		}
-		return err
+		return earnActivityReward(tx, userID, ActivityRewardCashback, dayStart, receipt.RewardQuota)
 	})
 	if err != nil {
 		return nil, err
 	}
-	syncCreditUserQuotaCache(userID, receipt.RewardQuota, "usage cashback")
 	return &receipt, nil
 }

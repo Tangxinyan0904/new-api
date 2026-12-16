@@ -65,6 +65,13 @@ export function WheelResults({
               {formatPricingAmount(result.total_usd)}
             </span>
           </div>
+          {result.total_usd > 0 && (
+            <p className='text-muted-foreground mt-2 text-sm'>
+              {t(
+                'Rewards go to your activity credit. Request a transfer to your wallet for administrator approval.'
+              )}
+            </p>
+          )}
           <ol className='mt-3 flex flex-wrap gap-2'>
             {Array.from(result.rewards.entries(), ([position, reward]) => (
               <li

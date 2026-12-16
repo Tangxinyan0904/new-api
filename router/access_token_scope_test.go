@@ -207,7 +207,7 @@ func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 
 func TestCashbackRequiresOwnerAndWriteAccessAndCannotBeReplayed(t *testing.T) {
 	setupRelayRouterTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.UserAccessToken{}, &model.AuditLog{}, &model.CasbinRule{}, &model.UsageCashbackDay{}, &model.UserSession{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.UserAccessToken{}, &model.AuditLog{}, &model.CasbinRule{}, &model.UsageCashbackDay{}, &model.UserSession{}, &model.ActivityRewardAccount{}, &model.ActivityRewardRecord{}))
 	engine := gin.New()
 	SetApiRouter(engine)
 	owner := model.User{Username: "cash-owner", AffCode: "cash-owner", Role: common.RoleCommonUser, AuthVersion: 1, Quota: 20, Status: common.UserStatusEnabled, Group: "default"}
@@ -239,7 +239,7 @@ func TestCashbackRequiresOwnerAndWriteAccessAndCannotBeReplayed(t *testing.T) {
 		engine.ServeHTTP(rec, req)
 		return rec
 	}
-	for _, path := range []string{"activities", "cashback"} {
+	for _, path := range []string{"activities", "cashback", "activity-rewards/history"} {
 		assert.Equal(t, http.StatusUnauthorized, send(http.MethodGet, path, "").Code)
 		assert.Equal(t, http.StatusOK, send(http.MethodGet, path, readKey).Code)
 	}
@@ -262,7 +262,48 @@ func TestCashbackRequiresOwnerAndWriteAccessAndCannotBeReplayed(t *testing.T) {
 	}
 	require.NoError(t, model.DB.First(&owner, owner.Id).Error)
 	require.NoError(t, model.DB.First(&other, other.Id).Error)
+	assert.Equal(t, 20, owner.Quota)
+	assert.Equal(t, 30, other.Quota)
+	account, err := model.GetActivityRewardAccount(owner.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 60, account.CashbackQuota)
+	body, err = common.Marshal(map[string]any{"user_id": other.Id, "revision": account.Revision})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, send(http.MethodPost, "activity-rewards/transfer", readKey).Code)
+	var request struct {
+		Success bool
+		Data    model.ActivityRewardRecord
+	}
+	require.NoError(t, common.Unmarshal(send(http.MethodPost, "activity-rewards/transfer", session.AccessToken).Body.Bytes(), &request))
+	require.True(t, request.Success)
+	assert.Equal(t, owner.Id, request.Data.UserID)
+	assert.Equal(t, 60, request.Data.CashbackQuota)
+
+	admin := model.User{Username: "activity-staff", AffCode: "act-staff", Role: common.RoleAdminUser, AuthVersion: 1, Status: common.UserStatusEnabled, Group: "default"}
+	require.NoError(t, model.DB.Create(&admin).Error)
+	suffix, err = common.GenerateRandomCharsKey(43)
+	require.NoError(t, err)
+	adminReadKey := model.AccessTokenPrefix + suffix
+	reader := model.UserAccessToken{Name: "review list", TokenHash: model.AccessTokenFingerprint(adminReadKey), TokenHint: model.AccessTokenHint(adminReadKey)}
+	require.NoError(t, reader.SetScopes([]string{"billing:read"}))
+	require.NoError(t, model.CreateUserAccessToken(admin.Id, &reader, service.AccessTokenMaxPerUser))
+	const queue = "activity-rewards/requests"
+	assert.Equal(t, http.StatusForbidden, send(http.MethodGet, queue, session.AccessToken).Code)
+	assert.Equal(t, http.StatusOK, send(http.MethodGet, queue, adminReadKey).Code)
+	base := queue + "/" + strconv.FormatInt(request.Data.ID, 10)
+	for _, path := range []string{base + "/approve", base + "/reject"} {
+		assert.Equal(t, http.StatusUnauthorized, send(http.MethodPost, path, "").Code)
+		assert.Equal(t, http.StatusForbidden, send(http.MethodPost, path, session.AccessToken).Code)
+		assert.Equal(t, http.StatusForbidden, send(http.MethodPost, path, adminReadKey).Code)
+	}
+	staff, err := service.CreateLoginSession(admin.Id, "password", "127.0.0.1", "review-test")
+	require.NoError(t, err)
+	var decision struct{ Success bool }
+	require.NoError(t, common.Unmarshal(send(http.MethodPost, base+"/approve", staff.AccessToken).Body.Bytes(), &decision))
+	require.True(t, decision.Success)
+	require.NoError(t, model.DB.First(&owner, owner.Id).Error)
 	assert.Equal(t, 80, owner.Quota)
+	require.NoError(t, model.DB.First(&other, other.Id).Error)
 	assert.Equal(t, 30, other.Quota)
 }
 
