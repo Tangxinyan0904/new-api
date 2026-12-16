@@ -136,6 +136,45 @@ it('updates percentage formatting on language changes, including an invalid loca
   }
 })
 
+it('only replaces the selected activity rules and keeps the current rate and cap visible', () => {
+  const center = {
+    now: today,
+    wheel: { ...ongoing, threshold_usd: 50 },
+    cashback,
+    invite: { ...ongoing, rate_percent: 4, invitee_cap_quota: 0, period: 2 },
+    notices: {
+      cashback:
+        '**Claim today**\n<b onclick="bad()">Only once</b><script>bad()</script>[Guide](/docs)',
+      wheel: 'Wheel only',
+      invite: '   ',
+    },
+  }
+  const view = render(<ActivityCards center={center} event='cashback' />)
+  expect(screen.getByText('Claim today').tagName).toBe('STRONG')
+  expect(screen.getByText('Only once')).not.toHaveAttribute('onclick')
+  expect(view.container.querySelector('script')).toBeNull()
+  expect(screen.getByRole('link', { name: 'Guide' })).toHaveAttribute(
+    'href',
+    '/docs'
+  )
+  expect(screen.getByText('6% cashback')).toBeVisible()
+  expect(screen.getByText(/Daily cap per user/)).toBeVisible()
+  expect(screen.queryByText(/Only net wallet charges/)).not.toBeInTheDocument()
+  expect(screen.queryByText('Wheel only')).not.toBeInTheDocument()
+  view.rerender(<ActivityCards center={center} event='invite' />)
+  expect(screen.getByText(/Friends invited before/)).toBeVisible()
+  expect(screen.getByText(/Rebate cap per friend/)).toBeVisible()
+  view.rerender(<ActivityCards center={center} event='wheel' />)
+  expect(screen.getByText('Wheel only')).toBeVisible()
+  expect(screen.queryByText('Claim today')).not.toBeInTheDocument()
+  view.rerender(
+    <ActivityCards center={{ ...center, notices: {} }} event='cashback' />
+  )
+  expect(
+    screen.getByText(/do not roll over and cannot be claimed later/)
+  ).toBeVisible()
+})
+
 it('renders all schedules and links without fetching individual histories', async () => {
   useAuthStore.getState().auth.setUser({ id: 42, username: 'test', role: 1 })
   const get = vi.spyOn(api, 'get').mockResolvedValue({

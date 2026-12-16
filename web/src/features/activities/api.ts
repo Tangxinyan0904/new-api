@@ -30,6 +30,7 @@ export type CashbackConfig = ScheduledActivity & {
 }
 export interface ActivityCenter {
   now: number
+  notices?: Partial<Record<ActivityName, string>>
   rewards?: ActivityCredit
   wheel: ScheduledActivity & { threshold_usd: number }
   cashback: CashbackConfig

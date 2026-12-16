@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { ContentSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { ActivityNoticesSection } from './activity-notices-section'
 import { AnnouncementsSection } from './announcements-section'
 import { ApiInfoSection } from './api-info-section'
 import { ChatSettingsSection } from './chat-settings-section'
@@ -61,6 +62,15 @@ const CONTENT_SECTIONS = [
         enabled={settings['console_setting.announcements_enabled']}
         data={settings['console_setting.announcements']}
         apiKeyNotice={settings['console_setting.api_key_notice']}
+      />
+    ),
+  },
+  {
+    id: 'activity-notices',
+    titleKey: 'Activity notices',
+    build: (settings: ContentSettings) => (
+      <ActivityNoticesSection
+        value={settings['console_setting.activity_notices']}
       />
     ),
   },
