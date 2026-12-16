@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"math"
 	"mime"
@@ -69,6 +71,192 @@ export const protocols = {openai_video: {
   render: function(ctx, task) { return {id: task.task_id, status: "completed"}; }
 }};
 `
+
+func TestHappyWanGateway(t *testing.T) {
+	source, err := plugins.Source("opendesign-happywan")
+	require.NoError(t, err)
+	plugin, err := pluginruntime.NewRegistry().Register(source, pluginruntime.Options{})
+	require.NoError(t, err)
+	newRequest := func(t *testing.T, body map[string]any, files []map[string]any) (*TaskAdaptor, *gin.Context, *relaycommon.RelayInfo) {
+		t.Helper()
+		a := New(plugin)
+		info := &relaycommon.RelayInfo{
+			ChannelMeta:     &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeTaskPlugin, ChannelBaseUrl: service.OpenDesignMediaOrigin, ApiKey: "qa-vendor", UpstreamModelName: "happywan"},
+			TaskRelayInfo:   &relaycommon.TaskRelayInfo{PublicTaskID: "task_public"},
+			OriginModelName: "happywan",
+		}
+		a.Init(info)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		t.Cleanup(func() { common.CleanupBodyStorage(c) })
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+		c.Set(pluginruntime.ContextKeyPinnedEndpoint, pluginruntime.PinnedEndpoint{Plugin: plugin, Protocol: "openai_video", Model: "happywan"})
+		c.Set(pluginruntime.ContextKeyProtocolRequest, pluginruntime.ProtocolRequestContext{
+			RouteRequestContext: pluginruntime.RouteRequestContext{Body: body, Files: files},
+			Protocol:            "openai_video", Operation: "create", Model: "happywan",
+		})
+		return a, c, info
+	}
+
+	t.Run("text to video and smart duration settlement", func(t *testing.T) {
+		a, c, info := newRequest(t, map[string]any{"kind": "json", "value": map[string]any{
+			"model": "happywan", "prompt": " star trail ", "duration": -1, "generate_audio": false, "watermark": false, "resolution": "1080p", "ratio": "21:9",
+		}}, nil)
+		require.Nil(t, a.ValidateRequestAndSetAction(c, info))
+		url, err := a.BuildRequestURL(info)
+		require.NoError(t, err)
+		assert.Equal(t, service.OpenDesignVideoTasks, url)
+		req := httptest.NewRequest(http.MethodPost, url, nil)
+		require.NoError(t, a.BuildRequestHeader(c, req, info))
+		assert.Equal(t, "Bearer qa-vendor", req.Header.Get("Authorization"))
+		assert.Equal(t, "task_public", req.Header.Get("Idempotency-Key"))
+		facts, err := a.ExtractUsageFactsValidated(c, info)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"seconds": float64(45), "input_seconds": float64(0), "resolution": "1080p", "generate_audio": false}, facts)
+		body, err := a.BuildRequestBody(c, info)
+		require.NoError(t, err)
+		raw, err := io.ReadAll(body)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"model":"happywan","prompt":"star trail","ratio":"21:9","resolution":"1080p","duration":-1,"generate_audio":false,"watermark":false}`, string(raw))
+
+		parsed, taskErr := a.ParseResponse(c, &http.Response{StatusCode: 202, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"task_id":"upstream-1","status":"queued"}`))}, info)
+		require.Nil(t, taskErr)
+		require.Equal(t, "upstream-1", parsed.UpstreamTaskID)
+		task := &model.Task{TaskID: info.PublicTaskID, Data: parsed.TaskData, Properties: model.Properties{OriginModelName: "happywan"},
+			PrivateData: model.TaskPrivateData{UpstreamTaskID: parsed.UpstreamTaskID, PluginState: parsed.PluginState}}
+		ctx, err := a.queryContext(task, info.ApiKey, info.ChannelBaseUrl, "")
+		require.NoError(t, err)
+		query, err := plugin.CallRequestDescriptor(t.Context(), "buildQueryRequest", ctx)
+		require.NoError(t, err)
+		assert.Equal(t, service.OpenDesignVideoTasks+"/upstream-1", query.URL)
+		assert.Equal(t, "Bearer qa-vendor", query.Headers["Authorization"])
+		for _, tc := range []struct{ response, status string }{
+			{`{"status":"queued"}`, "QUEUED"},
+			{`{"status":"running","progress":24}`, "IN_PROGRESS"},
+			{`{"status":"cancelled"}`, "FAILURE"},
+			{`{"status":"failed","error":{"code":"policy","message":"https://signed.invalid/secret"}}`, "FAILURE"},
+			{`{"status":"succeeded","duration":99999}`, "SUCCESS"},
+		} {
+			result, err := a.ParseTaskResult(task, nil, []byte(tc.response))
+			require.NoError(t, err)
+			assert.Equal(t, tc.status, result.Status)
+			assert.Empty(t, result.UsageFacts)
+			assert.NotContains(t, result.Reason, "secret")
+		}
+		task.Data = []byte(`{"status":"succeeded","task_id":"upstream-1","duration":"7","usage":{"input_seconds":999},"assets":[{"url":"https://signed.invalid/secret"}]}`)
+		task.Status = model.TaskStatusSuccess
+		result, err := a.ParseTaskResult(task, nil, task.Data)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"seconds": float64(7)}, result.UsageFacts)
+		public, err := a.ConvertToOpenAIVideo(task)
+		require.NoError(t, err)
+		assert.Contains(t, string(public), `"id":"task_public"`)
+		assert.Contains(t, string(public), `"seconds":7`)
+		assert.NotContains(t, string(public), "secret")
+		assert.NotContains(t, string(public), "upstream-1")
+		artifacts, err := a.ListArtifacts(task)
+		require.NoError(t, err)
+		assert.Equal(t, []channel.TaskArtifact{{Key: "video", Type: "video", MimeType: "video/mp4"}}, artifacts)
+	})
+
+	t.Run("pinned multipart uses signed uploads only after validation", func(t *testing.T) {
+		for _, valid := range []bool{false, true} {
+			var form bytes.Buffer
+			w := multipart.NewWriter(&form)
+			part, err := w.CreatePart(textproto.MIMEHeader{"Content-Disposition": {`form-data; name="first_frame"; filename="frame.png"`}, "Content-Type": {"image/png"}})
+			require.NoError(t, err)
+			var data bytes.Buffer
+			if valid {
+				require.NoError(t, png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 2))))
+			} else {
+				data.WriteString("\x89PNG\r\n\x1a\nmissing header")
+			}
+			_, err = part.Write(data.Bytes())
+			require.NoError(t, err)
+			fields := map[string][]string{"model": {"happywan"}, "prompt": {"a cloud"}, "duration": {"45"}, "generate_audio": {"false"}}
+			for key, value := range fields {
+				require.NoError(t, w.WriteField(key, value[0]))
+			}
+			require.NoError(t, w.Close())
+			files := []map[string]any{{"ref": pluginruntime.FileReference("first_frame", 0), "field": "first_frame", "size": data.Len(), "mimeType": "image/png"}}
+			a, c, info := newRequest(t, map[string]any{"kind": "multipart", "fields": fields, "files": files}, files)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", &form)
+			c.Request.Header.Set("Content-Type", w.FormDataContentType())
+			taskErr := a.ValidateRequestAndSetAction(c, info)
+			if !valid {
+				require.NotNil(t, taskErr)
+				assert.Equal(t, 400, taskErr.StatusCode)
+				continue
+			}
+			require.Nil(t, taskErr)
+			url, err := a.BuildRequestURL(info)
+			require.NoError(t, err)
+			assert.Equal(t, service.OpenDesignVideoTasks, url)
+			facts, err := a.ExtractUsageFactsValidated(c, info)
+			require.NoError(t, err)
+			assert.Equal(t, false, facts["generate_audio"])
+			assert.Equal(t, float64(45), facts["seconds"])
+		}
+	})
+
+	t.Run("reject bad fields before upload or billing", func(t *testing.T) {
+		for _, fields := range []map[string]any{
+			{"duration": 0}, {"duration": 46}, {"duration": 3.5}, {"duration": 4, "seconds": "5"}, {"resolution": "4k"},
+			{"omni_reference_task_type": "edit", "ratio": "adaptive", "duration": -1},
+			{"omni_reference_task_type": "extend"}, {"signedUploads": map[string]any{"videoSeconds": 0}},
+			{"last_frame": "https://example.org/frame.png"}, {"first_frame": "https://example.org/frame.png", "reference_images": []string{"https://example.org/two.png"}},
+			{"reference_images": []string{"file:///tmp/frame.png"}}, {"generate_audio": "false"},
+			{"reference_videos": []string{"https://media.example/unmeasured.mp4"}},
+			{"size": "720x1280", "resolution": "480p"}, {"size": "1280x720", "ratio": "9:16"},
+		} {
+			fields["prompt"] = "selection"
+			a, c, info := newRequest(t, map[string]any{"kind": "json", "value": fields}, nil)
+			require.NotNil(t, a.ValidateRequestAndSetAction(c, info), "%v", fields)
+		}
+	})
+
+	t.Run("content API references retain their protocol and isolate signed downloads", func(t *testing.T) {
+		a, c, info := newRequest(t, map[string]any{"kind": "json", "value": map[string]any{
+			"prompt": "new background", "input_reference": "https://media.example/frame.png", "seconds": "2", "size": "1080x1920",
+		}}, nil)
+		require.Nil(t, a.ValidateRequestAndSetAction(c, info))
+		url, err := a.BuildRequestURL(info)
+		require.NoError(t, err)
+		assert.Equal(t, service.OpenDesignMediaOrigin+"/api/v3/contents/generations/tasks", url)
+		body, err := a.BuildRequestBody(c, info)
+		require.NoError(t, err)
+		raw, err := io.ReadAll(body)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"model":"happywan","duration":2,"ratio":"9:16","resolution":"1080p","generate_audio":true,"watermark":false,"content":[{"type":"text","text":"new background"},{"type":"image_url","image_url":{"url":"https://media.example/frame.png"},"role":"first_frame"}]}`, string(raw))
+		ratios, err := a.EstimateBillingValidated(c, info)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]float64{"seconds": 5}, ratios)
+		parsed, taskErr := a.ParseResponse(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"id":"upstream-2"}`))}, info)
+		require.Nil(t, taskErr)
+		var state map[string]any
+		require.NoError(t, common.Unmarshal(parsed.PluginState, &state))
+		assert.Equal(t, "content", state["api"])
+		downloadCtx := map[string]any{"apiKey": info.ApiKey, "baseUrl": info.ChannelBaseUrl, "upstreamTaskId": parsed.UpstreamTaskID, "state": state, "artifactKey": "video"}
+		const signed = "https://cdn.example/download.mp4?sig=fixture"
+		fetchCtx := pluginruntime.WithFetcher(t.Context(), func(_ context.Context, req pluginruntime.FetchRequest) (pluginruntime.FetchResponse, error) {
+			assert.Equal(t, url+"/upstream-2/content", req.URL)
+			if req.Method == "HEAD" {
+				return pluginruntime.FetchResponse{Status: http.StatusMethodNotAllowed}, nil
+			}
+			assert.Equal(t, "GET", req.Method)
+			assert.Equal(t, "bytes=0-0", req.Headers["Range"])
+			assert.Equal(t, "Bearer qa-vendor", req.Headers["Authorization"])
+			return pluginruntime.FetchResponse{Status: 302, Headers: map[string]string{"Location": signed}}, nil
+		})
+		descriptor, err := plugin.CallRequestDescriptor(fetchCtx, "buildContentRequest", downloadCtx)
+		require.NoError(t, err)
+		assert.Equal(t, signed, descriptor.URL)
+		assert.True(t, descriptor.Credentialless)
+		assert.Empty(t, descriptor.Headers)
+		downloadCtx["upstreamTaskId"] = "../secrets"
+		_, err = plugin.CallRequestDescriptor(fetchCtx, "buildContentRequest", downloadCtx)
+		assert.Error(t, err)
+	})
+}
 
 func TestTaskAdaptorRejectsDeprecatedClientResponse(t *testing.T) {
 	source := strings.Replace(mockPlugin, `taskData: {accepted: true, status: resp.statusCode},`, `taskData: {}, clientResponse: {id: ctx.publicTaskId},`, 1)

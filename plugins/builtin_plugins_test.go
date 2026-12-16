@@ -161,11 +161,14 @@ func TestBuiltInTaskPluginResponsesAndUsageContracts(t *testing.T) {
 			actualKeys = append(actualKeys, entry.Name())
 		}
 	}
-	// Every other directory holds a request processing plugin, which has no
-	// task part.
-	allKeys := slices.Concat(expectedKeys, slices.Collect(maps.Keys(requestPluginHooks)))
+	// HappyWan exposes the OpenAI video protocol only. The remaining task
+	// plugins also implement all three Responses modes tested below.
+	allKeys := slices.Concat(expectedKeys, []string{"opendesign-happywan"}, slices.Collect(maps.Keys(requestPluginHooks)))
 	slices.Sort(allKeys)
 	assert.Equal(t, allKeys, actualKeys)
+	happy, found := generation.LookupEndpoint("POST", "/v1/videos", "happywan")
+	require.True(t, found)
+	assert.Equal(t, "opendesign-happywan", happy.Plugin.Meta.Key)
 
 	for _, key := range expectedKeys {
 		t.Run(key, func(t *testing.T) {

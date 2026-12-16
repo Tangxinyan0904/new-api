@@ -39,6 +39,7 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/geoip/status",
 	"GET /api/channel-monitor/public-summary",
 	"GET /pg/image-studio/capabilities",
+	"GET /pg/video-studio/capabilities",
 
 	// Anonymous account entry points.
 	"GET /api/verification",
@@ -76,6 +77,24 @@ var accessTokenExemptRoutes = []string{
 	// API key authentication (TokenAuthReadOnly).
 	"GET /api/usage/token/",
 	"GET /api/log/token",
+}
+
+func TestHappyWanUploadLimitsArePublicCrossOrigin(t *testing.T) {
+	engine := newAccessTokenScopeTestEngine(t)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/pg/video-studio/capabilities", nil)
+	req.Header.Set("Origin", "https://client.example")
+	engine.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "*", rec.Header().Get("Access-Control-Allow-Origin"))
+	assert.Contains(t, rec.Header().Get("Cache-Control"), "no-store")
+	var response struct {
+		Data struct {
+			Limits map[string]int `json:"happywan_upload"`
+		}
+	}
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+	assert.Equal(t, middleware.TaskPluginUploadLimits(), response.Data.Limits)
 }
 
 func TestImageStudioCapabilityIsPublicAndNotCached(t *testing.T) {
