@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/geoip_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/performance_setting"
@@ -260,6 +261,9 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == console_setting.ActivityNoticesOptionKey {
+		return console_setting.ValidateActivityNotices(value)
+	}
 	if key == ratio_setting.RecommendedGroupsOption {
 		var groups []string
 		if err := common.UnmarshalJsonStr(value, &groups); err != nil || groups == nil {
@@ -371,7 +375,7 @@ func validateOptionValue(key string, value string) error {
 
 func UpdateOption(key string, value string) error {
 	switch key {
-	case operation_setting.OrderLimitOptionKey, operation_setting.WheelOptionKey, operation_setting.WalletMinPreConsumeOptionKey,
+	case console_setting.ActivityNoticesOptionKey, operation_setting.OrderLimitOptionKey, operation_setting.WheelOptionKey, operation_setting.WalletMinPreConsumeOptionKey,
 		operation_setting.InvoiceMinimumRechargeOptionKey, ratio_setting.RecommendedGroupsOption,
 		operation_setting.SupportWebhookOptionKey, operation_setting.TicketAdminEmailOptionKey, operation_setting.UsageCashbackOptionKey:
 		return UpdateOptionsBulk(map[string]string{key: value})

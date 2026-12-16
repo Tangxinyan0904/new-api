@@ -25,6 +25,24 @@ var (
 	slugRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 )
 
+const ActivityNoticesOptionKey = "console_setting.activity_notices"
+
+func ValidateActivityNotices(value string) error {
+	var notices map[string]*string
+	if common.UnmarshalJsonStr(value, &notices) != nil || notices == nil {
+		return common.NewMessage("Invalid activity notices.")
+	}
+	for name, notice := range notices {
+		if notice == nil || (name != "wheel" && name != "cashback" && name != "invite") {
+			return common.NewMessage("Invalid activity notices.")
+		}
+		if utf8.RuneCountInString(*notice) > 4000 {
+			return common.NewMessage("Each activity notice can contain up to 4,000 characters.")
+		}
+	}
+	return nil
+}
+
 const maxAPIKeyNoticeLength = 500
 
 func ValidateAPIKeyNotice(notice string) error {

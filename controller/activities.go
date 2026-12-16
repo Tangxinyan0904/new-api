@@ -6,6 +6,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 )
@@ -20,7 +21,12 @@ func GetActivityCenter(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	// The settings loader replaces the entire map on each save.
+	common.OptionMapRWMutex.RLock()
+	notices := console_setting.GetConsoleSetting().ActivityNotices
+	common.OptionMapRWMutex.RUnlock()
 	common.ApiSuccess(c, gin.H{
+		"notices":  notices,
 		"rewards":  rewards,
 		"now":      common.GetTimestamp(),
 		"wheel":    gin.H{"enabled": wheel.Enabled, "starts_at": wheel.StartsAt, "ends_at": wheel.EndsAt, "threshold_usd": operation_setting.WheelThresholdUSD},

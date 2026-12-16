@@ -30,6 +30,7 @@ import { formatNumber } from '@/lib/format'
 import type { ActivityCenter, ActivityName } from '../api'
 import { formatActivityQuota } from '../rewards'
 import { activityDateTime, activityStatus } from '../schedule'
+import { ActivityRules } from './activity-rules'
 
 export function ActivityCards({
   center,
@@ -53,17 +54,7 @@ export function ActivityCards({
         amount: formatPricingAmount(wheel.threshold_usd),
       }),
       description: t('Earn spins from online top-ups and win activity credit.'),
-      rules: [
-        t(
-          'Only the amount credited by online top-ups during the activity counts.'
-        ),
-        t(
-          'Spin during the activity. Unused spins and progress carry over when it reopens.'
-        ),
-        t(
-          'Rewards go to your activity credit. Request a transfer to your wallet for administrator approval.'
-        ),
-      ],
+      limit: undefined,
     },
     {
       id: 'cashback',
@@ -74,23 +65,9 @@ export function ActivityCards({
         rate: formatNumber(cashback.rate_percent, locale),
       }),
       description: t('Claim yesterday’s cashback as activity credit.'),
-      rules: [
-        t('Daily cap per user {{amount}}', {
-          amount: cap(cashback.daily_cap_quota),
-        }),
-        t(
-          'Only net wallet charges settled during the activity count. Holds, refunds, failed calls and subscription usage are excluded.'
-        ),
-        t(
-          'Each user’s first eligible API charge of the day sets their rate and daily cap.'
-        ),
-        t(
-          'Claim once on the next day before midnight Beijing time, including after the last activity day. Unclaimed cashback expires.'
-        ),
-        t(
-          'Rewards go to your activity credit. Request a transfer to your wallet for administrator approval.'
-        ),
-      ],
+      limit: t('Daily cap per user {{amount}}', {
+        amount: cap(cashback.daily_cap_quota),
+      }),
     },
     {
       id: 'invite',
@@ -101,21 +78,10 @@ export function ActivityCards({
         rate: formatNumber(invite.rate_percent, locale),
       }),
       description: t('Invite friends and earn rebates when they top up.'),
-      rules: [
-        t('Period {{period}} · Rebate cap per friend {{amount}}', {
-          period: formatNumber(invite.period, locale),
-          amount: cap(invite.invitee_cap_quota),
-        }),
-        t(
-          'Friends invited before the activity also qualify. Only top-ups completed during the activity earn rebates. Earlier payments are never counted retroactively.'
-        ),
-        t(
-          'Pausing, extending or editing the rate keeps each friend’s used allowance. Only starting a new period resets it.'
-        ),
-        t(
-          'Registration bonuses are unchanged. Earned rewards can still be transferred under the usual rules when the activity is closed.'
-        ),
-      ],
+      limit: t('Period {{period}} · Rebate cap per friend {{amount}}', {
+        period: formatNumber(invite.period, locale),
+        amount: cap(invite.invitee_cap_quota),
+      }),
     },
   ] as const
   const status = {
@@ -133,7 +99,7 @@ export function ActivityCards({
       {activities
         .filter((a) => !event || event === a.id)
         .map(
-          ({ id, title, icon: Icon, tone, headline, description, rules }) => {
+          ({ id, title, icon: Icon, tone, headline, description, limit }) => {
             const schedule = center[id]
             const start =
               activityDateTime(schedule.starts_at).replace('T', ' ') ||
@@ -154,7 +120,7 @@ export function ActivityCards({
                 action={<StatusBadge {...badge} copyable={false} size='md' />}
                 contentClassName={
                   event
-                    ? 'grid gap-4 md:grid-cols-[minmax(15rem,1fr)_2fr]'
+                    ? 'grid min-w-0 gap-4 md:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)]'
                     : 'flex flex-1 flex-col gap-5'
                 }
               >
@@ -191,15 +157,17 @@ export function ActivityCards({
                   </div>
                 </div>
                 {event ? (
-                  <div>
+                  <div className='min-w-0'>
                     <h4 className='mb-1.5 text-sm font-semibold'>
-                      {t('Activity rules')}
+                      {center.notices?.[id]?.trim()
+                        ? t('Activity notices')
+                        : t('Activity rules')}
                     </h4>
-                    <ul className='text-muted-foreground list-disc space-y-1 ps-4 text-sm leading-relaxed'>
-                      {rules.map((rule) => (
-                        <li key={rule}>{rule}</li>
-                      ))}
-                    </ul>
+                    <ActivityRules
+                      activity={id}
+                      notice={center.notices?.[id]}
+                      limit={limit}
+                    />
                   </div>
                 ) : (
                   <Button

@@ -463,6 +463,50 @@ func TestCashbackClaimRecordsOnlyOneCreditAndAudit(t *testing.T) {
 	assert.Equal(t, "400", auditParamJSON(t, entries[0].Other.Op.Params["quota"]))
 }
 
+func TestActivityNoticesPersistAndReplaceOnlyThePublishedCopy(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}, &model.ActivityRewardAccount{}))
+	const key = "console_setting.activity_notices"
+	previousOptions, previousConsole := common.OptionMap, *console_setting.GetConsoleSetting()
+	common.OptionMap = map[string]string{}
+	t.Cleanup(func() {
+		common.OptionMap = previousOptions
+		*console_setting.GetConsoleSetting() = previousConsole
+	})
+
+	read := func() map[string]string {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Set("id", 42)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/user/activities", nil)
+		GetActivityCenter(c)
+		var response struct {
+			Success bool
+			Data    struct{ Notices map[string]string }
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+		require.True(t, response.Success)
+		return response.Data.Notices
+	}
+	notices := map[string]string{"wheel": "🎁", "cashback": "**Yesterday**\n<b>Claim now</b>", "invite": strings.Repeat("🎉", 4000)}
+	raw, err := common.Marshal(notices)
+	require.NoError(t, err)
+	require.NoError(t, model.UpdateOption(key, string(raw)))
+	require.Equal(t, notices, read())
+
+	for _, invalid := range []string{"null", "[]", `{"other":"unknown"}`, `{"wheel":null}`, `{"invite":1}`, `{"cashback":"` + strings.Repeat("奖", 4001) + `"}`} {
+		require.Error(t, model.UpdateOption(key, invalid))
+	}
+	var saved model.Option
+	require.NoError(t, db.Where(&model.Option{Key: key}).First(&saved).Error)
+	assert.JSONEq(t, string(raw), saved.Value)
+	assert.Equal(t, notices, read())
+	require.NoError(t, model.UpdateOption(key, `{"cashback":"Yesterday only"}`))
+	assert.Equal(t, map[string]string{"cashback": "Yesterday only"}, read())
+	require.NoError(t, model.UpdateOption(key, "{}"))
+	assert.Empty(t, read())
+}
+
 func TestActivityRewardTransferAudit(t *testing.T) {
 	db := setupManageUserTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.UsageCashbackDay{}, &model.ActivityRewardAccount{}, &model.ActivityRewardRecord{}))
