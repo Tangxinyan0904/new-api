@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -339,7 +341,7 @@ func GetTicketRefundInfo(c *gin.Context) {
 		common.ApiErrorT(c, "Refund details are only available for refund tickets")
 		return
 	}
-	info, err := model.GetTicketRefundInfo(detail.UserId, todayStart, weekStart)
+	info, err := model.GetTicketRefundInfo(id, detail.UserId, todayStart, weekStart)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -355,7 +357,14 @@ func ClearTicketOwnerQuota(c *gin.Context) {
 	if !ok {
 		return
 	}
-	adjustment, err := model.ClearTicketOwnerQuota(id, c.GetInt("role"))
+	var expected *model.TicketRefundPreview
+	if c.Request.ContentLength != 0 {
+		if err := common.DecodeJson(c.Request.Body, &expected); err != nil || expected == nil {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+	}
+	adjustment, err := model.ClearTicketOwnerQuota(id, c.GetInt("id"), c.GetInt("role"), expected)
 	if err != nil {
 		if errors.Is(err, model.ErrUserQuotaPermission) {
 			common.ApiErrorT(c, "No permission to update users of same or higher permission level")
@@ -375,7 +384,24 @@ func ClearTicketOwnerQuota(c *gin.Context) {
 		"to":              adjustment.After,
 	}
 	content := auditContentEN(action, params)
-	model.RecordOperationAuditLog(c.GetInt("id"), c.GetInt("role"), content, c.ClientIP(), action, params,
+	adminParams := maps.Clone(params)
+	receipt := adjustment.Receipt
+	if receipt.RebateQuota > 0 {
+		adminParams["inviter_id"] = receipt.InviterID
+		adminParams["inviter_rebate_reversal"] = receipt.RebateQuota
+		if receipt.DebtQuota > 0 {
+			adminParams["rebate_debt"] = receipt.DebtQuota
+		}
+		if receipt.PendingReduction > 0 {
+			adminParams["rebate_request_id"] = receipt.PendingRequestID
+			adminParams["pending_reduction"] = receipt.PendingReduction
+		}
+		rebateAction := "affiliate.refund_reversal"
+		rebateParams := model.AuditFields{"quota": receipt.RebateQuota, "amount": logger.LogQuota(receipt.RebateQuota)}
+		model.RecordOperationAuditLog(receipt.InviterID, c.GetInt("role"), auditContentEN(rebateAction, rebateParams),
+			"", rebateAction, rebateParams, auditOperatorInfo(c), nil, c)
+	}
+	model.RecordOperationAuditLog(c.GetInt("id"), c.GetInt("role"), content, c.ClientIP(), action, adminParams,
 		auditOperatorInfo(c), &model.AuditRequestInfo{
 			Method: c.Request.Method, Route: c.FullPath(), Status: http.StatusOK, Success: true,
 		}, c)

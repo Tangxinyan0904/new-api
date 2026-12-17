@@ -30,7 +30,7 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber, formatQuota } from '@/lib/format'
+import { formatLogQuota, formatNumber, formatQuota } from '@/lib/format'
 
 import { getAffiliateTransferActionState } from '../lib/affiliate'
 import type { AffiliateRebateSummary, UserWalletData } from '../types'
@@ -203,7 +203,12 @@ export function AffiliateRewardsCard({
         <div className='grid grid-cols-2 gap-2 text-center sm:grid-cols-4'>
           {[
             [t('Invitation Reward'), formatQuota(inviteReward)],
-            [t('Recharge Rebate'), formatQuota(rechargeRebate)],
+            [
+              t('Recharge Rebate'),
+              rechargeRebate < 0
+                ? formatLogQuota(rechargeRebate)
+                : formatQuota(rechargeRebate),
+            ],
             [
               t('Invited Recharge'),
               formatQuota(rebateSummary?.total_invited_recharge_quota ?? 0),
@@ -223,6 +228,14 @@ export function AffiliateRewardsCard({
             </div>
           ))}
         </div>
+
+        {rechargeRebate < 0 && (
+          <p className='text-destructive text-sm'>
+            {t(
+              'A refund left your rebate balance negative. Future recharge rebates will cover the difference. Your wallet is unaffected.'
+            )}
+          </p>
+        )}
 
         <div className='grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(280px,0.7fr)]'>
           <div className='bg-background/60 flex flex-col gap-3 rounded-md border p-3'>

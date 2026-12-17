@@ -31,7 +31,12 @@ interface AffiliateTransferHistoryViewState {
 }
 
 interface AffiliateTransferStatusConfig {
-  labelKey: 'Approved' | 'Rejected' | 'Pending' | 'Unknown'
+  labelKey:
+    | 'Approved'
+    | 'Rejected'
+    | 'Pending'
+    | 'Cancelled after refund'
+    | 'Unknown'
   variant: 'success' | 'danger' | 'warning' | 'neutral'
 }
 
@@ -42,6 +47,7 @@ const TRANSFER_STATUS_CONFIG: Partial<
 > = {
   approved: { labelKey: 'Approved', variant: 'success' },
   rejected: { labelKey: 'Rejected', variant: 'danger' },
+  cancelled: { labelKey: 'Cancelled after refund', variant: 'neutral' },
   pending: { labelKey: 'Pending', variant: 'warning' },
 }
 

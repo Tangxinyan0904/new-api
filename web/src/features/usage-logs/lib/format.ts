@@ -575,6 +575,8 @@ const AUDIT_TEMPLATES: Record<string, string> = {
     'Rejected rebate transfer request #{{request_id}} for user {{target_user_id}}: invitation {{invite_reward_quota}}, recharge {{recharge_rebate_quota}}, total {{total_quota}}',
   'affiliate.transfer.auto_approved':
     'Rebate transfer of {{amount}} credited automatically',
+  'affiliate.refund_reversal':
+    'Reversed {{amount}} in recharge rebates after a refund',
   'affiliate.settings.update':
     'Updated invitation rebate settings: rebate {{rebate_enabled}}, rate {{rebate_rate_percent}}%',
   'affiliate.period.start':
@@ -692,6 +694,7 @@ export function renderAuditContent(
   if (
     (op.action.startsWith('activity.') ||
       op.action === 'affiliate.transfer.approved_for_user' ||
+      op.action === 'affiliate.refund_reversal' ||
       op.action === 'affiliate.transfer.auto_approved') &&
     typeof params.quota === 'number' &&
     Number.isFinite(params.quota)

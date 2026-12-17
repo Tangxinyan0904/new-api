@@ -176,12 +176,8 @@ func ApproveAffiliateTransferRequest(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	detail, err := model.GetAffiliateTransferRequestDetail(id)
+	detail, err := model.ReviewAffiliateTransferRequest(id, c.GetInt("id"), model.AffiliateTransferStatusApproved, "")
 	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if err := model.ApproveAffiliateTransferRequest(id, c.GetInt("id")); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -237,12 +233,8 @@ func RejectAffiliateTransferRequest(c *gin.Context) {
 	}
 	body := rejectAffiliateTransferRequestBody{}
 	_ = c.ShouldBindJSON(&body)
-	detail, err := model.GetAffiliateTransferRequestDetail(id)
+	detail, err := model.ReviewAffiliateTransferRequest(id, c.GetInt("id"), model.AffiliateTransferStatusRejected, body.Reason)
 	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if err := model.RejectAffiliateTransferRequest(id, c.GetInt("id"), body.Reason); err != nil {
 		common.ApiError(c, err)
 		return
 	}

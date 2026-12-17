@@ -46,7 +46,7 @@ export function markAffiliateTransferSubmitted(
     return {
       ...next,
       invite_reward_quota: 0,
-      recharge_rebate_quota: 0,
+      recharge_rebate_quota: Math.min(0, summary.recharge_rebate_quota),
       total_pending_quota: 0,
     }
   }

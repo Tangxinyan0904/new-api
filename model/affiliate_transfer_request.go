@@ -12,10 +12,11 @@ import (
 )
 
 const (
-	affiliatePaymentOrder           = "CASE WHEN complete_time > 0 THEN complete_time ELSE create_time END ASC, COALESCE(complete_nanos, 0) ASC, id ASC"
-	AffiliateTransferStatusPending  = "pending"
-	AffiliateTransferStatusApproved = "approved"
-	AffiliateTransferStatusRejected = "rejected"
+	affiliatePaymentOrder            = "CASE WHEN complete_time > 0 THEN complete_time ELSE create_time END ASC, COALESCE(complete_nanos, 0) ASC, id ASC"
+	AffiliateTransferStatusPending   = "pending"
+	AffiliateTransferStatusApproved  = "approved"
+	AffiliateTransferStatusRejected  = "rejected"
+	AffiliateTransferStatusCancelled = "cancelled"
 )
 
 var (
@@ -175,10 +176,8 @@ func getAffiliateRebateSummaryWithDB(tx *gorm.DB, userId int, settings operation
 		return nil, err
 	}
 
-	invitedIds := make([]int, 0, len(invitedUsers))
 	summaries := make([]AffiliateInvitedUserSummary, 0, len(invitedUsers))
 	for _, invited := range invitedUsers {
-		invitedIds = append(invitedIds, invited.Id)
 		name := invited.DisplayName
 		if name == "" {
 			name = invited.Username
@@ -186,52 +185,13 @@ func getAffiliateRebateSummaryWithDB(tx *gorm.DB, userId int, settings operation
 		summaries = append(summaries, AffiliateInvitedUserSummary{Id: invited.Id, DisplayName: maskAffiliateDisplayName(name)})
 	}
 
-	timeline, err := loadAffiliateRebateRateTimeline(tx)
+	account, err := loadAffiliateRechargeAccount(tx, userId, 0)
 	if err != nil {
 		return nil, err
 	}
-
-	totalRechargeQuota, grossRechargeRebateQuota := 0, 0
-	ledger := affiliateLedger{timeline: timeline}
-	if len(invitedIds) > 0 {
-		var topUps []TopUp
-		if err := tx.Where("user_id IN ? AND status = ?", invitedIds, common.TopUpStatusSuccess).Order(affiliatePaymentOrder).Find(&topUps).Error; err != nil {
-			return nil, err
-		}
-		for _, topUp := range topUps {
-			credited, err := creditedTopUpQuota(topUp)
-			if err != nil {
-				return nil, err
-			}
-			totalRechargeQuota, err = addAffiliateQuota(totalRechargeQuota, credited)
-			if err != nil {
-				return nil, err
-			}
-			rebate, _, err := ledger.accrue(topUp, credited)
-			if err != nil {
-				return nil, err
-			}
-			grossRechargeRebateQuota, err = addAffiliateQuota(grossRechargeRebateQuota, rebate)
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	var requestedRechargeRebateQuota int
-	if err := tx.Model(&AffiliateTransferRequest{}).
-		Where("user_id = ? AND (status <> ? OR rejected_quota_forfeited_at > ?)", userId, AffiliateTransferStatusRejected, 0).
-		Select("COALESCE(SUM(recharge_rebate_quota), 0)").
-		Scan(&requestedRechargeRebateQuota).Error; err != nil {
-		return nil, err
-	}
-	if requestedRechargeRebateQuota < 0 {
-		return nil, errors.New("requested affiliate rebate quota cannot be negative")
-	}
-	rebateQuota := 0
-	if grossRechargeRebateQuota > requestedRechargeRebateQuota {
-		rebateQuota = grossRechargeRebateQuota - requestedRechargeRebateQuota
-	}
-	pendingQuota, err := addAffiliateQuota(user.AffQuota, rebateQuota)
+	// Only future recharge rebates repay a deficit. A signup reward can
+	// still transfer separately, never as part of a negative request.
+	pendingQuota, err := addAffiliateQuota(user.AffQuota, max(account.balance, 0))
 	if err != nil {
 		return nil, err
 	}
@@ -245,16 +205,16 @@ func getAffiliateRebateSummaryWithDB(tx *gorm.DB, userId int, settings operation
 	}
 
 	var todayCount int64
-	if err := tx.Model(&AffiliateTransferRequest{}).Where("user_id = ? AND created_at >= ?", userId, affiliateLocalDayStart(now)).Count(&todayCount).Error; err != nil {
+	if err := tx.Model(&AffiliateTransferRequest{}).Where("user_id = ? AND created_at >= ? AND status <> ?", userId, affiliateLocalDayStart(now), AffiliateTransferStatusCancelled).Count(&todayCount).Error; err != nil {
 		return nil, err
 	}
 
 	return &AffiliateRebateSummary{
 		InvitedUsers:              summaries,
 		InvitedCount:              len(invitedUsers),
-		TotalInvitedRechargeQuota: totalRechargeQuota,
+		TotalInvitedRechargeQuota: account.total,
 		InviteRewardQuota:         user.AffQuota,
-		RechargeRebateQuota:       rebateQuota,
+		RechargeRebateQuota:       account.balance,
 		TotalPendingQuota:         pendingQuota,
 		PendingRequest:            pendingRequest,
 		SubmittedToday:            settings.DailyRequestLimit > 0 && todayCount >= int64(settings.DailyRequestLimit),
@@ -308,7 +268,7 @@ func CreateAffiliateTransferRequest(userId int) (*AffiliateTransferRequest, erro
 		created = AffiliateTransferRequest{
 			UserId:              userId,
 			InviteRewardQuota:   summary.InviteRewardQuota,
-			RechargeRebateQuota: summary.RechargeRebateQuota,
+			RechargeRebateQuota: max(0, summary.RechargeRebateQuota),
 			TotalQuota:          summary.TotalPendingQuota,
 			Status:              AffiliateTransferStatusPending,
 			CreatedAt:           now,
@@ -428,7 +388,8 @@ func GetAffiliateTransferRequestDetail(requestId int) (*AffiliateTransferRequest
 	if len(invitedIds) > 0 && requestRechargeRebateQuota > 0 {
 		var previousRechargeRebateQuota int
 		if err := DB.Model(&AffiliateTransferRequest{}).
-			Where("user_id = ? AND (status <> ? OR rejected_quota_forfeited_at > ?) AND (created_at < ? OR (created_at = ? AND id < ?))", item.UserId, AffiliateTransferStatusRejected, 0, item.CreatedAt, item.CreatedAt, item.Id).
+			Where("user_id = ? AND (status IN ? OR rejected_quota_forfeited_at > ?) AND (created_at < ? OR (created_at = ? AND id < ?))",
+				item.UserId, []string{AffiliateTransferStatusApproved, AffiliateTransferStatusPending}, 0, item.CreatedAt, item.CreatedAt, item.Id).
 			Select("COALESCE(SUM(recharge_rebate_quota), 0)").
 			Scan(&previousRechargeRebateQuota).Error; err != nil {
 			return nil, err
@@ -437,13 +398,40 @@ func GetAffiliateTransferRequestDetail(requestId int) (*AffiliateTransferRequest
 			return nil, errors.New("requested affiliate rebate quota cannot be negative")
 		}
 
+		// Keep approved history intact. A pending request reduced by a
+		// refund may also be backed by rewards accrued since submission.
+		var reversals []struct {
+			TopUpID, RebateQuota int
+			RefundedAt           int64
+		}
+		history := DB.Table("ticket_refund_parts AS p").
+			Joins("JOIN ticket_refunds AS r ON r.ticket_id = p.ticket_id").
+			Where("r.inviter_id = ? AND p.rebate_quota > 0", item.UserId)
+		if item.Status == AffiliateTransferStatusCancelled {
+			history = history.Where("r.last_request_id < ?", item.Id)
+		} else {
+			history = history.Where("(r.last_request_id < ? OR r.pending_request_id = ?)", item.Id, item.Id)
+		}
+		if err := history.
+			Select("p.top_up_id, SUM(p.rebate_quota) AS rebate_quota, MAX(r.created_at) AS refunded_at").
+			Group("p.top_up_id").Scan(&reversals).Error; err != nil {
+			return nil, err
+		}
+		reversed := make(map[int]int, len(reversals))
+		cutoff := item.CreatedAt
+		for _, reversal := range reversals {
+			reversed[reversal.TopUpID] = reversal.RebateQuota
+			cutoff = max(cutoff, reversal.RefundedAt)
+		}
 		timeline, err := loadAffiliateRebateRateTimeline(DB)
 		if err != nil {
 			return nil, err
 		}
 		ledger := affiliateLedger{timeline: timeline}
 		var topUps []TopUp
-		if err := DB.Where("user_id IN ? AND status = ? AND (CASE WHEN complete_time > 0 THEN complete_time ELSE create_time END) <= ?", invitedIds, common.TopUpStatusSuccess, item.CreatedAt).Order(affiliatePaymentOrder).Find(&topUps).Error; err != nil {
+		if err := DB.Where("user_id IN ? AND status = ?", invitedIds, common.TopUpStatusSuccess).
+			Where("(CASE WHEN complete_time > 0 THEN complete_time ELSE create_time END) <= ?", cutoff).
+			Order(affiliatePaymentOrder).Find(&topUps).Error; err != nil {
 			return nil, err
 		}
 		for _, topUp := range topUps {
@@ -458,14 +446,15 @@ func GetAffiliateTransferRequestDetail(requestId int) (*AffiliateTransferRequest
 			if err != nil {
 				return nil, err
 			}
-			if fullRebateQuota <= 0 {
+			available := fullRebateQuota - reversed[topUp.Id]
+			if available <= 0 {
 				continue
 			}
-			if previousRechargeRebateQuota >= fullRebateQuota {
-				previousRechargeRebateQuota -= fullRebateQuota
+			if previousRechargeRebateQuota >= available {
+				previousRechargeRebateQuota -= available
 				continue
 			}
-			sourceRebateQuota := fullRebateQuota - previousRechargeRebateQuota
+			sourceRebateQuota := available - previousRechargeRebateQuota
 			previousRechargeRebateQuota = 0
 			if sourceRebateQuota > requestRechargeRebateQuota {
 				sourceRebateQuota = requestRechargeRebateQuota
@@ -560,23 +549,43 @@ func approveAffiliateTransferRequestWithDB(tx *gorm.DB, request *AffiliateTransf
 }
 
 func ApproveAffiliateTransferRequest(requestId int, reviewerId int) error {
-	var approvedUserId int
+	_, err := ReviewAffiliateTransferRequest(requestId, reviewerId, AffiliateTransferStatusApproved, "")
+	return err
+}
+
+// ReviewAffiliateTransferRequest returns the actual amounts locked for review.
+// A refund can reduce a pending request after the reviewer opened its details.
+func ReviewAffiliateTransferRequest(requestID, reviewerID int, status, reason string) (*AffiliateTransferRequestDetail, error) {
+	var detail AffiliateTransferRequestDetail
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		var request AffiliateTransferRequest
-		if err := lockForUpdate(tx).First(&request, "id = ?", requestId).Error; err != nil {
+		request := &detail.AffiliateTransferRequest
+		if err := lockForUpdate(tx).First(request, "id = ?", requestID).Error; err != nil {
 			return err
 		}
-		if err := approveAffiliateTransferRequestWithDB(tx, &request, reviewerId); err != nil {
+		if request.Status != AffiliateTransferStatusPending {
+			return errors.New("request is not pending")
+		}
+		var user User
+		if err := tx.Unscoped().Select("username", "display_name").Where("id = ?", request.UserId).Limit(1).Find(&user).Error; err != nil {
 			return err
 		}
-		approvedUserId = request.UserId
-		return nil
+		detail.Username, detail.DisplayName = user.Username, user.DisplayName
+		switch status {
+		case AffiliateTransferStatusApproved:
+			return approveAffiliateTransferRequestWithDB(tx, request, reviewerID)
+		case AffiliateTransferStatusRejected:
+			return rejectAffiliateTransferRequestWithDB(tx, request, reviewerID, reason)
+		default:
+			return errors.New("invalid affiliate transfer status")
+		}
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	invalidateWalletSnapshot(approvedUserId)
-	return nil
+	if detail.Status == AffiliateTransferStatusApproved {
+		invalidateWalletSnapshot(detail.UserId)
+	}
+	return &detail, nil
 }
 
 func ApproveAllPendingAffiliateTransferRequests(reviewerId int) ([]*AffiliateTransferRequestDetail, error) {
@@ -633,47 +642,46 @@ func ApproveAllPendingAffiliateTransferRequests(reviewerId int) ([]*AffiliateTra
 // enabled the rejected amounts are permanently consumed; otherwise they become
 // available for a later request again.
 func RejectAffiliateTransferRequest(requestId int, reviewerId int, reason string) error {
-	forfeit := operation_setting.GetAffiliateSetting().ForfeitOnReject
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var request AffiliateTransferRequest
-		if err := lockForUpdate(tx).First(&request, "id = ?", requestId).Error; err != nil {
-			return err
-		}
-		if request.Status != AffiliateTransferStatusPending {
-			return errors.New("request is not pending")
-		}
+	_, err := ReviewAffiliateTransferRequest(requestId, reviewerId, AffiliateTransferStatusRejected, reason)
+	return err
+}
 
-		now := common.GetTimestamp()
-		updates := map[string]interface{}{
-			"status":        AffiliateTransferStatusRejected,
-			"reviewed_at":   now,
-			"reviewed_by":   reviewerId,
-			"reject_reason": strings.TrimSpace(reason),
-		}
-		if forfeit {
-			updates["rejected_quota_forfeited_at"] = now
-		}
-		res := tx.Model(&AffiliateTransferRequest{}).
-			Where("id = ? AND status = ?", request.Id, AffiliateTransferStatusPending).
-			Updates(updates)
+func rejectAffiliateTransferRequestWithDB(tx *gorm.DB, request *AffiliateTransferRequest, reviewerId int, reason string) error {
+	now := common.GetTimestamp()
+	updates := map[string]any{
+		"status":        AffiliateTransferStatusRejected,
+		"reviewed_at":   now,
+		"reviewed_by":   reviewerId,
+		"reject_reason": strings.TrimSpace(reason),
+	}
+	forfeit := operation_setting.GetAffiliateSetting().ForfeitOnReject
+	if forfeit {
+		updates["rejected_quota_forfeited_at"] = now
+	}
+	res := tx.Model(&AffiliateTransferRequest{}).
+		Where("id = ? AND status = ?", request.Id, AffiliateTransferStatusPending).
+		Updates(updates)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return errors.New("request is not pending")
+	}
+
+	if forfeit && request.InviteRewardQuota > 0 {
+		res = tx.Model(&User{}).
+			Where("id = ? AND aff_quota >= ?", request.UserId, request.InviteRewardQuota).
+			Update("aff_quota", gorm.Expr("aff_quota - ?", request.InviteRewardQuota))
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected != 1 {
-			return errors.New("request is not pending")
+			return errors.New("insufficient invitation reward quota")
 		}
-
-		if forfeit && request.InviteRewardQuota > 0 {
-			res = tx.Model(&User{}).
-				Where("id = ? AND aff_quota >= ?", request.UserId, request.InviteRewardQuota).
-				Update("aff_quota", gorm.Expr("aff_quota - ?", request.InviteRewardQuota))
-			if res.Error != nil {
-				return res.Error
-			}
-			if res.RowsAffected != 1 {
-				return errors.New("insufficient invitation reward quota")
-			}
-		}
-		return nil
-	})
+	}
+	request.Status = AffiliateTransferStatusRejected
+	request.ReviewedAt = now
+	request.ReviewedBy = reviewerId
+	request.RejectReason = strings.TrimSpace(reason)
+	return nil
 }

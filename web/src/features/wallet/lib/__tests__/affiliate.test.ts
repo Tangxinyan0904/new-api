@@ -72,6 +72,13 @@ describe('markAffiliateTransferSubmitted', () => {
       created_at: 1_234,
     }
 
+    const signupOnly = markAffiliateTransferSubmitted(
+      { ...summary, recharge_rebate_quota: -300, total_pending_quota: 200 },
+      { ...approvedRequest, recharge_rebate_quota: 0, total_quota: 200 }
+    )
+    assert.equal(signupOnly.recharge_rebate_quota, -300)
+    assert.equal(signupOnly.total_pending_quota, 0)
+
     assert.deepEqual(
       markAffiliateTransferSubmitted(
         { ...summary, daily_request_limit: 3 },

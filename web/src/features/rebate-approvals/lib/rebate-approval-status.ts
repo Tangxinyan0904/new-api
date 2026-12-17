@@ -19,8 +19,8 @@ For commercial licensing, please contact support@quantumnous.com
 import type { RebateApprovalRequest } from '../types'
 
 interface RebateApprovalStatusConfig {
-  labelKey: 'Pending' | 'Approved' | 'Rejected'
-  variant: 'warning' | 'success' | 'danger'
+  labelKey: 'Pending' | 'Approved' | 'Rejected' | 'Cancelled after refund'
+  variant: 'warning' | 'success' | 'danger' | 'neutral'
 }
 
 const REBATE_APPROVAL_STATUS_CONFIG: Record<
@@ -30,6 +30,7 @@ const REBATE_APPROVAL_STATUS_CONFIG: Record<
   pending: { labelKey: 'Pending', variant: 'warning' },
   approved: { labelKey: 'Approved', variant: 'success' },
   rejected: { labelKey: 'Rejected', variant: 'danger' },
+  cancelled: { labelKey: 'Cancelled after refund', variant: 'neutral' },
 }
 
 export function getRebateApprovalStatusConfig(

@@ -112,6 +112,21 @@ export function buildQuotaAuditOperation(
       { label: t('Quota before adjustment'), value: before },
       { label: t('Quota after adjustment'), value: after }
     )
+    if (
+      action === 'ticket.refund_clear_quota' &&
+      params.inviter_rebate_reversal
+    ) {
+      fields.push({
+        label: t('Inviter rebate reversed'),
+        value: `${quotaText(params.inviter_rebate_reversal, t)} · ${t('Inviter ID: {{id}}', { id: params.inviter_id })}`,
+      })
+      if (params.pending_reduction) {
+        fields.push({
+          label: t('Pending rebate deducted'),
+          value: `${quotaText(params.pending_reduction, t)} · #${params.rebate_request_id}`,
+        })
+      }
+    }
   } else {
     const reasons: Record<string, string> = {
       invalid_parameters: t('Invalid adjustment parameters'),
