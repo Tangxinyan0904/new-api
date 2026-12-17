@@ -36,5 +36,9 @@ describe('getRebateApprovalStatusConfig', () => {
       labelKey: 'Rejected',
       variant: 'danger',
     })
+    assert.deepEqual(getRebateApprovalStatusConfig('cancelled'), {
+      labelKey: 'Cancelled after refund',
+      variant: 'neutral',
+    })
   })
 })

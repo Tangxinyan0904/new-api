@@ -28,6 +28,7 @@ import type {
   TicketPage,
   TicketPriority,
   TicketRefundInfo,
+  TicketRefundPreview,
   TicketStatus,
 } from './types'
 
@@ -221,11 +222,12 @@ export async function getStaffTicketRefundInfo(
 
 /** Sets the balance of a refund ticket's owner to zero. */
 export async function clearStaffTicketOwnerQuota(
-  id: number
+  id: number,
+  preview: TicketRefundPreview
 ): Promise<ApiResponse<{ from: number; to: number }>> {
   const res = await api.post(
     `/api/ticket/admin/${id}/refund/clear-quota`,
-    undefined,
+    preview,
     mutationConfig
   )
   return res.data

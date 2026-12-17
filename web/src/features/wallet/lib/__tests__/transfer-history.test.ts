@@ -134,5 +134,9 @@ describe('getAffiliateTransferStatusConfig', () => {
       labelKey: 'Rejected',
       variant: 'danger',
     })
+    assert.deepEqual(getAffiliateTransferStatusConfig('cancelled'), {
+      labelKey: 'Cancelled after refund',
+      variant: 'neutral',
+    })
   })
 })

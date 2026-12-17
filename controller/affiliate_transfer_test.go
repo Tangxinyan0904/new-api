@@ -16,7 +16,7 @@ import (
 
 func TestListSelfAffiliateTransferRequestsReturnsOnlyCurrentUserHistory(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.AffiliateTransferRequest{}, &model.AffiliateRebateRateChange{}))
+	require.NoError(t, db.AutoMigrate(&model.AffiliateTransferRequest{}, &model.AffiliateRebateRateChange{}, &model.TicketRefund{}, &model.TicketRefundPart{}))
 
 	requests := []model.AffiliateTransferRequest{
 		{
@@ -238,7 +238,7 @@ func affiliateTransferAuditLogs(t *testing.T, db *gorm.DB, userID int) []model.A
 func setupAffiliateTransferApprovalControllerFixture(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := setupModelListControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.AffiliateTransferRequest{}, &model.AffiliateRebateRateChange{}, &model.Log{}, &model.AuditLog{}))
+	require.NoError(t, db.AutoMigrate(&model.AffiliateTransferRequest{}, &model.AffiliateRebateRateChange{}, &model.TicketRefund{}, &model.TicketRefundPart{}, &model.Log{}, &model.AuditLog{}))
 
 	require.NoError(t, db.Create(&model.User{
 		Id:       1,
@@ -282,7 +282,7 @@ func newAffiliateTransferApprovalContext(requestID int) (*httptest.ResponseRecor
 func setupAffiliateTransferApproveAllControllerFixture(t *testing.T, invalidSecond bool) *gorm.DB {
 	t.Helper()
 	db := setupModelListControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.AffiliateTransferRequest{}, &model.AffiliateRebateRateChange{}, &model.Log{}, &model.AuditLog{}))
+	require.NoError(t, db.AutoMigrate(&model.AffiliateTransferRequest{}, &model.AffiliateRebateRateChange{}, &model.TicketRefund{}, &model.TicketRefundPart{}, &model.Log{}, &model.AuditLog{}))
 
 	users := []model.User{
 		{

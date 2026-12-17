@@ -396,6 +396,8 @@ func migrateDB() error {
 		&TicketAttachment{},
 		&TicketLog{},
 		&TicketBan{},
+		&TicketRefund{},
+		&TicketRefundPart{},
 		&ChannelCostHourly{},
 		&ChannelUpstreamBilling{},
 		&UpstreamBillingAccount{},

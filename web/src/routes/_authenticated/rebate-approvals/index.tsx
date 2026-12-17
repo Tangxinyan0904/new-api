@@ -9,7 +9,7 @@ const rebateApprovalsSearchSchema = z.object({
   page: z.number().optional().catch(1),
   pageSize: z.number().optional().catch(undefined),
   status: z
-    .array(z.enum(['pending', 'approved', 'rejected']))
+    .array(z.enum(['pending', 'approved', 'rejected', 'cancelled']))
     .optional()
     .catch([]),
 })

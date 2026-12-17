@@ -97,9 +97,19 @@ export interface TicketRefundTopUp {
   complete_time: number
 }
 
-/** A refund ticket owner's payments and recent usage, for staff. */
-export interface TicketRefundInfo {
+/** Snapshot shown to staff before the server rechecks the refund. */
+export interface TicketRefundPreview {
   quota: number
+  rebate_balance: number
+  activity_quota: number
+  inviter_rebate_reversal: number
+  pending_reduction: number
+  cancel_pending_transfer: boolean
+}
+
+/** A refund ticket owner's payments and recent usage, for staff. */
+export interface TicketRefundInfo extends TicketRefundPreview {
+  processed: boolean
   top_up_count: number
   top_up_amount: number
   top_up_money: number

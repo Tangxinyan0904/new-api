@@ -118,3 +118,18 @@ test('renders an automatically credited rebate transfer with formatted balance',
     `Rebate transfer of ${formatLogQuota(750)} credited automatically`
   )
 })
+
+test('shows a rebate reversal separately from wallet transactions', () => {
+  const content = renderAuditContent(
+    {
+      op: {
+        action: 'affiliate.refund_reversal',
+        params: { quota: 750, amount: 'old' },
+      },
+    },
+    (key, params) => key.replace('{{amount}}', String(params?.amount ?? ''))
+  )
+  expect(content).toBe(
+    `Reversed ${formatLogQuota(750)} in recharge rebates after a refund`
+  )
+})

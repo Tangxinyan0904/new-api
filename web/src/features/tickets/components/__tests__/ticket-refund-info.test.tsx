@@ -21,13 +21,19 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
-import { formatQuota } from '@/lib/format'
+import { formatLogQuota, formatQuota } from '@/lib/format'
 
 import type { TicketRefundInfo } from '../../types'
 import { TicketRefundInfoPanel } from '../ticket-refund-info'
 
 const info: TicketRefundInfo = {
   quota: 2_500_000,
+  rebate_balance: 500_000,
+  activity_quota: 250_000,
+  inviter_rebate_reversal: 100_000,
+  pending_reduction: 0,
+  cancel_pending_transfer: false,
+  processed: false,
   top_up_count: 3,
   top_up_amount: 30,
   top_up_money: 210.5,
@@ -95,8 +101,18 @@ describe('TicketRefundInfoPanel', () => {
     await screen.findByText('Remaining quota')
 
     expect(
-      figure('Remaining quota').getByText(formatQuota(2_500_000))
+      figure('Remaining quota').getByText(formatLogQuota(2_500_000))
     ).toBeInTheDocument()
+    expect(
+      figure('Rebate balance').getByText(formatLogQuota(500_000))
+    ).toBeVisible()
+    expect(
+      figure('Activity credit').getByText(formatLogQuota(250_000))
+    ).toBeVisible()
+    expect(
+      figure('Inviter rebate to reverse').getByText(formatLogQuota(100_000))
+    ).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(figure('Online top-ups').getByText('210.5')).toBeInTheDocument()
     expect(figure('Online top-ups').getByText(/^3 orders/)).toBeInTheDocument()
     expect(figure('Latest top-up').getByText('WeChat Pay')).toBeInTheDocument()
@@ -110,6 +126,27 @@ describe('TicketRefundInfoPanel', () => {
     expect(
       figure('Used in the last 7 days').getByText(formatQuota(900_000))
     ).toBeInTheDocument()
+  })
+
+  it.each(['rebate_balance', 'activity_quota'] as const)(
+    'warns even read-only staff before payment when the owner has negative %s',
+    async (field) => {
+      renderPanel({ ...info, [field]: -500_000 })
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /Do not issue a full refund/
+      )
+      expect(screen.getByText(formatLogQuota(-500_000))).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Clear balance' })).toBeNull()
+    }
+  )
+
+  it('shows the recorded reversal without offering to clear later top-ups', async () => {
+    renderPanel({ ...info, processed: true }, true)
+    expect(await screen.findByText('Refund processed')).toBeVisible()
+    expect(
+      figure('Inviter rebate reversed').getByText(formatLogQuota(100_000))
+    ).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Clear balance' })).toBeNull()
   })
 
   it('says None when the user never topped up online', async () => {

@@ -24,7 +24,7 @@ export interface RebateApprovalRequest {
   invite_reward_quota: number
   recharge_rebate_quota: number
   total_quota: number
-  status: 'pending' | 'approved' | 'rejected'
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled'
   created_at: number
   reviewed_at?: number
   reviewed_by?: number

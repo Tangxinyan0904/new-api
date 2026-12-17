@@ -43,6 +43,7 @@ func setupTicketControllerTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := setupModelListControllerTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.Ticket{}, &model.TicketMessage{}, &model.TicketAttachment{}, &model.TicketLog{}, &model.TicketBan{}, &model.Log{}, &model.AuditLog{}, &model.TopUp{}, &model.Redemption{}))
+	require.NoError(t, db.AutoMigrate(&model.ActivityRewardAccount{}, &model.AffiliateRebateRateChange{}, &model.AffiliateTransferRequest{}, &model.TicketRefund{}, &model.TicketRefundPart{}))
 	require.NoError(t, db.Create(&[]model.User{
 		{Id: ticketStaffID, Username: "root", AffCode: "ticket-aff-root", Role: common.RoleRootUser, Status: common.UserStatusEnabled},
 		{Id: ticketOwnerID, Username: "owner", AffCode: "ticket-aff-owner", Role: common.RoleCommonUser, Status: common.UserStatusEnabled},
@@ -533,15 +534,15 @@ func TestTicketRefundInfoSumsPaymentsAndRecentUsage(t *testing.T) {
 	var info model.TicketRefundInfo
 	require.NoError(t, common.Unmarshal(response.Data, &info))
 	assert.Equal(t, model.TicketRefundInfo{
-		Quota:           1234,
-		TopUpCount:      2,
-		TopUpAmount:     15,
-		TopUpMoney:      30.5,
-		LatestTopUp:     &model.TicketRefundTopUp{PaymentMethod: "wxpay", Amount: 10, Money: 20.5, CompleteTime: now - 100},
-		RedemptionCount: 2,
-		RedemptionQuota: 800,
-		TodayQuota:      70,
-		WeekQuota:       270,
+		TicketRefundPreview: model.TicketRefundPreview{Quota: 1234},
+		TopUpCount:          2,
+		TopUpAmount:         15,
+		TopUpMoney:          30.5,
+		LatestTopUp:         &model.TicketRefundTopUp{PaymentMethod: "wxpay", Amount: 10, Money: 20.5, CompleteTime: now - 100},
+		RedemptionCount:     2,
+		RedemptionQuota:     800,
+		TodayQuota:          70,
+		WeekQuota:           270,
 	}, info)
 
 	other := createTestTicket(t, ticketOwnerID, nil)
@@ -552,6 +553,313 @@ func TestTicketRefundInfoSumsPaymentsAndRecentUsage(t *testing.T) {
 	badRange := callTicketHandler(t, GetTicketRefundInfo, http.MethodGet, "/?today_start=1&week_start=2", ticketStaffID, idParam(refundTicket.Id), nil, nil, "")
 	assert.False(t, badRange.Success)
 	assert.Equal(t, "Invalid parameters", badRange.MessageKey)
+}
+
+func setupTicketRebateDB(t *testing.T, balance int) (*gorm.DB, model.Ticket) {
+	t.Helper()
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Ticket{}, &model.TicketMessage{}, &model.TicketLog{}, &model.TicketAttachment{}, &model.TicketBan{}, &model.Redemption{},
+		&model.TopUp{}, &model.AffiliateTransferRequest{}, &model.AffiliateRebateRateChange{}, &model.ActivityRewardAccount{}, &model.TicketRefund{}, &model.TicketRefundPart{}))
+	require.NoError(t, db.Create(&[]model.User{
+		{Id: ticketStaffID, Username: "reviewer", AffCode: "reviewer", Role: common.RoleRootUser},
+		{Id: ticketOwnerID, Username: "invitee", AffCode: "invitee", Role: common.RoleCommonUser, InviterId: ticketOtherID, Quota: balance},
+		{Id: ticketOtherID, Username: "inviter", AffCode: "inviter", Role: common.RoleCommonUser, Quota: 9876},
+	}).Error)
+	ticket := model.Ticket{UserId: ticketOwnerID, Subject: "Refund", Category: model.TicketCategoryRefund}
+	require.NoError(t, db.Create(&ticket).Error)
+	require.NoError(t, db.Create(&model.AffiliateRebateRateChange{EffectiveAt: 1, Enabled: true, RateBasisPoints: 500, InviteeCapQuota: 1000, Period: 1}).Error)
+	require.NoError(t, db.Create(&model.TopUp{UserId: ticketOwnerID, CreditedQuota: 30000, Status: common.TopUpStatusSuccess, TradeNo: "first", CompleteTime: 100}).Error)
+	return db, ticket
+}
+
+func TestTicketRefundRebateAndNegativeBalance(t *testing.T) {
+	db, ticket := setupTicketRebateDB(t, 30000)
+	require.NoError(t, db.Create(&model.AffiliateTransferRequest{UserId: ticketOtherID, RechargeRebateQuota: 1000, TotalQuota: 1000, Status: model.AffiliateTransferStatusApproved, CreatedAt: 110}).Error)
+	clear := func() ticketResponse {
+		return callTicketHandler(t, ClearTicketOwnerQuota, http.MethodPost, "/", ticketStaffID, idParam(ticket.Id), nil, nil, "")
+	}
+	response := clear()
+	require.True(t, response.Success, response.Message)
+	balance, err := model.GetAffiliateRebateSummary(ticketOtherID)
+	require.NoError(t, err)
+	assert.Equal(t, -1000, balance.RechargeRebateQuota)
+	assert.Zero(t, balance.TotalPendingQuota)
+	var inviter model.User
+	require.NoError(t, db.First(&inviter, ticketOtherID).Error)
+	assert.Equal(t, 9876, inviter.Quota)
+	var audit model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("user_id = ? AND action = ?", ticketOtherID, "affiliate.refund_reversal").First(&audit).Error)
+	require.NotNil(t, audit.Other.Op)
+	rawQuota, err := common.Marshal(audit.Other.Op.Params["quota"])
+	require.NoError(t, err)
+	assert.JSONEq(t, "1000", string(rawQuota))
+	assert.NotContains(t, audit.Other.Op.Params, "target_user_id")
+	var history []model.AffiliateTransferRequest
+	require.NoError(t, db.Find(&history).Error)
+	require.Len(t, history, 1)
+	detail, err := model.GetAffiliateTransferRequestDetail(history[0].Id)
+	require.NoError(t, err)
+	require.Len(t, detail.RechargeSources, 1)
+	assert.Equal(t, 1000, detail.RechargeSources[0].RebateQuota, "a later reversal must not rewrite a paid request")
+	require.NoError(t, db.Model(&model.User{}).Where("id = ?", ticketOwnerID).Update("quota", 12000).Error)
+	assert.False(t, clear().Success, "old tickets cannot clear a new balance")
+	var owner model.User
+	require.NoError(t, db.First(&owner, ticketOwnerID).Error)
+	assert.Equal(t, 12000, owner.Quota)
+	require.NoError(t, db.Create(&model.AffiliateRebateRateChange{EffectiveAt: 130, Enabled: true, RateBasisPoints: 500, InviteeCapQuota: 1000, Period: 2}).Error)
+	require.NoError(t, db.Create(&model.TopUp{UserId: ticketOwnerID, CreditedQuota: 12000, Status: common.TopUpStatusSuccess, TradeNo: "second", CompleteTime: 140}).Error)
+	balance, err = model.GetAffiliateRebateSummary(ticketOtherID)
+	require.NoError(t, err)
+	assert.Equal(t, -400, balance.RechargeRebateQuota)
+	// When this inviter asks for a refund, their own negative balance
+	// must be visible even in the presence of a positive activity credit.
+	own := model.Ticket{UserId: ticketOtherID, Subject: "Own refund", Category: model.TicketCategoryRefund}
+	require.NoError(t, db.Create(&own).Error)
+	require.NoError(t, db.Create(&model.ActivityRewardAccount{UserID: ticketOtherID, WheelQuota: 800, CashbackQuota: 200}).Error)
+	info, err := model.GetTicketRefundInfo(own.Id, ticketOtherID, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, -400, info.RebateBalance)
+	assert.Equal(t, 1000, info.ActivityQuota)
+	assert.Zero(t, info.InviterRebateReversal)
+
+	// Removing a refunded invitee also removes their payments from the
+	// invitation list. A new friend's earnings must still repay debt once.
+	require.NoError(t, db.Delete(&owner).Error)
+	friend := model.User{Id: 503, Username: "friend", AffCode: "friend", InviterId: ticketOtherID}
+	require.NoError(t, db.Create(&friend).Error)
+	require.NoError(t, db.Create(&model.TopUp{UserId: friend.Id, CreditedQuota: 12000, Status: common.TopUpStatusSuccess, TradeNo: "friend", CompleteTime: 150}).Error)
+	balance, err = model.GetAffiliateRebateSummary(ticketOtherID)
+	require.NoError(t, err)
+	assert.Equal(t, -400, balance.RechargeRebateQuota)
+}
+
+func TestTicketRefundMatchesLatestOrdersOnceAtHistoricalRates(t *testing.T) {
+	db, ticket := setupTicketRebateDB(t, 13000)
+	// The first payment already earned the entire 1,000 period cap. The
+	// second was capped, the third earned 10%, and the last was in a pause.
+	require.NoError(t, db.Create(&[]model.AffiliateRebateRateChange{
+		{EffectiveAt: 120, Enabled: true, RateBasisPoints: 1000, Period: 2},
+		{EffectiveAt: 140, Enabled: false, RateBasisPoints: 1000, Period: 2},
+		{EffectiveAt: 160, Enabled: true, RateBasisPoints: 300, Period: 3},
+	}).Error)
+	require.NoError(t, db.Create(&[]model.TopUp{
+		{UserId: ticketOwnerID, TradeNo: "cap", CreditedQuota: 10000, CompleteTime: 110, Status: common.TopUpStatusSuccess},
+		{UserId: ticketOwnerID, TradeNo: "second-period", CreditedQuota: 5000, CompleteTime: 130, Status: common.TopUpStatusSuccess},
+		{UserId: ticketOwnerID, TradeNo: "paused", CreditedQuota: 2000, CompleteTime: 150, Status: common.TopUpStatusSuccess},
+		{UserId: ticketOwnerID, TradeNo: "unpaid", CreditedQuota: 13000, CompleteTime: 170, Status: common.TopUpStatusPending},
+	}).Error)
+	result, err := model.ClearTicketOwnerQuota(ticket.Id, ticketStaffID, common.RoleRootUser, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 800, result.Receipt.RebateQuota) // 2,000 × 0 + 5,000 × 10% + 6,000 × 5%
+	summary, err := model.GetAffiliateRebateSummary(ticketOtherID)
+	require.NoError(t, err)
+	assert.Equal(t, 700, summary.RechargeRebateQuota)
+	for _, tc := range []struct{ clear, expected int }{{4000, 200}, {30000, 500}, {30000, 0}} {
+		next := model.Ticket{UserId: ticketOwnerID, Subject: "Another refund", Category: model.TicketCategoryRefund}
+		require.NoError(t, db.Create(&next).Error)
+		require.NoError(t, db.Model(&model.User{}).Where("id = ?", ticketOwnerID).Update("quota", tc.clear).Error)
+		result, err = model.ClearTicketOwnerQuota(next.Id, ticketStaffID, common.RoleRootUser, nil)
+		require.NoError(t, err)
+		assert.Equal(t, tc.expected, result.Receipt.RebateQuota)
+	}
+	require.NoError(t, db.Create(&model.TopUp{UserId: ticketOwnerID, TradeNo: "new-earnings", CreditedQuota: 10000, CompleteTime: 190, Status: common.TopUpStatusSuccess}).Error)
+	request := model.AffiliateTransferRequest{UserId: ticketOtherID, RechargeRebateQuota: 300, TotalQuota: 300, CreatedAt: common.GetTimestamp(), Status: model.AffiliateTransferStatusPending}
+	require.NoError(t, db.Create(&request).Error)
+	detail, err := model.GetAffiliateTransferRequestDetail(request.Id)
+	require.NoError(t, err)
+	require.Len(t, detail.RechargeSources, 1)
+	assert.EqualValues(t, 190, detail.RechargeSources[0].CompleteTime)
+	assert.Equal(t, 300, detail.RechargeSources[0].RebateQuota)
+}
+
+func TestTicketRefundConcurrentApproval(t *testing.T) {
+	db, ticket := setupTicketRebateDB(t, 30000)
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		// SQLite has a single writer. The server databases exercise row locks.
+		sqlDB, err := db.DB()
+		require.NoError(t, err)
+		sqlDB.SetMaxOpenConns(1)
+	}
+	req := model.AffiliateTransferRequest{UserId: ticketOtherID, TotalQuota: 1000, RechargeRebateQuota: 1000, Status: model.AffiliateTransferStatusPending, CreatedAt: 110}
+	require.NoError(t, db.Create(&req).Error)
+	info, err := model.GetTicketRefundInfo(ticket.Id, ticketOwnerID, 0, 0)
+	require.NoError(t, err)
+	require.True(t, info.CancelPendingTransfer)
+	require.Equal(t, 1000, info.PendingReduction)
+	finished := make(chan error, 1)
+	go func() {
+		finished <- model.ApproveAffiliateTransferRequest(req.Id, ticketStaffID)
+	}()
+	_, refundErr := model.ClearTicketOwnerQuota(ticket.Id, ticketStaffID, common.RoleRootUser, &info.TicketRefundPreview)
+	approvalErr := <-finished
+	wantCredit := 0
+	if approvalErr == nil {
+		// The previous confirmation offered to cancel a pending transfer,
+		// so the new situation requires a fresh confirmation.
+		require.ErrorIs(t, refundErr, model.ErrTicketRefundChanged)
+		info, err = model.GetTicketRefundInfo(ticket.Id, ticketOwnerID, 0, 0)
+		require.NoError(t, err)
+		assert.Zero(t, info.PendingReduction)
+		assert.False(t, info.CancelPendingTransfer)
+		_, refundErr = model.ClearTicketOwnerQuota(ticket.Id, ticketStaffID, common.RoleRootUser, &info.TicketRefundPreview)
+		wantCredit = 1000
+	}
+	require.NoError(t, refundErr)
+	var inviter model.User
+	require.NoError(t, db.First(&inviter, ticketOtherID).Error)
+	assert.Equal(t, 9876+wantCredit, inviter.Quota)
+	summary, err := model.GetAffiliateRebateSummary(ticketOtherID)
+	require.NoError(t, err)
+	assert.Equal(t, -wantCredit, summary.RechargeRebateQuota)
+	assert.Nil(t, summary.PendingRequest)
+	var count int64
+	require.NoError(t, db.Model(&model.TicketRefund{}).Where("ticket_id = ?", ticket.Id).Count(&count).Error)
+	assert.EqualValues(t, 1, count)
+}
+
+func TestTicketRefundRebateUsesLegacyRounding(t *testing.T) {
+	db, ticket := setupTicketRebateDB(t, 15)
+	require.NoError(t, db.Model(&model.TopUp{}).Where("trade_no = ?", "first").Updates(map[string]any{
+		"amount": 15, "payment_provider": model.PaymentProviderCreem, "credited_quota": 0,
+	}).Error)
+	require.NoError(t, db.Model(&model.AffiliateRebateRateChange{}).Where("period = ?", 1).Updates(map[string]any{"period": 0, "invitee_cap_quota": 0}).Error)
+	summary, err := model.GetAffiliateRebateSummary(ticketOtherID)
+	require.NoError(t, err)
+	require.Equal(t, 1, summary.RechargeRebateQuota)
+	refund, err := model.ClearTicketOwnerQuota(ticket.Id, ticketStaffID, common.RoleRootUser, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, refund.Receipt.RebateQuota)
+}
+
+func TestTicketRefundRebateExcludesForfeitedRewards(t *testing.T) {
+	db, ticket := setupTicketRebateDB(t, 30000)
+	// A's rebate was forfeited. Neither a second friend's paid rebate nor
+	// their remaining available rebate should be taken for A's refund.
+	friend := model.User{Id: 503, Username: "otherfriend", AffCode: "otherfriend", InviterId: ticketOtherID}
+	require.NoError(t, db.Create(&friend).Error)
+	require.NoError(t, db.Create(&model.TopUp{UserId: friend.Id, TradeNo: "second-friend", CreditedQuota: 20000, CompleteTime: 150, Status: common.TopUpStatusSuccess}).Error)
+	require.NoError(t, db.Create(&[]model.AffiliateTransferRequest{
+		{UserId: ticketOtherID, RechargeRebateQuota: 1000, TotalQuota: 1000, CreatedAt: 110, Status: model.AffiliateTransferStatusRejected, RejectedQuotaForfeitedAt: 120},
+		{UserId: ticketOtherID, RechargeRebateQuota: 700, TotalQuota: 700, CreatedAt: 160, Status: model.AffiliateTransferStatusApproved},
+	}).Error)
+	result, err := model.ClearTicketOwnerQuota(ticket.Id, ticketStaffID, common.RoleRootUser, nil)
+	require.NoError(t, err)
+	assert.Zero(t, result.Receipt.RebateQuota)
+	summary, err := model.GetAffiliateRebateSummary(ticketOtherID)
+	require.NoError(t, err)
+	assert.Equal(t, 300, summary.RechargeRebateQuota)
+}
+
+func TestTicketRefundRollbackOnInvalidPendingTransfer(t *testing.T) {
+	db, ticket := setupTicketRebateDB(t, 30000)
+	request := model.AffiliateTransferRequest{UserId: ticketOtherID, RechargeRebateQuota: 1000, TotalQuota: 900, Status: model.AffiliateTransferStatusPending}
+	require.NoError(t, db.Create(&request).Error)
+	_, err := model.ClearTicketOwnerQuota(ticket.Id, ticketStaffID, common.RoleRootUser, nil)
+	require.Error(t, err)
+	var owner model.User
+	require.NoError(t, db.First(&owner, ticketOwnerID).Error)
+	assert.Equal(t, 30000, owner.Quota)
+	for _, record := range []any{&model.TicketRefund{}, &model.TicketRefundPart{}} {
+		var count int64
+		require.NoError(t, db.Model(record).Count(&count).Error)
+		assert.Zero(t, count)
+	}
+}
+
+func TestTicketRefundPreviewAndStaleConfirmation(t *testing.T) {
+	db, ticket := setupTicketRebateDB(t, 10000)
+	require.NoError(t, db.Create(&model.ActivityRewardAccount{UserID: ticketOwnerID, WheelQuota: 150, CashbackQuota: -200, PendingQuota: 500}).Error)
+	now := strconv.FormatInt(common.GetTimestamp(), 10)
+	url := "/?today_start=" + now + "&week_start=" + now
+	preview := func() model.TicketRefundInfo {
+		result := callTicketHandler(t, GetTicketRefundInfo, http.MethodGet, url, ticketStaffID, idParam(ticket.Id), nil, nil, "")
+		require.True(t, result.Success, result.Message)
+		var info model.TicketRefundInfo
+		require.NoError(t, common.Unmarshal(result.Data, &info))
+		return info
+	}
+	clear := func(info model.TicketRefundInfo) ticketResponse {
+		body, err := common.Marshal(info.TicketRefundPreview)
+		require.NoError(t, err)
+		return callTicketHandler(t, ClearTicketOwnerQuota, http.MethodPost, "/", ticketStaffID, idParam(ticket.Id), nil, nil, string(body))
+	}
+	info := preview()
+	assert.Equal(t, model.TicketRefundPreview{Quota: 10000, ActivityQuota: -50, InviterRebateReversal: 500}, info.TicketRefundPreview)
+	assert.False(t, info.Processed)
+	require.NoError(t, db.Model(&model.ActivityRewardAccount{}).Where("user_id = ?", ticketOwnerID).Update("wheel_quota", 100).Error)
+	assert.Equal(t, model.ErrTicketRefundChanged.Key, clear(info).MessageKey)
+	var owner model.User
+	require.NoError(t, db.First(&owner, ticketOwnerID).Error)
+	assert.Equal(t, 10000, owner.Quota)
+	info = preview()
+	assert.Equal(t, -100, info.ActivityQuota)
+	response := clear(info)
+	require.True(t, response.Success, response.Message)
+	processed := preview()
+	assert.True(t, processed.Processed)
+	assert.Zero(t, processed.Quota)
+	assert.Equal(t, 500, processed.InviterRebateReversal)
+	assert.Equal(t, -100, processed.ActivityQuota)
+	summary, err := model.GetAffiliateRebateSummary(ticketOtherID)
+	require.NoError(t, err)
+	assert.Equal(t, 500, summary.RechargeRebateQuota)
+}
+
+func TestTicketRefundPendingPriorityAndApproval(t *testing.T) {
+	for _, tc := range []struct {
+		name                                          string
+		clear, paid, pending, signup, remaining, debt int
+		cancelled                                     bool
+	}{
+		{name: "use available before touching pending", clear: 10000, pending: 700, remaining: 500},
+		{name: "preserve registration rewards", clear: 30000, pending: 1000, signup: 150, remaining: 150},
+		{name: "cancel exhausted transfer", clear: 30000, pending: 1000, cancelled: true},
+		{name: "only paid amount becomes debt", clear: 30000, paid: 300, pending: 600, debt: -300, cancelled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, ticket := setupTicketRebateDB(t, tc.clear)
+			if tc.paid > 0 {
+				require.NoError(t, db.Create(&model.AffiliateTransferRequest{UserId: ticketOtherID, TotalQuota: tc.paid, RechargeRebateQuota: tc.paid, Status: model.AffiliateTransferStatusApproved, CreatedAt: 105}).Error)
+			}
+			require.NoError(t, db.Model(&model.User{}).Where("id = ?", ticketOtherID).Update("aff_quota", tc.signup).Error)
+			request := model.AffiliateTransferRequest{UserId: ticketOtherID, TotalQuota: tc.pending + tc.signup, InviteRewardQuota: tc.signup, RechargeRebateQuota: tc.pending, Status: model.AffiliateTransferStatusPending, CreatedAt: 110}
+			require.NoError(t, db.Create(&request).Error)
+			adjustment, err := model.ClearTicketOwnerQuota(ticket.Id, ticketStaffID, common.RoleRootUser, nil)
+			require.NoError(t, err)
+			assert.Equal(t, min(1000, tc.clear/20), adjustment.Receipt.RebateQuota)
+			assert.Equal(t, request.TotalQuota-tc.remaining, adjustment.Receipt.PendingReduction)
+			summary, err := model.GetAffiliateRebateSummary(ticketOtherID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.debt, summary.RechargeRebateQuota)
+			assert.Equal(t, tc.signup, summary.InviteRewardQuota)
+			detail, err := model.GetAffiliateTransferRequestDetail(request.Id)
+			require.NoError(t, err)
+			if tc.cancelled {
+				assert.Nil(t, summary.PendingRequest)
+				assert.Equal(t, model.AffiliateTransferStatusCancelled, detail.Status)
+				require.Error(t, model.ApproveAffiliateTransferRequest(request.Id, ticketStaffID))
+				require.Error(t, model.RejectAffiliateTransferRequest(request.Id, ticketStaffID, "retry"))
+			} else {
+				require.NotNil(t, summary.PendingRequest)
+				assert.Equal(t, tc.remaining, detail.TotalQuota)
+				assert.Equal(t, tc.signup, detail.InviteRewardQuota)
+				if tc.remaining > tc.signup {
+					require.Len(t, detail.RechargeSources, 1)
+					assert.Equal(t, tc.remaining-tc.signup, detail.RechargeSources[0].RebateQuota)
+				}
+				approved, err := model.ReviewAffiliateTransferRequest(request.Id, ticketStaffID, model.AffiliateTransferStatusApproved, "")
+				require.NoError(t, err)
+				assert.Equal(t, tc.remaining, approved.TotalQuota)
+			}
+			var inviter model.User
+			require.NoError(t, db.First(&inviter, ticketOtherID).Error)
+			assert.Equal(t, 9876+tc.remaining, inviter.Quota)
+			summary, err = model.GetAffiliateRebateSummary(ticketOtherID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.debt, summary.RechargeRebateQuota)
+			assert.Zero(t, summary.TotalPendingQuota)
+		})
+	}
 }
 
 func TestClearTicketOwnerQuotaZeroesARefundOwnersBalanceAndLogsIt(t *testing.T) {

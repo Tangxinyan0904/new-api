@@ -20,16 +20,26 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getPaymentMethodName } from '@/features/wallet/lib/billing'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 import dayjs from '@/lib/dayjs'
-import { formatNumber, formatQuota, formatTimestamp } from '@/lib/format'
+import {
+  formatLogQuota,
+  formatNumber,
+  formatQuota,
+  formatTimestamp,
+} from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import { getStaffTicketRefundInfo } from '../api'
 import { ticketQueryKeys } from '../constants'
-import { TicketRefundClearQuota } from './ticket-refund-clear-quota'
+import {
+  TicketRefundClearQuota,
+  TicketRefundWarning,
+} from './ticket-refund-clear-quota'
 
 /** Local midnight today and six days earlier, so the week includes today. */
 function refundUsageStarts(now: Date) {
@@ -70,7 +80,23 @@ export function TicketRefundInfoPanel(props: TicketRefundInfoPanelProps) {
   } else {
     const latest = info.latest_top_up
     const items = [
-      { label: t('Remaining quota'), value: formatQuota(info.quota) },
+      { label: t('Remaining quota'), value: formatLogQuota(info.quota) },
+      {
+        label: t('Rebate balance'),
+        value: formatLogQuota(info.rebate_balance),
+        negative: info.rebate_balance < 0,
+      },
+      {
+        label: t('Activity credit'),
+        value: formatLogQuota(info.activity_quota),
+        negative: info.activity_quota < 0,
+      },
+      {
+        label: info.processed
+          ? t('Inviter rebate reversed')
+          : t('Inviter rebate to reverse'),
+        value: formatLogQuota(info.inviter_rebate_reversal),
+      },
       {
         label: t('Online top-ups'),
         value: formatNumber(info.top_up_money, locale),
@@ -108,7 +134,12 @@ export function TicketRefundInfoPanel(props: TicketRefundInfoPanelProps) {
         {items.map((item) => (
           <div key={item.label} className='flex min-w-0 flex-col gap-0.5'>
             <dt className='text-muted-foreground text-xs'>{item.label}</dt>
-            <dd className='truncate text-sm font-semibold tabular-nums'>
+            <dd
+              className={cn(
+                'text-sm font-semibold wrap-anywhere tabular-nums',
+                item.negative && 'text-destructive'
+              )}
+            >
               {item.value}
             </dd>
             {item.detail && (
@@ -136,14 +167,22 @@ export function TicketRefundInfoPanel(props: TicketRefundInfoPanelProps) {
             )}
           </p>
         </div>
-        {props.canClearQuota && info && (
-          <TicketRefundClearQuota
-            ticketId={props.ticketId}
-            ownerName={props.ownerName}
-            quota={info.quota}
-          />
+        {info?.processed ? (
+          <Badge variant='secondary'>{t('Refund processed')}</Badge>
+        ) : (
+          props.canClearQuota &&
+          info &&
+          !query.isError && (
+            <TicketRefundClearQuota
+              key={props.ticketId}
+              ticketId={props.ticketId}
+              ownerName={props.ownerName}
+              preview={info}
+            />
+          )
         )}
       </div>
+      {info && !info.processed && <TicketRefundWarning preview={info} />}
       {body}
     </section>
   )
