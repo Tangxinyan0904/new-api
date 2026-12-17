@@ -337,6 +337,16 @@ func awaitH2ServerResult(t *testing.T, resultCh <-chan h2ServerResult) h2ServerR
 	}
 }
 
+// Finish sending the HTTP/2 frames before closing the test peer. A close
+// with unread SETTINGS acknowledgements can turn a graceful EOF into a TCP
+// reset on Windows. acceptH2TestConnection has already bounded this read.
+func finishH2TestConnection(conn net.Conn) {
+	defer conn.Close()
+	if tcp, ok := conn.(*net.TCPConn); ok && tcp.CloseWrite() == nil {
+		_, _ = io.Copy(io.Discard, tcp)
+	}
+}
+
 // runResetOnFirstStreamServer speaks just enough raw HTTP/2 to emulate an
 // upstream that accepts the first request, waits until the request body has
 // been fully written, and then resets the stream with REFUSED_STREAM (the
@@ -354,7 +364,7 @@ func runResetOnFirstStreamServer(ln net.Listener, expectRetry bool) <-chan h2Ser
 			res.err = err
 			return
 		}
-		defer conn.Close()
+		defer finishH2TestConnection(conn)
 
 	attempts:
 		for attempt := 0; ; attempt++ {
@@ -409,7 +419,7 @@ func runGoAwayAfterFirstRequestServer(ln net.Listener) <-chan h2ServerResult {
 
 			if attempt == 0 {
 				err = framer.WriteGoAway(0, http2.ErrCodeNo, nil)
-				conn.Close()
+				finishH2TestConnection(conn)
 				if err != nil {
 					res.err = err
 					return
@@ -418,7 +428,7 @@ func runGoAwayAfterFirstRequestServer(ln net.Listener) <-chan h2ServerResult {
 			}
 
 			err = writeH2TestResponse(framer, streamID)
-			conn.Close()
+			finishH2TestConnection(conn)
 			if err != nil {
 				res.err = err
 			}

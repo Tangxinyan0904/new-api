@@ -442,6 +442,15 @@ func testActivityRewardTransfers(t *testing.T, db *gorm.DB, userID, staffID int,
 	require.NoError(t, err)
 	assert.Equal(t, 1405, held.PendingQuota)
 	require.NoError(t, db.Model(&User{}).Where("id = ?", userID).UpdateColumn("quota", wallet).Error)
+	previousThreshold := common.QuotaRemindThreshold
+	common.QuotaRemindThreshold = wallet + 1
+	t.Cleanup(func() {
+		common.QuotaRemindThreshold = previousThreshold
+		assert.NoError(t, ClearWalletQuotaReminder(userID))
+	})
+	claimed, err := ClaimWalletQuotaReminder(userID, true)
+	require.NoError(t, err)
+	require.True(t, claimed)
 	_, _, err = DrawWheel(userID, 1, uuid.NewString())
 	require.NoError(t, err)
 	results := make(chan error, 2)
@@ -453,6 +462,9 @@ func testActivityRewardTransfers(t *testing.T, db *gorm.DB, userID, staffID int,
 	}
 	require.NotEqual(t, (<-results) == nil, (<-results) == nil)
 	assert.Equal(t, wallet+1405, getUserQuotaForPaymentGuardTest(t, userID))
+	claimed, err = ClaimWalletQuotaReminder(userID, true)
+	require.NoError(t, err)
+	assert.True(t, claimed, "activity approval should rearm a low-balance reminder")
 	remaining, err := GetActivityRewardAccount(userID)
 	require.NoError(t, err)
 	assert.Equal(t, 125, remaining.WheelQuota)

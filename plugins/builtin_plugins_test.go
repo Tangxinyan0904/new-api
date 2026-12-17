@@ -161,14 +161,20 @@ func TestBuiltInTaskPluginResponsesAndUsageContracts(t *testing.T) {
 			actualKeys = append(actualKeys, entry.Name())
 		}
 	}
-	// HappyWan exposes the OpenAI video protocol only. The remaining task
+	// OpenDesign HappyWan exposes the OpenAI video protocol only. The remaining task
 	// plugins also implement all three Responses modes tested below.
 	allKeys := slices.Concat(expectedKeys, []string{"opendesign-happywan"}, slices.Collect(maps.Keys(requestPluginHooks)))
 	slices.Sort(allKeys)
 	assert.Equal(t, allKeys, actualKeys)
-	happy, found := generation.LookupEndpoint("POST", "/v1/videos", "happywan")
-	require.True(t, found)
-	assert.Equal(t, "opendesign-happywan", happy.Plugin.Meta.Key)
+	// Both providers serve this endpoint. Channel selection, not the first
+	// alphabetically sorted candidate, determines the active implementation.
+	var providers []string
+	for _, binding := range generation.LookupEndpointCandidates("POST", "/v1/videos", "happywan") {
+		require.NotNil(t, binding.Plugin)
+		assert.Equal(t, "openai_video", binding.Protocol)
+		providers = append(providers, binding.Plugin.Meta.Key)
+	}
+	assert.ElementsMatch(t, []string{"opendesign-happywan", "alibaba"}, providers)
 
 	for _, key := range expectedKeys {
 		t.Run(key, func(t *testing.T) {

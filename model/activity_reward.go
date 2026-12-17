@@ -207,6 +207,7 @@ func ReviewActivityTransfer(id int64, reviewerID int, decision, reason string) (
 	}
 	if decision == ActivityRewardApproved {
 		invalidateWalletSnapshot(request.UserID)
+		rearmWalletQuotaReminderIfRecovered(request.UserID)
 	}
 	return &request, nil
 }

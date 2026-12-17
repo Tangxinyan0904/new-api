@@ -66,7 +66,7 @@ func TestPaymentOrderLimitDatabaseMatrix(t *testing.T) {
 			session := newTestUserSession(uuid.NewString(), user.Id, common.GetTimestamp())
 			require.NoError(t, CreateUserSession(session))
 			order := TopUp{UserId: user.Id, Amount: 2, Money: 2, TradeNo: uuid.NewString(), PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusPending}
-			sub := SubscriptionOrder{UserId: user.Id, TradeNo: uuid.NewString(), PaymentProvider: PaymentProviderStripe, Status: common.TopUpStatusPending}
+			sub := SubscriptionOrder{UserId: user.Id, TradeNo: NewPendingStripeTradeNo(), PaymentProvider: PaymentProviderStripe, Status: common.TopUpStatusPending}
 			var errs [2]error
 			start := make(chan struct{})
 			var wg sync.WaitGroup
@@ -76,6 +76,12 @@ func TestPaymentOrderLimitDatabaseMatrix(t *testing.T) {
 			wg.Wait()
 			require.NoError(t, errs[0])
 			require.NoError(t, errs[1])
+			reservation := sub.TradeNo
+			bound := "stripe_" + common.GetUUID()
+			require.NoError(t, FinalizeStripeCheckout(&sub, reservation, bound))
+			require.ErrorIs(t, FinalizeStripeCheckout(&sub, reservation, "stripe_another"), ErrTopUpStatusInvalid)
+			require.NoError(t, db.First(&sub, sub.Id).Error)
+			assert.Equal(t, bound, sub.TradeNo)
 			// A failed duplicate insert must not disable a user at the limit.
 			require.Error(t, sub.Insert())
 			var stored User
@@ -104,13 +110,17 @@ func TestPaymentOrderLimitDatabaseMatrix(t *testing.T) {
 			stale.DisplayName = "stale"
 			require.Error(t, stale.Update(false))
 			require.NoError(t, EnableManagedUser(&stored, common.RoleRootUser))
-			next := TopUp{UserId: user.Id, Amount: 1, TradeNo: uuid.NewString(), PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusPending}
+			next := TopUp{UserId: user.Id, Amount: 1, TradeNo: NewPendingStripeTradeNo(), PaymentProvider: PaymentProviderStripe, Status: common.TopUpStatusPending}
 			require.NoError(t, next.Insert())
+			pending := next.TradeNo
+			require.NoError(t, FinalizeStripeCheckout(&next, pending, ""))
+			require.ErrorIs(t, FinalizeStripeCheckout(&next, pending, "stripe_late"), ErrTopUpStatusInvalid)
+			require.NoError(t, db.First(&next, next.Id).Error)
+			assert.Equal(t, common.TopUpStatusFailed, next.Status)
 			// Enabling an already enabled account cannot reset its window.
 			require.NoError(t, EnableManagedUser(&stored, common.RoleRootUser))
 			require.NoError(t, PurchaseSubscriptionWithBalance(user.Id, plan.Id))
-			next.Id = 0
-			next.TradeNo = uuid.NewString()
+			next = TopUp{UserId: user.Id, Amount: 1, TradeNo: uuid.NewString(), PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusPending}
 			require.ErrorIs(t, next.Insert(), ErrOrderRateLimitAccountDisabled)
 
 			root := User{Username: uuid.NewString()[:16], AffCode: uuid.NewString()[:8], Status: common.UserStatusEnabled, Role: common.RoleRootUser}

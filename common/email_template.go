@@ -82,10 +82,12 @@ var verificationEmailTemplate = template.Must(template.New("verification-email")
 // RenderVerificationEmail lays out the email as HTML under the site name.
 func RenderVerificationEmail(email VerificationEmail) (string, error) {
 	var out bytes.Buffer
+	OptionMapRWMutex.RLock()
 	data := struct {
 		VerificationEmail
 		SystemName string
 	}{email, SystemName}
+	OptionMapRWMutex.RUnlock()
 	if err := verificationEmailTemplate.Execute(&out, data); err != nil {
 		return "", err
 	}

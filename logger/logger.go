@@ -39,6 +39,24 @@ func GetCurrentLogPath() string {
 	return currentLogPath
 }
 
+// CloseLogFile detaches the file from both Gin writers before closing it.
+// This also releases the file handle on platforms that lock open logs.
+func CloseLogFile() error {
+	setupLogLock.Lock()
+	defer setupLogLock.Unlock()
+	common.LogWriterMu.Lock()
+	defer common.LogWriterMu.Unlock()
+	currentLogPathMu.Lock()
+	defer currentLogPathMu.Unlock()
+	if currentLogFile == nil {
+		return nil
+	}
+	gin.DefaultWriter, gin.DefaultErrorWriter = os.Stdout, os.Stderr
+	file := currentLogFile
+	currentLogFile, currentLogPath = nil, ""
+	return file.Close()
+}
+
 func SetupLogger() {
 	defer func() {
 		setupLogWorking = false

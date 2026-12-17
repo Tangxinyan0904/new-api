@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -58,6 +59,35 @@ var (
 	ErrTopUpQuotaLimitExceeded  error = common.NewMessage("Top-up quota limit exceeded")
 	ErrWalletQuotaLimitExceeded error = common.NewMessage("Wallet quota limit exceeded")
 )
+
+const pendingStripePrefix = "stripe_init_"
+
+func NewPendingStripeTradeNo() string {
+	return pendingStripePrefix + common.GetUUID()
+}
+
+// FinalizeStripeCheckout replaces the local reservation with the hash of the
+// Stripe-created session. A failed session has no payable URL. The guarded
+// write cannot rebind an existing session or overwrite a concurrent decision.
+func FinalizeStripeCheckout[T TopUp | SubscriptionOrder](order *T, pending, tradeNo string) error {
+	if !strings.HasPrefix(pending, pendingStripePrefix) {
+		return ErrTopUpStatusInvalid
+	}
+	field, value := "trade_no", tradeNo
+	if tradeNo == "" {
+		field, value = "status", common.TopUpStatusFailed
+	}
+	result := DB.Model(order).
+		Where("trade_no = ? AND payment_provider = ? AND status = ?", pending, PaymentProviderStripe, common.TopUpStatusPending).
+		Update(field, value)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrTopUpStatusInvalid
+	}
+	return nil
+}
 
 func (topUp *TopUp) Insert() error {
 	if topUp.Status != common.TopUpStatusPending {

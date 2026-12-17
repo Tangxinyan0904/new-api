@@ -29,15 +29,12 @@ import { sendEmailVerification } from '../api'
 import { EMAIL_VERIFICATION_COUNTDOWN } from '../constants'
 import { normalizeVerificationEmail } from '../lib/email-verification-reminder'
 
-interface UseEmailVerificationOptions {
-  turnstileToken?: string
-  validateTurnstile?: () => boolean
-}
-
 /**
  * Hook for managing email verification code sending
  */
-export function useEmailVerification(options?: UseEmailVerificationOptions) {
+export function useEmailVerification(
+  consumeTurnstileToken: () => string | null
+) {
   const [isSending, setIsSending] = useState(false)
   const [lastSuccessfullySentEmail, setLastSuccessfullySentEmail] = useState<
     string | null
@@ -57,18 +54,20 @@ export function useEmailVerification(options?: UseEmailVerificationOptions) {
       return false
     }
 
-    // Validate turnstile if validation function is provided
-    if (options?.validateTurnstile && !options.validateTurnstile()) {
-      return false
-    }
+    const turnstileToken = consumeTurnstileToken()
+    if (turnstileToken === null) return false
 
     setIsSending(true)
     try {
-      const res = await sendEmailVerification(email, options?.turnstileToken)
+      const res = await sendEmailVerification(email, turnstileToken)
       if (res?.success) {
         startCountdown()
         setLastSuccessfullySentEmail(normalizeVerificationEmail(email))
-        toast.success(i18next.t('Verification email sent'))
+        toast.success(
+          i18next.t(
+            'If this email is available for registration, we will send a verification code.'
+          )
+        )
         return true
       }
       handleServerError(

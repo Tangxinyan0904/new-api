@@ -300,8 +300,14 @@ func TestApproveAffiliateTransferRequestUpdatesCachedQuota(t *testing.T) {
 	}
 	require.NoError(t, DB.Create(&request).Error)
 
+	first, err := ClaimWalletQuotaReminder(owner.Id, true)
+	require.NoError(t, err)
+	require.True(t, first)
 	require.NoError(t, ApproveAffiliateTransferRequest(request.Id, 99))
 
+	nextDrop, err := ClaimWalletQuotaReminder(owner.Id, true)
+	require.NoError(t, err)
+	assert.True(t, nextDrop, "an approved rebate above the threshold should allow another reminder")
 	quota, err := GetUserQuota(owner.Id, false)
 	require.NoError(t, err)
 	assert.Equal(t, 2_200_000_500, quota)

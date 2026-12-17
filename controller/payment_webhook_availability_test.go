@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stripe/stripe-go/v81"
+	"github.com/stripe/stripe-go/v81/webhook"
 	"gorm.io/gorm"
 )
 
@@ -40,6 +41,78 @@ func confirmPaymentComplianceForTest(t *testing.T) {
 	paymentSetting.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
 }
 
+func useStripeTestServer(t *testing.T, server *httptest.Server) {
+	t.Helper()
+	backend, secret, price, webhookSecret, minimum := stripe.GetBackend(stripe.APIBackend), setting.StripeApiSecret, setting.StripePriceId, setting.StripeWebhookSecret, setting.StripeMinTopUp
+	oldStripeKey := stripe.Key
+	t.Cleanup(func() {
+		stripe.SetBackend(stripe.APIBackend, backend)
+		setting.StripeApiSecret, setting.StripePriceId, setting.StripeWebhookSecret, setting.StripeMinTopUp = secret, price, webhookSecret, minimum
+		stripe.Key = oldStripeKey
+	})
+	stripe.SetBackend(stripe.APIBackend, stripe.GetBackendWithConfig(stripe.APIBackend, &stripe.BackendConfig{URL: stripe.String(server.URL)}))
+	setting.StripeApiSecret, setting.StripePriceId, setting.StripeWebhookSecret, setting.StripeMinTopUp = "sk_test_fixture", "price_fixture", "fixture", 1
+}
+
+func TestStripeCheckoutBindsOnlyTheAdmittedSession(t *testing.T) {
+	setupTwoEpayGatewaysForTest(t, epay.SignTypeMD5)
+	require.NoError(t, model.DB.AutoMigrate(&model.PaymentOrderWindow{}))
+	require.NoError(t, model.DB.Model(&model.SubscriptionPlan{}).Where("id = ?", 1).Update("stripe_price_id", "price_subscription").Error)
+	model.InvalidateSubscriptionPlanCache(1)
+	t.Cleanup(func() { model.InvalidateSubscriptionPlanCache(1) })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.NotEmpty(t, r.Header.Get("Idempotency-Key"))
+		assert.Empty(t, r.FormValue("client_reference_id"))
+		mode := r.FormValue("mode")
+		_, _ = fmt.Fprintf(w, `{"id":"cs_%s","url":"https://example.test/pay"}`, mode)
+	}))
+	t.Cleanup(server.Close)
+	useStripeTestServer(t, server)
+	for _, tc := range []struct {
+		handler gin.HandlerFunc
+		body    string
+	}{
+		{RequestStripePay, `{"amount":10,"payment_method":"stripe"}`},
+		{SubscriptionRequestStripePay, `{"plan_id":1}`},
+	} {
+		response := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(response)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/pay", strings.NewReader(tc.body))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		ctx.Set("id", 1)
+		tc.handler(ctx)
+		require.JSONEq(t, `{"message":"success","data":{"pay_link":"https://example.test/pay"}}`, response.Body.String())
+	}
+
+	var topUp model.TopUp
+	var subscription model.SubscriptionOrder
+	require.NoError(t, model.DB.First(&topUp, "payment_provider = ?", model.PaymentProviderStripe).Error)
+	require.NoError(t, model.DB.First(&subscription, "payment_provider = ?", model.PaymentProviderStripe).Error)
+	require.Equal(t, stripeTradeNo("cs_payment"), topUp.TradeNo)
+	require.Equal(t, stripeTradeNo("cs_subscription"), subscription.TradeNo)
+	// An expired subscription must never expire the wallet order, even when
+	// a different client_reference_id is present in the signed notification.
+	payload, err := common.Marshal(gin.H{
+		"id": "evt_expire", "object": "event", "type": "checkout.session.expired",
+		"data": gin.H{"object": gin.H{"id": "cs_subscription", "status": "expired", "client_reference_id": topUp.TradeNo}},
+	})
+	require.NoError(t, err)
+	signed := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: payload, Secret: setting.StripeWebhookSecret})
+	for range 2 {
+		response := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(response)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/stripe/webhook", strings.NewReader(string(payload)))
+		ctx.Request.Header.Set("Stripe-Signature", signed.Header)
+		StripeWebhook(ctx)
+		require.Equal(t, http.StatusOK, response.Code)
+	}
+	require.NoError(t, model.DB.First(&subscription, subscription.Id).Error)
+	require.NoError(t, model.DB.First(&topUp, topUp.Id).Error)
+	assert.Equal(t, common.TopUpStatusExpired, subscription.Status)
+	assert.Equal(t, common.TopUpStatusPending, topUp.Status)
+}
+
 func TestOrderLimitRejectsStripeBeforeCreatingRemoteSession(t *testing.T) {
 	previousConfig, err := common.Marshal(operation_setting.GetOrderLimit())
 	require.NoError(t, err)
@@ -52,15 +125,7 @@ func TestOrderLimitRejectsStripeBeforeCreatingRemoteSession(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"cs_fixture","url":"https://example.test/pay"}`))
 	}))
 	t.Cleanup(server.Close)
-	backend, secret, price, webhook, minimum := stripe.GetBackend(stripe.APIBackend), setting.StripeApiSecret, setting.StripePriceId, setting.StripeWebhookSecret, setting.StripeMinTopUp
-	oldStripeKey := stripe.Key
-	t.Cleanup(func() {
-		stripe.SetBackend(stripe.APIBackend, backend)
-		setting.StripeApiSecret, setting.StripePriceId, setting.StripeWebhookSecret, setting.StripeMinTopUp = secret, price, webhook, minimum
-		stripe.Key = oldStripeKey
-	})
-	stripe.SetBackend(stripe.APIBackend, stripe.GetBackendWithConfig(stripe.APIBackend, &stripe.BackendConfig{URL: stripe.String(server.URL)}))
-	setting.StripeApiSecret, setting.StripePriceId, setting.StripeWebhookSecret, setting.StripeMinTopUp = "sk_test_fixture", "price_fixture", "fixture", 1
+	useStripeTestServer(t, server)
 
 	for _, tc := range []struct {
 		name    string

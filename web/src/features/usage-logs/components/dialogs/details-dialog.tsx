@@ -528,7 +528,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const other = parseLogOther(props.log.other)
   const cacheHitMetrics = getCacheHitMetrics(props.log.prompt_tokens, other)
   const isHighCacheHit = isHighCacheHitPercentage(cacheHitMetrics.percentage)
-  const typeConfig = getLogTypeConfig(props.log.type)
+  const typeConfig = getLogTypeConfig(props.log.type, other)
 
   const isViolation = isViolationFeeLog(other)
   const isRefund = props.log.type === 6

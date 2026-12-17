@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/mail"
@@ -94,6 +95,8 @@ func notifyAdmins(notifyType string, receives func(id, role int, setting dto.Use
 	return sentCount
 }
 
+var errNotificationLimitExceeded = errors.New("notification limit exceeded")
+
 func NotifyUser(userId int, userEmail string, userSetting dto.UserSetting, data dto.Notify) error {
 	if err := reserveUserNotification(userId, data.Type); err != nil {
 		return err
@@ -108,7 +111,7 @@ func reserveUserNotification(userId int, eventType string) error {
 		return err
 	}
 	if !canSend {
-		return fmt.Errorf("notification limit exceeded for user %d with type %s", userId, eventType)
+		return fmt.Errorf("%w for user %d with type %s", errNotificationLimitExceeded, userId, eventType)
 	}
 	return nil
 }

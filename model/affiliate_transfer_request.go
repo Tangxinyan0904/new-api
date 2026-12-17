@@ -286,6 +286,7 @@ func CreateAffiliateTransferRequest(userId int) (*AffiliateTransferRequest, erro
 	}
 	if created.Status == AffiliateTransferStatusApproved {
 		invalidateWalletSnapshot(created.UserId)
+		rearmWalletQuotaReminderIfRecovered(created.UserId)
 	}
 	return &created, nil
 }
@@ -584,6 +585,7 @@ func ReviewAffiliateTransferRequest(requestID, reviewerID int, status, reason st
 	}
 	if detail.Status == AffiliateTransferStatusApproved {
 		invalidateWalletSnapshot(detail.UserId)
+		rearmWalletQuotaReminderIfRecovered(detail.UserId)
 	}
 	return &detail, nil
 }
@@ -634,6 +636,7 @@ func ApproveAllPendingAffiliateTransferRequests(reviewerId int) ([]*AffiliateTra
 	}
 	for _, detail := range approved {
 		invalidateWalletSnapshot(detail.UserId)
+		rearmWalletQuotaReminderIfRecovered(detail.UserId)
 	}
 	return approved, nil
 }
