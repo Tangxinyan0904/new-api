@@ -46,7 +46,114 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   client.clear()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   localStorage.clear()
+})
+
+function renderNodePanel(urls: string[]) {
+  client.setDefaultOptions({ queries: { retry: false } })
+  client.setQueryData(STATUS_QUERY_KEY, {
+    api_info_enabled: true,
+    api_info: urls.map((url, index) => ({ url, route: `Node ${index}` })),
+  })
+  return render(
+    <QueryClientProvider client={client}>
+      <ApiKeysApiAddresses />
+    </QueryClientProvider>
+  )
+}
+
+it('measures each normalized address once without credentials, keeps results across visits and lets users retest one node', async () => {
+  const user = userEvent.setup()
+  const fetch = vi.fn().mockResolvedValue(new Response())
+  vi.stubGlobal('fetch', fetch)
+  const urls = [
+    'https://one.example/v1',
+    'https://two.example',
+    'https://one.example/',
+  ]
+  const view = renderNodePanel(urls)
+  const primary = screen.getByRole('button', { name: /Test Latency.*Node 0/ })
+  expect(primary).toBeDisabled()
+  await waitFor(() => expect(primary).toHaveTextContent(/\d+ ms/))
+  expect(primary).toBeEnabled()
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch).toHaveBeenCalledWith(
+    'https://one.example',
+    expect.objectContaining({
+      method: 'HEAD',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      mode: 'no-cors',
+      cache: 'no-store',
+      signal: expect.anything(),
+    })
+  )
+  expect(fetch.mock.calls[0][1].headers).toBeUndefined()
+  view.unmount()
+  renderNodePanel(urls)
+  const retry = screen.getByRole('button', { name: /Test Latency.*Node 1/ })
+  expect(retry).toHaveTextContent(/\d+ ms/)
+  expect(fetch).toHaveBeenCalledTimes(2)
+  await user.click(retry)
+  await waitFor(() => expect(retry).toBeEnabled())
+  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe('https://two.example')
+})
+
+it('aborts a stalled node after five seconds and stops offering a test when addresses are disabled', async () => {
+  vi.useFakeTimers()
+  const fetch = vi.fn(
+    (_url: string, options: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        options.signal?.addEventListener('abort', () =>
+          reject(new DOMException('Aborted', 'AbortError'))
+        )
+      })
+  )
+  vi.stubGlobal('fetch', fetch)
+  renderNodePanel(['https://slow.example'])
+  const button = screen.getByRole('button', { name: /Test Latency.*Node 0/ })
+  expect(button).toBeDisabled()
+  await act(async () => vi.advanceTimersByTimeAsync(5001))
+  expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true)
+  expect(button).toHaveTextContent('Retry')
+  act(() => {
+    client.setQueryData(STATUS_QUERY_KEY, {
+      api_info_enabled: false,
+      api_info: [{ url: 'https://disabled.example' }],
+    })
+  })
+  await act(async () => vi.runOnlyPendingTimersAsync())
+  expect(screen.queryByRole('region', { name: 'API Addresses' })).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+it('allows retry after a timeout, skips invalid URLs and does not affect the other node', async () => {
+  const user = userEvent.setup()
+  const fetch = vi
+    .fn()
+    .mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'))
+    .mockResolvedValue(new Response())
+  vi.stubGlobal('fetch', fetch)
+  renderNodePanel([
+    'https://slow.example/prefix/v1/',
+    'https://ok.example',
+    'https://example.com?token=unsafe',
+    'javascript:void(0)',
+    'https://bad:cred@host.example',
+  ])
+  const failed = screen.getByRole('button', { name: /Test Latency.*Node 0/ })
+  await waitFor(() => expect(failed).toHaveTextContent('Retry'))
+  expect(
+    screen.getByRole('button', { name: /Test Latency.*Node 1/ })
+  ).toHaveTextContent(/\d+ ms/)
+  expect(fetch).toHaveBeenCalledTimes(2)
+  await user.click(failed)
+  await waitFor(() => expect(failed).toHaveTextContent(/\d+ ms/))
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe('https://slow.example/prefix')
 })
 
 function renderAddresses(status: StatusData) {

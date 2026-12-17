@@ -16,11 +16,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
+import { LoaderCircle, RefreshCw, Signal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
+import { StatusBadge } from '@/components/status-badge'
+import { Button } from '@/components/ui/button'
+import {
+  getLatencyColorClass,
+  testUrlLatency,
+} from '@/features/dashboard/lib/api-info'
+import { normalizeApiBaseURL } from '@/hooks/use-api-request-urls'
 import { useStatus } from '@/hooks/use-status'
+import { toIntlLocale } from '@/i18n/languages'
 import { getBgColorClass } from '@/lib/colors'
+import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 type ApiInfoAddress = {
@@ -59,6 +70,58 @@ function getApiInfoAddresses(value: unknown): ApiInfoAddress[] {
   return value.filter(isApiInfoAddress)
 }
 
+function NodeLatency(props: { url: string; title: string }) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const probe = useQuery({
+    queryKey: ['api-node-latency', props.url],
+    queryFn: () => testUrlLatency(props.url),
+    // One short, shared probe per node for this page session. Re-test on click.
+    staleTime: Infinity,
+    gcTime: Infinity,
+    networkMode: 'always',
+    retry: false,
+    meta: { errorToast: false },
+  })
+  const latency = probe.data?.latency
+  let label = t('Retry')
+  let icon = RefreshCw
+  let color = 'text-muted-foreground'
+  if (probe.isFetching) {
+    label = t('Testing...')
+    icon = LoaderCircle
+  } else if (latency != null) {
+    label = t('{{value}} ms', { value: formatNumber(latency, locale) })
+    icon = Signal
+    color = getLatencyColorClass(latency)
+  }
+  return (
+    <Button
+      variant='ghost'
+      size='xs'
+      type='button'
+      title={t('Test Latency')}
+      aria-label={`${t('Test Latency')} · ${props.title} · ${label}`}
+      aria-busy={probe.isFetching}
+      disabled={probe.isFetching}
+      onClick={() => void probe.refetch()}
+      className='ms-auto h-7 max-w-[48%] shrink-0 rounded-full px-0 sm:ms-2'
+    >
+      <StatusBadge
+        copyable={false}
+        title={t('Test Latency')}
+        icon={icon}
+        label={label}
+        className={cn(
+          'h-7 gap-1.5 bg-current/5 px-2.5 text-xs font-semibold tabular-nums',
+          color,
+          probe.isFetching && 'motion-safe:[&_svg]:animate-spin'
+        )}
+      />
+    </Button>
+  )
+}
+
 export function ApiKeysApiAddresses() {
   const { t } = useTranslation()
   const { status, loading } = useStatus()
@@ -80,6 +143,7 @@ export function ApiKeysApiAddresses() {
         {apiInfoAddresses.map((item) => {
           const title = item.route || item.description || t('API URL')
           const v1Url = appendApiV1Path(item.url)
+          const node = normalizeApiBaseURL(item.url)
 
           return (
             <div
@@ -128,6 +192,7 @@ export function ApiKeysApiAddresses() {
                     {item.url}
                   </div>
                 </div>
+                {node && <NodeLatency url={node} title={title} />}
               </div>
             </div>
           )
