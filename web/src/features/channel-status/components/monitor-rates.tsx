@@ -60,11 +60,6 @@ export function FirstTokenMetric(props: { timing: Timing; detail?: boolean }) {
       <b className='text-foreground text-[13px] font-semibold'>
         {formatFirstTokenTime(displayed)}
       </b>
-      {adjusted && (
-        <span className='text-muted-foreground text-[10.5px] @max-[23rem]:text-[10px]'>
-          {t('Adjusted')}
-        </span>
-      )}
       {props.detail && adjusted && (
         <span className='text-muted-foreground text-xs'>
           ({t('Measured first token')} <span>{formatFirstTokenTime(raw)}</span>)
@@ -119,19 +114,12 @@ export function MonitorRates(props: { monitor: ChannelStatusItem }) {
             <Database className='size-3.5' aria-hidden />
             <span>{t('Cache hit rate')}</span>
           </span>
-          <span className='flex flex-wrap items-baseline gap-x-1'>
-            <strong
-              className={cn(value, rateTextClass)}
-              style={rateColorStyle(rate)}
-            >
-              {rate === null ? '—' : formatPercent(rate)}
-            </strong>
-            {adjusted && (
-              <span className='text-muted-foreground text-[10.5px] leading-3'>
-                {t('Adjusted')}
-              </span>
-            )}
-          </span>
+          <strong
+            className={cn(value, rateTextClass)}
+            style={rateColorStyle(rate)}
+          >
+            {rate === null ? '—' : formatPercent(rate)}
+          </strong>
         </div>
       )}
       <div

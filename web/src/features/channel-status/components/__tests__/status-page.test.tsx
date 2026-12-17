@@ -250,7 +250,7 @@ describe('ChannelStatus', () => {
       .closest('[data-slot="monitor-metric"]')
     expect(cache).not.toHaveTextContent('≥')
     expect(cache).toHaveTextContent('68.5%')
-    expect(cache).toHaveTextContent('Adjusted')
+    expect(cache).not.toHaveTextContent('Adjusted')
     expect(cache).toHaveAttribute(
       'title',
       expect.stringContaining('Logged cache hit rate 63.5%')
@@ -273,7 +273,7 @@ describe('ChannelStatus', () => {
     )
     expect(card.getByText('Average first token')).toBeVisible()
     expect(card.getByText('0s')).toBeVisible()
-    expect(card.getByText('Adjusted')).toBeVisible()
+    expect(card.queryByText('Adjusted')).toBeNull()
     expect(card.queryByText('Cache hit rate')).toBeNull()
   })
 
@@ -505,7 +505,7 @@ describe('ChannelStatus', () => {
     expect(
       within(card).getByText('0%').style.getPropertyValue('--rate-hue')
     ).not.toBe('')
-    expect(within(card).getAllByText('Adjusted')).toHaveLength(2)
+    expect(within(card).queryByText('Adjusted')).toBeNull()
     expect(screen.queryByRole('button', { name: /Metric settings/ })).toBeNull()
   })
 
