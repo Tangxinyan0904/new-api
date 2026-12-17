@@ -60,3 +60,35 @@ it('uses explicit protocol metadata for aliases and skips unsafe or non-chat mod
   ])
   expect(guideModels('gemini', 'gemini-cli', catalog, undefined)).toEqual([])
 })
+
+it('keeps Responses and chat model permissions separate for CC Switch profiles', () => {
+  const catalog = [
+    { model_name: 'chat-only', supported_endpoint_types: ['openai'] },
+    {
+      model_name: 'responses-only',
+      supported_endpoint_types: ['openai-response'],
+    },
+  ]
+  const scope = {
+    model_limits_enabled: true,
+    model_limits: 'chat-only,MiniMax-team,responses-only',
+  }
+  expect(
+    guideModels(
+      'openai-response',
+      'ccswitch-ecosystem',
+      catalog,
+      ['chat-only', 'responses-only', 'MiniMax-team', 'gpt-restricted'],
+      scope
+    )
+  ).toEqual(['responses-only'])
+  expect(
+    guideModels(
+      'openai',
+      'ccswitch-ecosystem',
+      catalog,
+      ['chat-only', 'responses-only', 'MiniMax-team', 'gpt-restricted'],
+      scope
+    )
+  ).toEqual(['MiniMax-team', 'chat-only'])
+})

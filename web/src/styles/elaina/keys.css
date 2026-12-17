@@ -37,6 +37,60 @@ For commercial licensing, please contact support@quantumnous.com
   }
 }
 
+/* The guide has its own cover, even with the standard console theme. */
+.api-key-guide-actions [data-slot='client-guide-entry'] {
+  position: relative;
+  gap: 0.45rem;
+  min-height: 2.125rem;
+  border: 1px solid #ac5670;
+  border-radius: 0.68rem;
+  background: linear-gradient(105deg, #ac4b6b, #8c3f61);
+  color: #fffaf4;
+  font:
+    700 0.85rem/1.35 'Noto Serif SC',
+    'Songti SC',
+    SimSun,
+    serif;
+  letter-spacing: 0.035em;
+  box-shadow:
+    inset 0 0 0 2px #ffffff0a,
+    inset 0 0 0 3px #ffd8ac87,
+    0 2px 5px #80424321;
+  transition:
+    filter 150ms,
+    box-shadow 150ms;
+
+  &::after {
+    content: '';
+    width: 0.8rem;
+    height: 0.8rem;
+    flex-shrink: 0;
+    background: url('../../assets/elaina/star.svg') center/contain no-repeat;
+    filter: brightness(1.6);
+  }
+  svg {
+    color: #ffe5b9;
+  }
+  &:hover {
+    filter: brightness(1.09);
+    translate: none;
+    scale: 1;
+  }
+  &:focus-visible {
+    outline: 2px solid #b9567a;
+    outline-offset: 2px;
+  }
+  .dark & {
+    background: linear-gradient(110deg, #733752, #914263);
+    border-color: #c59295;
+  }
+  @media (width < 26rem) {
+    &::after {
+      display: none;
+    }
+  }
+}
+
 body[data-theme-style='anime'] .api-keys-page {
   --table-disabled: color-mix(
     in srgb,
@@ -129,11 +183,13 @@ body[data-theme-style='anime'] .api-keys-page {
   }
 
   .api-key-guide-actions {
-    > :is(a, button) {
+    > button {
       min-height: 2.125rem;
       border: 1px solid var(--journal-frame);
       font-size: 0.8rem;
       font-weight: 650;
+      background: var(--journal-ribbon);
+      color: var(--journal-on-ribbon);
       box-shadow:
         inset 0 0 0 2px #ffffff14,
         inset 0 0 0 3px #ffd7a461;
@@ -142,18 +198,6 @@ body[data-theme-style='anime'] .api-keys-page {
         translate: none;
         scale: 1;
       }
-    }
-    > a {
-      background: linear-gradient(108deg, #af4b6f, #973b5b);
-      border-color: #bf7892;
-      color: white;
-      .dark & {
-        background: linear-gradient(110deg, #773954, #964561);
-      }
-    }
-    > button {
-      background: var(--journal-ribbon);
-      color: var(--journal-on-ribbon);
     }
   }
 

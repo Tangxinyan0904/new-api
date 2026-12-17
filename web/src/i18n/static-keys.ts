@@ -19,6 +19,17 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  // Client summaries from the setup directory
+  'Use Claude in your terminal with a settings file.',
+  'Connect Codex CLI through the Responses API.',
+  'Set a Gemini API key and model in your .env file.',
+  'Set up the Grok CLI endpoint and default model.',
+  'Add a custom provider to OpenCode.',
+  'Connect the Claude desktop app via CC Switch.',
+  'Configure your gateway and the default agent model.',
+  'Configure Hermes, Pi, Kimi and other apps in CC Switch.',
+  'Set a custom OpenAI base URL in the editor.',
+  'Connect the Cline extension in VS Code.',
   // Activity credit reviews and audit messages
   'Activity credit does not match the pending request.',
   'An activity transfer is already pending.',

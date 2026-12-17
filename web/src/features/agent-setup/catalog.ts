@@ -24,6 +24,9 @@ export type GuideShell = 'unix' | 'powershell' | 'cmd'
 export interface ClientGuide {
   id: string
   name: string
+  icon?: string
+  family?: RegExp
+  summary: string
   device: 'desktop' | 'mobile'
   category: 'terminal' | 'ide' | 'extension' | 'desktop' | 'mobile'
   shellSelectable?: boolean
@@ -31,10 +34,17 @@ export interface ClientGuide {
   url: string
 }
 
-const allProtocols: readonly GuideProtocol[] = ['openai', 'anthropic', 'gemini']
+export const allProtocols: readonly GuideProtocol[] = [
+  'openai',
+  'anthropic',
+  'gemini',
+]
 export const AGENT_CLIENTS: readonly ClientGuide[] = [
   {
     id: 'claude-code',
+    family: /claude/i,
+    icon: 'ClaudeCode.Color',
+    summary: 'Use Claude in your terminal with a settings file.',
     name: 'Claude Code',
     device: 'desktop',
     category: 'terminal',
@@ -43,6 +53,9 @@ export const AGENT_CLIENTS: readonly ClientGuide[] = [
   },
   {
     id: 'codex',
+    family: /gpt|codex|^o[1-9]/i,
+    icon: 'Codex.Color',
+    summary: 'Connect Codex CLI through the Responses API.',
     name: 'Codex',
     device: 'desktop',
     category: 'terminal',
@@ -52,6 +65,9 @@ export const AGENT_CLIENTS: readonly ClientGuide[] = [
   },
   {
     id: 'gemini-cli',
+    family: /gemini/i,
+    icon: 'GeminiCLI.Color',
+    summary: 'Set a Gemini API key and model in your .env file.',
     name: 'Gemini CLI',
     device: 'desktop',
     category: 'terminal',
@@ -60,6 +76,9 @@ export const AGENT_CLIENTS: readonly ClientGuide[] = [
   },
   {
     id: 'grok-build',
+    family: /grok/i,
+    icon: 'Grok',
+    summary: 'Set up the Grok CLI endpoint and default model.',
     name: 'Grok Build',
     device: 'desktop',
     category: 'terminal',
@@ -69,6 +88,8 @@ export const AGENT_CLIENTS: readonly ClientGuide[] = [
   },
   {
     id: 'opencode',
+    icon: 'OpenCode',
+    summary: 'Add a custom provider to OpenCode.',
     name: 'OpenCode',
     device: 'desktop',
     category: 'terminal',
@@ -78,6 +99,9 @@ export const AGENT_CLIENTS: readonly ClientGuide[] = [
   },
   {
     id: 'claude-desktop',
+    family: /claude/i,
+    icon: 'Claude.Color',
+    summary: 'Connect the Claude desktop app via CC Switch.',
     name: 'Claude Desktop',
     device: 'desktop',
     category: 'desktop',
@@ -86,6 +110,8 @@ export const AGENT_CLIENTS: readonly ClientGuide[] = [
   },
   {
     id: 'openclaw',
+    icon: 'OpenClaw.Color',
+    summary: 'Configure your gateway and the default agent model.',
     name: 'OpenClaw',
     device: 'desktop',
     category: 'terminal',
@@ -93,15 +119,9 @@ export const AGENT_CLIENTS: readonly ClientGuide[] = [
     url: 'https://docs.openclaw.ai/gateway/config-tools/custom-providers',
   },
   {
-    id: 'ccswitch-ecosystem',
-    name: 'CC Switch · Hermes / Pi',
-    device: 'desktop',
-    category: 'desktop',
-    protocols: ['openai', 'anthropic'],
-    url: 'https://github.com/farion1231/cc-switch',
-  },
-  {
     id: 'cursor',
+    icon: 'Cursor',
+    summary: 'Set a custom OpenAI base URL in the editor.',
     name: 'Cursor',
     device: 'desktop',
     category: 'ide',
@@ -110,6 +130,8 @@ export const AGENT_CLIENTS: readonly ClientGuide[] = [
   },
   {
     id: 'vscode',
+    icon: 'Cline',
+    summary: 'Connect the Cline extension in VS Code.',
     name: 'VS Code · Cline',
     device: 'desktop',
     category: 'extension',
@@ -117,7 +139,17 @@ export const AGENT_CLIENTS: readonly ClientGuide[] = [
     url: 'https://docs.cline.bot/provider-config/openai-compatible',
   },
   {
+    id: 'ccswitch-ecosystem',
+    summary: 'Configure Hermes, Pi, Kimi and other apps in CC Switch.',
+    name: 'CC Switch',
+    device: 'desktop',
+    category: 'desktop',
+    protocols: allProtocols,
+    url: 'https://github.com/farion1231/cc-switch',
+  },
+  {
     id: 'chatbox',
+    summary: 'iOS · Android',
     name: 'Chatbox',
     device: 'mobile',
     category: 'mobile',
@@ -126,6 +158,7 @@ export const AGENT_CLIENTS: readonly ClientGuide[] = [
   },
   {
     id: 'kelivo',
+    summary: 'iOS · Android · HarmonyOS',
     name: 'Kelivo',
     device: 'mobile',
     category: 'mobile',
@@ -134,6 +167,7 @@ export const AGENT_CLIENTS: readonly ClientGuide[] = [
   },
   {
     id: 'rikkahub',
+    summary: 'Android',
     name: 'RikkaHub',
     device: 'mobile',
     category: 'mobile',
@@ -142,6 +176,8 @@ export const AGENT_CLIENTS: readonly ClientGuide[] = [
   },
   {
     id: 'cherry-studio-mobile',
+    icon: 'CherryStudio.Color',
+    summary: 'iOS · Android',
     name: 'Cherry Studio Mobile',
     device: 'mobile',
     category: 'mobile',
@@ -162,6 +198,7 @@ export interface SetupInput {
 interface Snippet {
   label: string
   code: string
+  field?: boolean
 }
 interface ClientSetup {
   instructions: string[]
@@ -239,11 +276,11 @@ export function buildClientSetup(input: SetupInput): ClientSetup {
   }
   const v1 = `${root}/v1`
   const beta = `${root}/v1beta`
-  const keyField = { label: 'API Key', code: key }
-  const modelField = { label: 'Model ID', code: model }
+  const keyField = { label: 'API Key', code: key, field: true }
+  const modelField = { label: 'Model ID', code: model, field: true }
   const versioned = input.protocol === 'gemini' ? beta : v1
   const addressFields = (url: string): Snippet[] => [
-    { label: 'Base URL', code: url },
+    { label: 'Base URL', code: url, field: true },
     keyField,
     modelField,
   ]
@@ -421,14 +458,19 @@ export function buildClientSetup(input: SetupInput): ClientSetup {
         ],
         snippets: addressFields(input.protocol === 'anthropic' ? root : v1),
       }
-    default:
-      return {
-        instructions: [selectProvider, restart],
-        snippets: addressFields(
-          client.id === 'chatbox' && input.protocol === 'gemini'
-            ? root
-            : versioned
-        ),
+    default: {
+      const bareGemini = client.id === 'chatbox' && input.protocol === 'gemini'
+      const instructions = [selectProvider]
+      if (bareGemini) {
+        instructions.push(
+          'Chatbox adds the Gemini API version automatically. Paste the address without /v1beta.'
+        )
       }
+      instructions.push(restart)
+      return {
+        instructions,
+        snippets: addressFields(bareGemini ? root : versioned),
+      }
+    }
   }
 }

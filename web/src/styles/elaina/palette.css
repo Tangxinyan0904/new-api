@@ -16,9 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-/* Scope inherited colors to the console. Its drawers and menus are portaled
-   into body, so they also inherit the palette without styling the public site. */
-body[data-theme-style='anime']:has([data-slot='sidebar-wrapper']) {
+/* Console portals inherit the palette from body. The public setup guide
+   uses the same palette locally, independently of the console preference. */
+body[data-theme-style='anime']:has([data-slot='sidebar-wrapper']),
+.guide-journal {
   --journal-serif: 'Noto Serif SC', 'STZhongsong', 'Songti SC', SimSun, serif;
   --journal-number: Georgia, 'Times New Roman', var(--journal-serif);
   --journal-gutter: clamp(1rem, 2vw - 0.5rem, 1.5rem);
