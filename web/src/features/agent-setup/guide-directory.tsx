@@ -17,53 +17,43 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import {
-  ArrowRight,
-  Blocks,
-  Code2,
-  Laptop,
-  LayoutGrid,
-  Monitor,
-  Search,
-  Smartphone,
-  Terminal,
-} from 'lucide-react'
-import { useState } from 'react'
+import { BookOpenCheck, Laptop, Search, Smartphone, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { TitledCard } from '@/components/ui/titled-card'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 
-import { AGENT_CLIENTS, type ClientGuide } from './catalog'
+import { AGENT_CLIENTS, allProtocols, type GuideProtocol } from './catalog'
+import { GuideAddressField } from './guide-address'
+import { GuideClientCard } from './guide-client-card'
+import {
+  initialDirectoryFilters,
+  type DirectoryFilters,
+  type GuideAddress,
+} from './guide-context'
 import { protocolLabels } from './guide-labels'
+import { matchingTargets, normalizeSearch } from './guide-targets'
 
-const categoryIcons = {
-  terminal: Terminal,
-  ide: Code2,
-  extension: Blocks,
-  desktop: Monitor,
-  mobile: Smartphone,
-}
-
-export function GuideDirectory(props: {
+interface DirectoryProps {
   onSelect: (id: string) => void
   unknownClient?: boolean
-}) {
-  const { t } = useTranslation()
-  const [device, setDevice] = useState<ClientGuide['device']>(() =>
-    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
-    (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
-      ? 'mobile'
-      : 'desktop'
-  )
-  const [category, setCategory] = useState<ClientGuide['category'] | 'all'>(
-    'all'
-  )
-  const [search, setSearch] = useState('')
-  const categoryLabels = {
+  filters: DirectoryFilters
+  onFilter: (next: DirectoryFilters) => void
+  address: GuideAddress
+  mobileProtocol: GuideProtocol
+  onMobileProtocolChange: (value: GuideProtocol) => void
+}
+
+export function GuideDirectory(props: DirectoryProps) {
+  const { t, i18n } = useTranslation()
+  const { device, category, search } = props.filters
+  const mobile = device === 'mobile'
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const labels = {
+    all: t('All'),
     terminal: t('Terminal'),
     ide: 'IDE',
     extension: t('Editor extensions'),
@@ -72,42 +62,41 @@ export function GuideDirectory(props: {
   }
   const deviceClients = AGENT_CLIENTS.filter((c) => c.device === device)
   const categories = [...new Set(deviceClients.map((c) => c.category))]
-  const term = search.trim().toLowerCase()
-  const clients = deviceClients.filter(
-    (c) =>
-      (category === 'all' || c.category === category) &&
-      c.name.toLowerCase().includes(term)
+  const term = normalizeSearch(search)
+  const matches = deviceClients.filter((client) => {
+    if (!term) return true
+    const keywords = [client.name, client.id, ...client.protocols]
+    if (client.id === 'ccswitch-ecosystem') {
+      if (matchingTargets(term).length) return true
+      keywords.push('CCS')
+    }
+    return keywords.some((word) => normalizeSearch(word).includes(term))
+  })
+  const clients = matches.filter(
+    (c) => category === 'all' || c.category === category
   )
 
   return (
-    <TitledCard
-      title={t('Choose your client')}
-      icon={<LayoutGrid aria-hidden />}
-      disableHoverEffect
-    >
-      <div className='space-y-4'>
-        {props.unknownClient && (
-          <p role='status' className='text-muted-foreground text-sm'>
-            {t('This client guide is unavailable. Choose a client below.')}
-          </p>
-        )}
-        <div className='flex flex-wrap items-center justify-between gap-3'>
-          <div
-            role='group'
-            aria-label={t('Device')}
-            className='bg-muted flex flex-wrap gap-1 rounded-xl p-1'
-          >
+    <>
+      <section
+        className='guide-directory'
+        aria-labelledby='guide-directory-title'
+      >
+        <div className='guide-directory-head'>
+          <h2 className='guide-section-title' id='guide-directory-title'>
+            {t('Choose your client')}
+          </h2>
+          <div role='group' aria-label={t('Device')} className='guide-segment'>
             {(['desktop', 'mobile'] as const).map((d) => {
               const Icon = d === 'desktop' ? Laptop : Smartphone
               return (
                 <Button
                   key={d}
+                  variant='ghost'
                   size='sm'
-                  variant={device === d ? 'default' : 'ghost'}
                   aria-pressed={device === d}
                   onClick={() => {
-                    setDevice(d)
-                    setCategory('all')
+                    if (device !== d) props.onFilter(initialDirectoryFilters(d))
                   }}
                 >
                   <Icon aria-hidden />
@@ -116,93 +105,147 @@ export function GuideDirectory(props: {
               )
             })}
           </div>
-          <div className='relative w-full sm:max-w-xs'>
+          <div className='guide-search relative'>
             <Search
               aria-hidden
-              className='text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2'
+              className='pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2'
             />
             <Input
               aria-label={t('Search clients')}
               placeholder={t('Search clients')}
-              className='ps-9'
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) =>
+                props.onFilter({ ...props.filters, search: e.target.value })
+              }
             />
+            {search && (
+              <Button
+                aria-label={t('Clear search')}
+                className='absolute end-1.5 top-1/2 -translate-y-1/2'
+                variant='ghost'
+                size='icon-xs'
+                onClick={() => props.onFilter({ ...props.filters, search: '' })}
+              >
+                <X aria-hidden />
+              </Button>
+            )}
           </div>
         </div>
-        {categories.length > 1 && (
+        {props.unknownClient && (
+          <p role='status' className='text-muted-foreground my-3 text-sm'>
+            {t('This client guide is unavailable. Choose a client below.')}
+          </p>
+        )}
+        {mobile ? (
+          <div className='guide-mobile-options'>
+            <GuideAddressField address={props.address} />
+            <div className='grid gap-2'>
+              <span className='text-sm font-medium'>{t('Protocol')}</span>
+              <div
+                className='guide-segment'
+                role='group'
+                aria-label={t('Protocol')}
+              >
+                {allProtocols.map((id) => (
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    key={id}
+                    aria-pressed={props.mobileProtocol === id}
+                    onClick={() => props.onMobileProtocolChange(id)}
+                  >
+                    {protocolLabels[id]}
+                  </Button>
+                ))}
+              </div>
+            </div>
+            {props.mobileProtocol === 'gemini' && (
+              <p className='text-muted-foreground col-span-full text-xs leading-relaxed'>
+                {t(
+                  'Chatbox adds the Gemini API version automatically. Paste the address without /v1beta.'
+                )}
+              </p>
+            )}
+          </div>
+        ) : (
           <div
             role='group'
             aria-label={t('Client category')}
-            className='flex flex-wrap gap-1.5'
+            className='guide-categories'
           >
-            {(['all', ...categories] as const).map((c) => (
-              <Button
-                key={c}
-                size='sm'
-                aria-pressed={category === c}
-                variant={category === c ? 'secondary' : 'ghost'}
-                onClick={() => setCategory(c)}
-              >
-                {c === 'all' ? t('All') : categoryLabels[c]}
-              </Button>
-            ))}
+            {(['all', ...categories] as const).map((id) => {
+              const count =
+                id === 'all'
+                  ? matches.length
+                  : matches.filter((c) => c.category === id).length
+              return (
+                <Button
+                  key={id}
+                  variant='ghost'
+                  size='sm'
+                  aria-pressed={category === id}
+                  onClick={() =>
+                    props.onFilter({ ...props.filters, category: id })
+                  }
+                >
+                  {labels[id]}
+                  <span aria-hidden='true'>{formatNumber(count, locale)}</span>
+                </Button>
+              )
+            })}
           </div>
         )}
+
         {clients.length === 0 ? (
           <EmptyState
+            icon={Search}
             title={t('No matching clients')}
             className='min-h-40'
             action={
               <Button
                 variant='outline'
-                onClick={() => {
-                  setSearch('')
-                  setCategory('all')
-                }}
+                onClick={() => props.onFilter(initialDirectoryFilters(device))}
               >
                 {t('Clear filters')}
               </Button>
             }
           />
         ) : (
-          <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'>
-            {clients.map((c) => {
-              const Icon = categoryIcons[c.category]
-              return (
-                <Button
-                  key={c.id}
-                  variant='outline'
-                  className='h-auto w-full min-w-0 justify-start gap-3 rounded-xl px-4 py-3 text-start whitespace-normal'
-                  onClick={() => props.onSelect(c.id)}
-                >
-                  <span className='bg-muted text-muted-foreground grid size-10 shrink-0 place-items-center rounded-lg'>
-                    <Icon aria-hidden className='size-5' />
-                  </span>
-                  <span className='flex min-w-0 flex-1 flex-col gap-1.5'>
-                    <span className='font-semibold break-words'>{c.name}</span>
-                    <span className='flex flex-wrap gap-1'>
-                      {c.protocols.map((p) => (
-                        <Badge
-                          key={p}
-                          variant='secondary'
-                          className='text-[10px]'
-                        >
-                          {protocolLabels[p]}
-                        </Badge>
-                      ))}
-                    </span>
-                  </span>
-                  <ArrowRight
-                    className='text-muted-foreground size-4 shrink-0'
-                    aria-hidden
-                  />
-                </Button>
-              )
-            })}
-          </div>
+          <ul className='guide-grid' data-device={device}>
+            {clients.map((client) => (
+              <GuideClientCard
+                key={client.id}
+                client={client}
+                onSelect={props.onSelect}
+                mobileProtocol={props.mobileProtocol}
+                baseURL={props.address.baseURL}
+              />
+            ))}
+          </ul>
         )}
-      </div>
-    </TitledCard>
+      </section>
+      <section aria-label={t('Getting started')} className='guide-start'>
+        <h2 className='guide-section-title'>
+          <BookOpenCheck aria-hidden className='size-5' />
+          {t('Getting started')}
+        </h2>
+        <ol>
+          {[
+            t('Create an API key and choose its group.'),
+            t('Choose your client and apply its settings.'),
+            t('Send a test message and check Usage Logs.'),
+          ].map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+        {!mobile && (
+          <p>
+            {t(
+              'For Claude, Codex or Gemini, you can also use Import to CC Switch in the actions menu for your API key.'
+            )}
+          </p>
+        )}
+      </section>
+    </>
   )
 }

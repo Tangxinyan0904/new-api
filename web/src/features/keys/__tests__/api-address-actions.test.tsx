@@ -48,7 +48,7 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { enabled: false, retry: false } },
   })
   queryClient.setQueryData(['status'], {
     api_info_enabled: true,

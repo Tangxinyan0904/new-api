@@ -17,43 +17,41 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import { Link } from '@tanstack/react-router'
-import {
-  Cable,
-  CheckCircle2,
-  CircleHelp,
-  ClipboardList,
-  ExternalLink,
-  KeyRound,
-} from 'lucide-react'
+import { Cable, KeyRound } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { CodeBlock } from '@/components/ai-elements/code-block'
-import { CopyButton } from '@/components/copy-button'
-import { Button } from '@/components/ui/button'
 import { Field, FieldLabel, FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { TitledCard } from '@/components/ui/titled-card'
 
 import {
-  buildClientSetup,
   isGuideModelID,
   type ClientGuide,
   type GuideProtocol,
   type GuideShell,
 } from './catalog'
-import { useAgentGuideContext, type AgentGuideKeyScope } from './guide-context'
+import { GuideAddressField } from './guide-address'
+import {
+  useAgentGuideContext,
+  type AgentGuideKeyScope,
+  type GuideAddress,
+} from './guide-context'
+import { GuideInstructions } from './guide-instructions'
 import { protocolLabels } from './guide-labels'
 import type { GuideKeyPickerRenderer } from './guide-page'
+import {
+  ccSwitchTargets,
+  type GuideEndpoint,
+  type SwitchTarget,
+} from './guide-targets'
 
 const shells: Record<GuideShell, string> = {
   unix: 'Bash / Zsh',
   powershell: 'PowerShell',
   cmd: 'CMD',
 }
-const mask = 'YOUR_API_KEY'
 
 function detectShell(): GuideShell {
   return /Windows/i.test(navigator.userAgent) ? 'powershell' : 'unix'
@@ -61,19 +59,27 @@ function detectShell(): GuideShell {
 
 interface DetailProps {
   client: ClientGuide
+  initialTarget?: SwitchTarget
+  address: GuideAddress
+  mobileProtocol: GuideProtocol
+  onMobileProtocolChange: (next: GuideProtocol) => void
   renderKeyPicker?: GuideKeyPickerRenderer
-  preferredModel?: string
-  onModelChange: (model: string) => void
+  preferredModels: Readonly<Record<string, string>>
+  onModelChange: (profile: string, model: string) => void
 }
 
 export function GuideDetail(props: DetailProps) {
   const { t } = useTranslation()
-  const [preferredProtocol, setProtocol] = useState<GuideProtocol>(
-    props.client.protocols[0]
+  const mobile = props.client.device === 'mobile'
+  const [target, setTarget] = useState<SwitchTarget | undefined>(() =>
+    props.client.id === 'ccswitch-ecosystem'
+      ? (props.initialTarget ?? ccSwitchTargets[0])
+      : undefined
   )
-  const protocol =
-    props.client.protocols.find((p) => p === preferredProtocol) ??
-    props.client.protocols[0]
+  const endpoints: readonly GuideEndpoint[] =
+    target?.endpoints ?? props.client.protocols
+  const [desktopProtocol, setProtocol] = useState<GuideEndpoint>(endpoints[0])
+  const protocol = mobile ? props.mobileProtocol : desktopProtocol
   const [shell, setShell] = useState<GuideShell>(detectShell)
   const [credential, setCredential] = useState<{
     key: string
@@ -91,69 +97,79 @@ export function GuideDetail(props: DetailProps) {
     !credential.scope?.model_limits_enabled
   const invalidModel =
     allowManual && manualModel !== '' && !isGuideModelID(manualModel)
+
+  // Scope manual choices to the client or CC Switch app. Recheck the current
+  // protocol and key permissions before reusing a model.
+  const profile = target?.id ?? props.client.id
+  const preferred = props.preferredModels[profile]
+  const family = target?.family ?? props.client.family
+  const suggested = family && guide.models.find((id) => family.test(id))
   const model =
-    guide.models.find((m) => m === props.preferredModel) ??
+    guide.models.find((m) => m === preferred) ??
+    suggested ??
     guide.models[0] ??
     (allowManual && !invalidModel ? manualModel : '')
-  const config = {
-    clientId: props.client.id,
-    protocol,
-    baseURL: guide.baseURL,
-    model,
-    apiKey: mask,
-    shell,
-  }
-  const visible = buildClientSetup(config)
-  // The DOM and translated text always receive the placeholder version.
-  const copyable = credential.key
-    ? buildClientSetup({ ...config, apiKey: credential.key })
-    : visible
 
   return (
-    <div className='grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(16rem,0.85fr)_minmax(0,1.65fr)]'>
+    <div className='guide-detail grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(18rem,0.85fr)_minmax(0,1.65fr)]'>
       <TitledCard
+        iconClassName='guide-panel-icon'
         title={t('Connection settings')}
         icon={<Cable aria-hidden />}
         disableHoverEffect
-        className='min-w-0'
+        className='guide-panel guide-settings min-w-0'
         contentClassName='space-y-4'
       >
+        {target && (
+          <Field>
+            <FieldLabel htmlFor='setup-target'>{t('Target app')}</FieldLabel>
+            <NativeSelect
+              id='setup-target'
+              value={target.id}
+              onChange={(event) => {
+                const app = ccSwitchTargets.find(
+                  (a) => a.id === event.target.value
+                )
+                if (!app) return
+                setTarget(app)
+                setProtocol(app.endpoints[0])
+                setManualModel('')
+              }}
+            >
+              {ccSwitchTargets.map((app) => (
+                <NativeSelectOption value={app.id} key={app.id}>
+                  {app.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </Field>
+        )}
         <Field>
           <FieldLabel htmlFor='setup-protocol'>{t('Protocol')}</FieldLabel>
           <NativeSelect
             id='setup-protocol'
             value={protocol}
             onChange={(e) => {
-              const next = props.client.protocols.find(
-                (p) => p === e.target.value
-              )
-              if (next && next !== protocol) {
+              const next = endpoints.find((p) => p === e.target.value)
+              if (!next || next === protocol) return
+              if (mobile && next !== 'openai-response') {
+                props.onMobileProtocolChange(next)
+              } else {
                 setProtocol(next)
-                setManualModel('')
               }
+              setManualModel('')
             }}
           >
-            {props.client.protocols.map((p) => (
+            {endpoints.map((p) => (
               <NativeSelectOption key={p} value={p}>
-                {protocolLabels[p]}
+                {target && p === 'openai'
+                  ? 'OpenAI Chat Completions'
+                  : protocolLabels[p]}
               </NativeSelectOption>
             ))}
           </NativeSelect>
         </Field>
-        <Field>
-          <FieldLabel htmlFor='setup-address'>{t('API address')}</FieldLabel>
-          <NativeSelect
-            id='setup-address'
-            value={guide.baseURL}
-            onChange={(e) => guide.setBaseURL(e.target.value)}
-          >
-            {guide.addresses.map((a) => (
-              <NativeSelectOption key={a.url} value={a.url}>
-                {a.name ? `${a.name} · ${a.url}` : a.url}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </Field>
+        <GuideAddressField address={props.address} />
         <Field>
           <FieldLabel htmlFor='setup-model'>{t('Model')}</FieldLabel>
           {allowManual ? (
@@ -182,7 +198,7 @@ export function GuideDetail(props: DetailProps) {
               id='setup-model'
               value={model}
               disabled={guide.models.length === 0}
-              onChange={(e) => props.onModelChange(e.target.value)}
+              onChange={(e) => props.onModelChange(profile, e.target.value)}
             >
               {guide.models.length === 0 && (
                 <NativeSelectOption value=''>
@@ -224,7 +240,7 @@ export function GuideDetail(props: DetailProps) {
             </NativeSelect>
           </Field>
         )}
-        <div className='bg-muted/30 space-y-2 rounded-xl border p-3'>
+        <div className='guide-key space-y-2'>
           <div className='flex items-center gap-2 text-sm font-medium'>
             <KeyRound aria-hidden className='size-4' />
             {t('API Key')}
@@ -243,102 +259,15 @@ export function GuideDetail(props: DetailProps) {
             })}
         </div>
       </TitledCard>
-
-      <div className='min-w-0 space-y-5'>
-        <TitledCard
-          title={t('Client setup')}
-          icon={<ClipboardList aria-hidden />}
-          disableHoverEffect
-          className='min-w-0'
-          contentClassName='space-y-4'
-          action={
-            <Button
-              variant='outline'
-              role='link'
-              size='sm'
-              render={
-                <a
-                  href={props.client.url}
-                  target='_blank'
-                  rel='noopener noreferrer'
-                />
-              }
-            >
-              {t('Official site')}
-              <ExternalLink aria-hidden />
-            </Button>
-          }
-        >
-          <p className='text-muted-foreground text-sm'>
-            {t(
-              'Install the client from its official site, then follow the steps below.'
-            )}
-          </p>
-          <ol className='space-y-3'>
-            {visible.instructions.map((instruction, index) => (
-              <li key={instruction} className='flex gap-3 text-sm leading-6'>
-                <span
-                  aria-hidden='true'
-                  className='bg-primary/10 text-primary grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold'
-                >
-                  {index + 1}
-                </span>
-                <span>{t(instruction)}</span>
-              </li>
-            ))}
-          </ol>
-          {visible.snippets.map((snippet, index) => (
-            <CodeBlock
-              key={snippet.label}
-              code={snippet.code}
-              language='text'
-              title={t(snippet.label)}
-              showToolbar
-              enableCollapse={false}
-            >
-              <CopyButton
-                value={copyable.snippets[index]?.code ?? snippet.code}
-                size='sm'
-                aria-label={t('Copy {{section}}', {
-                  section: t(snippet.label),
-                  interpolation: { escapeValue: false },
-                })}
-              >
-                {t('Copy')}
-              </CopyButton>
-            </CodeBlock>
-          ))}
-        </TitledCard>
-        <TitledCard
-          title={t('Verify the connection')}
-          icon={<CheckCircle2 aria-hidden />}
-          disableHoverEffect
-        >
-          <p className='text-sm'>
-            {t(
-              'Send a short test message in your client, then check the model and status in Usage Logs.'
-            )}
-          </p>
-          <Button
-            variant='link'
-            role='link'
-            className='px-0'
-            render={
-              <Link to='/usage-logs/$section' params={{ section: 'common' }} />
-            }
-          >
-            {t('Usage Logs')}
-          </Button>
-          <div className='bg-muted/40 text-muted-foreground mt-2 flex gap-2 rounded-xl p-3 text-xs leading-relaxed'>
-            <CircleHelp aria-hidden className='mt-0.5 size-4 shrink-0' />
-            <p>
-              {t(
-                'For a 401 error, check your API key. For an unavailable model, check the exact model ID and your key group. For a 404 error, check the API address and protocol.'
-              )}
-            </p>
-          </div>
-        </TitledCard>
-      </div>
+      <GuideInstructions
+        clientId={props.client.id}
+        protocol={protocol === 'openai-response' ? 'openai' : protocol}
+        baseURL={props.address.baseURL}
+        model={model}
+        apiKey={credential.key}
+        shell={shell}
+        targetName={target?.name}
+      />
     </div>
   )
 }

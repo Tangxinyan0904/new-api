@@ -1,0 +1,1059 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+
+/* A local page surface. The public header still owns language, theme and navigation. */
+.guide-journal {
+  --guide-leaf: #fcf3e4;
+  --guide-ink-soft: #6e5a65;
+  --guide-gilding: #bb894b;
+  --guide-rose: linear-gradient(110deg, #af4b6f, #913b5e);
+  --guide-field: #fffdf9;
+  --guide-edge: #dbbf98;
+  --guide-shade: 0 3px 4px #794c2710, 0 9px 22px #65402407;
+  --guide-code: #f7f2eb;
+  --guide-serif: 'Lora Variable', var(--journal-serif);
+  --guide-mark: url('../../assets/elaina/mark.svg');
+  --guide-corner: url('../../assets/elaina/corner.svg');
+  --guide-star: url('../../assets/elaina/star.svg');
+  --guide-compass: url('../../assets/elaina/compass.svg');
+  --guide-paper: url('../../assets/elaina/paper.webp');
+  color: var(--journal-ink);
+
+  .dark & {
+    --guide-leaf: #16203e;
+    --guide-ink-soft: #cac5e0;
+    --guide-gilding: #dfb77c;
+    --guide-rose: linear-gradient(110deg, #803956, #924166);
+    --guide-field: #191f38;
+    --guide-edge: #766259;
+    --guide-shade: 0 4px 12px #03061936;
+    --guide-code: #141c34;
+    color-scheme: dark;
+  }
+
+  > div:first-child {
+    background: var(--journal-desk);
+    color: var(--journal-ink);
+    isolation: isolate;
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background:
+        url('../../assets/elaina/astro.svg') top center / 32rem 21.3rem,
+        radial-gradient(var(--journal-hairline) 0.6px, transparent 0.8px) 0 0 /
+          5px 5px;
+      opacity: var(--journal-pattern);
+    }
+  }
+
+  > div > header nav [data-slot='button'][data-variant='default'] {
+    background: var(--journal-ribbon);
+    color: var(--journal-on-ribbon);
+    border: 1px solid var(--journal-frame);
+    box-shadow:
+      inset 0 0 0 2px #ffffff0f,
+      inset 0 0 0 3px #ffe5b576;
+    scale: 1;
+    translate: none;
+  }
+  .guide-main {
+    max-width: 77rem;
+    padding: 5rem 1.5rem 3rem;
+  }
+  .guide-main [data-slot='button'] {
+    font-weight: 600;
+    translate: none;
+    scale: 1;
+    transition:
+      color 150ms,
+      border-color 150ms,
+      background-color 150ms,
+      box-shadow 150ms;
+    &:focus-visible {
+      outline: 2px solid var(--journal-blue);
+      outline-offset: 3px;
+    }
+  }
+  .guide-main [data-variant='outline'],
+  .guide-main [data-copy-state] {
+    border: 1px solid var(--guide-edge);
+    border-radius: 0.625rem;
+    background: var(--journal-paper);
+    color: var(--journal-gold);
+    box-shadow:
+      inset 0 0 0 2px var(--journal-panel),
+      inset 0 0 0 3px var(--journal-hairline);
+    &:hover {
+      border-color: var(--guide-gilding);
+      background: var(--muted);
+    }
+  }
+  .guide-main [data-copy-state='copied'] {
+    background: var(--journal-blue-wash);
+    border-color: var(--journal-blue-line);
+    color: var(--journal-blue);
+    svg {
+      color: inherit;
+    }
+  }
+  .guide-main [data-variant='default'],
+  .guide-links [data-variant='pay'] {
+    background: var(--journal-ribbon);
+    color: var(--journal-on-ribbon);
+    border: 1px solid var(--journal-frame);
+    border-radius: 0.625rem;
+    box-shadow:
+      inset 0 0 0 2px #ffffff0f,
+      inset 0 0 0 3px #ffe5b570,
+      var(--journal-shadow);
+    &:hover {
+      filter: brightness(1.07);
+    }
+  }
+  .guide-links [data-variant='pay'] {
+    background: var(--guide-rose);
+    border-color: #aa5b76;
+    color: #fffaf3;
+  }
+  .guide-main :is([data-slot='input'], [data-slot='native-select']) {
+    color: var(--journal-ink);
+    border: 1px solid var(--input);
+    background-color: var(--guide-field);
+    height: 2.4rem;
+    border-radius: 0.65rem;
+    text-overflow: ellipsis;
+    &:focus {
+      border-color: var(--journal-blue);
+    }
+  }
+  [data-slot='native-select-wrapper'] {
+    width: 100%;
+    min-width: 0;
+  }
+  .guide-address-field {
+    container-type: inline-size;
+  }
+  @container (width >= 21rem) {
+    .guide-address-value {
+      display: none;
+    }
+  }
+  [data-slot='field'] {
+    gap: 0.4rem;
+    min-width: 0;
+  }
+  [data-slot='field-label'] {
+    font-weight: 600;
+  }
+
+  /* The original reading and writing illustrations each have a moonlit edition. */
+  .guide-cover {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    min-height: 15.25rem;
+    padding: 2rem clamp(1.75rem, 4vw, 3.5rem);
+    background: var(--guide-leaf);
+    border-radius: 1.4rem;
+    border: 1px solid var(--journal-frame);
+    box-shadow: var(--guide-shade);
+    &::before,
+    &::after {
+      content: '';
+      position: absolute;
+      pointer-events: none;
+    }
+    &::before {
+      z-index: -1;
+      inset: 0 0 0 21%;
+      background: var(--journal-cover) center 42% / cover no-repeat;
+      mask-image: linear-gradient(90deg, transparent, black 36%);
+    }
+    &::after {
+      inset: 0.36rem;
+      border: 1px solid
+        color-mix(in srgb, var(--guide-gilding) 56%, transparent);
+      border-radius: 1.05rem;
+      background: var(--guide-corner) top 0.35rem left 0.35rem / 3.4rem auto
+        no-repeat;
+      filter: brightness(var(--journal-ornament));
+    }
+    &[data-detail='true'] {
+      min-height: 12.6rem;
+      margin-bottom: 1.4rem;
+      padding-block: 1.375rem;
+      &::before {
+        inset-inline-start: 44%;
+        background-image: var(--journal-studio);
+        background-position: center 36%;
+        mask-image: linear-gradient(90deg, transparent, black 47%);
+      }
+      .guide-title {
+        font-size: clamp(1.65rem, 3vw, 2.25rem);
+      }
+    }
+  }
+  .guide-cover-content {
+    width: 52%;
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+  }
+  .guide-caption,
+  .guide-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    color: var(--journal-gold);
+    font-size: 0.85rem;
+    font-weight: 650;
+    line-height: 1.35;
+    letter-spacing: 0.08em;
+    &::after {
+      content: '';
+      width: 5.5rem;
+      height: 1rem;
+      background: var(--guide-mark) center/contain no-repeat;
+      filter: brightness(var(--journal-ornament));
+    }
+  }
+  .guide-back {
+    padding-inline: 0;
+    height: 1.5rem;
+    &:hover {
+      background: transparent;
+      color: var(--journal-rose);
+    }
+  }
+  .guide-title {
+    display: flex;
+    gap: 0.8rem;
+    align-items: center;
+    margin: 0.7rem 0 0.55rem;
+    color: var(--journal-heading);
+    font: 700 clamp(2rem, 3.35vw, 2.825rem)/1.24 var(--guide-serif);
+    letter-spacing: 0.045em;
+    overflow-wrap: anywhere;
+    outline: none;
+    text-wrap: balance;
+    .guide-emblem {
+      width: 2.8rem;
+      height: 2.8rem;
+    }
+  }
+  .guide-intro {
+    font-size: 0.935rem;
+    line-height: 1.65;
+    max-width: 87%;
+    color: var(--guide-ink-soft);
+    text-wrap: pretty;
+  }
+  .guide-links {
+    margin-block-start: 1.2rem;
+    [data-slot='button'] {
+      min-height: 2.325rem;
+      height: auto;
+      padding: 0.5rem 1.075rem;
+      white-space: normal;
+    }
+  }
+
+  .guide-directory {
+    margin-block: 1.85rem 1.5rem;
+  }
+  .guide-directory-head {
+    display: grid;
+    align-items: center;
+    grid-template-columns: auto 1fr minmax(12rem, 17rem);
+    gap: 1.6rem;
+  }
+  .guide-section-title {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    color: var(--journal-heading);
+    font: 700 1.375rem/1.5 var(--guide-serif);
+    letter-spacing: 0.035em;
+  }
+  .guide-directory-head h2::before {
+    content: '';
+    width: 2.05rem;
+    height: 2.05rem;
+    background: var(--guide-compass) center / contain no-repeat;
+    filter: brightness(var(--journal-ornament));
+  }
+  .guide-segment {
+    display: inline-flex;
+    justify-self: start;
+    align-items: stretch;
+    max-width: 100%;
+    padding: 0.2rem;
+    border: 1px solid var(--guide-edge);
+    border-radius: 0.8rem;
+    background: var(--journal-panel);
+    gap: 0.15rem;
+    [data-slot='button'] {
+      height: auto;
+      min-height: 1.925rem;
+      border-radius: 0.58rem;
+      padding: 0.25rem 1rem;
+      color: var(--guide-ink-soft);
+      &[aria-pressed='true'] {
+        background: var(--journal-ribbon);
+        color: var(--journal-on-ribbon);
+        box-shadow: inset 0 0 0 1px #eed49b66;
+      }
+      &:hover:not([aria-pressed='true']) {
+        background-color: var(--accent);
+      }
+    }
+  }
+  .guide-search {
+    color: var(--muted-foreground);
+    [data-slot='input'] {
+      padding-inline: 2.3rem 2rem;
+    }
+    [data-slot='button'] {
+      top: 50%;
+      translate: 0 -50%;
+    }
+  }
+  .guide-categories {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.6rem;
+    margin-block: 0.85rem 1rem;
+    &::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: linear-gradient(
+        90deg,
+        var(--guide-edge),
+        var(--journal-hairline)
+      );
+      margin-inline-start: 0.55rem;
+    }
+    [data-slot='button'] {
+      gap: 0.38rem;
+      padding-inline: 0.7rem;
+      height: 1.95rem;
+      font-size: 0.82rem;
+      color: var(--guide-ink-soft);
+      &:hover {
+        background: var(--accent);
+      }
+      &[aria-pressed='true'] {
+        background: var(--journal-rose-wash);
+        border: 1px solid var(--journal-rose-line);
+        color: var(--journal-rose);
+      }
+      span {
+        font: 600 0.8rem var(--journal-number);
+      }
+    }
+  }
+  .guide-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+    &[data-device='mobile'] {
+      margin-top: 1rem;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .guide-client {
+    position: relative;
+    scroll-margin-top: 5rem;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--journal-paper);
+    border: 1px solid var(--guide-edge);
+    border-radius: 1.05rem;
+    box-shadow:
+      var(--guide-shade),
+      inset 0 0 0 3px var(--journal-panel),
+      inset 0 0 0 4px var(--journal-hairline);
+    transition:
+      box-shadow 160ms,
+      border-color 160ms;
+    &:hover,
+    &:focus-within {
+      border-color: var(--guide-gilding);
+      box-shadow:
+        var(--journal-frame-shadow),
+        0 5px 14px #92613d1a;
+      .guide-client-arrow {
+        color: var(--journal-rose);
+        background-color: var(--journal-rose-wash);
+      }
+    }
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0.6rem auto auto 0.65rem;
+      width: 1.7rem;
+      height: 1.25rem;
+      background: var(--guide-corner) center/contain no-repeat;
+      filter: brightness(var(--journal-ornament));
+      opacity: 0.72;
+      pointer-events: none;
+    }
+  }
+  .guide-client-link {
+    width: 100%;
+    min-width: 0;
+    flex: 1;
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    justify-content: start;
+    height: auto;
+    min-height: 7.5rem;
+    gap: 0.975rem;
+    padding: 1.35rem 1.25rem 1.125rem;
+    text-align: start;
+    white-space: normal;
+    border-radius: inherit;
+    &:hover {
+      background-color: transparent;
+    }
+  }
+  .guide-emblem {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    height: 3.15rem;
+    width: 3.15rem;
+    border: 1px solid var(--journal-frame);
+    border-radius: 50%;
+    background: linear-gradient(140deg, #fffefa, #f8eee2);
+    color: #4d4055;
+    box-shadow:
+      inset 0 0 0 3px #fffbf5,
+      inset 0 0 0 4px #d8b78b75;
+    & > svg {
+      width: 1.7rem;
+      height: 1.7rem;
+    }
+    &[data-client='chatbox'] {
+      color: #3c658c;
+    }
+    &[data-client='rikkahub'] {
+      color: #7d4582;
+    }
+    &[data-client='kelivo'] {
+      color: #376d6a;
+    }
+    &[data-client='ccswitch-ecosystem'] {
+      color: #8b465f;
+    }
+  }
+  .guide-client-info {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 0.42rem;
+  }
+  .guide-client-name {
+    color: var(--journal-heading);
+    font: 700 1.15rem/1.3 var(--guide-serif);
+    padding-inline-end: 1.8rem;
+    overflow-wrap: anywhere;
+  }
+  .guide-client-summary {
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: var(--guide-ink-soft);
+    font-weight: 450;
+    overflow-wrap: anywhere;
+  }
+  .guide-client-arrow {
+    position: absolute;
+    inset: 1.15rem 1.05rem auto auto;
+    color: var(--journal-gold);
+    border-radius: 50%;
+    padding: 0.27rem;
+    box-sizing: content-box;
+  }
+  .guide-protocols {
+    margin-top: auto;
+    padding-top: 0.2rem;
+    [data-slot='badge'] {
+      border-radius: 0.425rem;
+      height: 1.25rem;
+      padding: 0.125rem 0.45rem;
+      font-size: 0.68rem;
+      font-weight: 600;
+      background: var(--journal-blue-wash);
+      color: var(--journal-blue);
+      &[data-protocol='anthropic'] {
+        background: var(--journal-rose-wash);
+        color: var(--journal-rose);
+      }
+      &[data-protocol='gemini'] {
+        background: var(--secondary);
+        color: var(--secondary-foreground);
+      }
+    }
+  }
+
+  .guide-mobile-options,
+  .guide-start,
+  .guide-panel {
+    background: var(--journal-paper);
+    border: 1px solid var(--guide-edge);
+    border-radius: 1.1rem;
+    box-shadow: var(--journal-frame-shadow);
+    color: var(--journal-ink);
+  }
+  .guide-mobile-options {
+    margin-top: 1.25rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 0.8rem 1.25rem;
+    padding: 1rem 1.4rem;
+    .guide-segment {
+      width: 100%;
+    }
+    .guide-segment [data-slot='button'] {
+      flex: 1;
+    }
+  }
+  .guide-grid[data-device='mobile'] .guide-client-link {
+    min-height: 5.5rem;
+  }
+  .guide-client-address,
+  .guide-param {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    code {
+      color: var(--journal-ink);
+      font-size: 0.82rem;
+      overflow-wrap: anywhere;
+    }
+  }
+  .guide-client-address {
+    margin: 0 1.35rem 1.1rem;
+    padding-top: 0.75rem;
+    border-top: 1px dashed var(--journal-frame);
+  }
+  .guide-start {
+    position: relative;
+    padding: 1.35rem 1.6rem;
+    h2 {
+      font-size: 1.1rem;
+    }
+    h2 svg {
+      color: var(--journal-gold);
+    }
+    h2::after {
+      content: '';
+      width: 5rem;
+      height: 1rem;
+      background: var(--guide-mark) center/contain no-repeat;
+    }
+    ol {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.12fr);
+      gap: 1rem;
+      margin-top: 0.8rem;
+    }
+    li {
+      display: flex;
+      gap: 0.875rem;
+      align-items: center;
+      line-height: 1.65;
+      font-size: 0.9rem;
+      text-wrap: balance;
+    }
+    li::before {
+      content: '';
+      flex: none;
+      width: 3.4rem;
+      height: 3rem;
+      background: var(--guide-paper) right top/200% 200% no-repeat;
+    }
+    li:nth-child(2)::before {
+      background-position: left bottom;
+    }
+    li:nth-child(3)::before {
+      background-position: right bottom;
+    }
+    p {
+      margin-top: 0.9rem;
+      padding-top: 0.8rem;
+      border-top: 1px dashed var(--guide-edge);
+      font-size: 0.825rem;
+      color: var(--guide-ink-soft);
+    }
+  }
+
+  .guide-panel {
+    > div[aria-hidden='true'] {
+      display: none;
+    }
+    [data-slot='card-header'] {
+      border-bottom: 1px solid var(--journal-hairline);
+      padding: 1rem 1.4rem;
+      background: linear-gradient(100deg, var(--muted), transparent);
+    }
+    [data-slot='card-title'] {
+      color: var(--journal-heading);
+      font: 700 1.15rem/1.4 var(--guide-serif);
+      letter-spacing: 0.025em;
+    }
+    [data-slot='card-content'] {
+      color: var(--journal-ink);
+      padding: 1.3rem 1.4rem 1.5rem;
+    }
+    .guide-panel-icon {
+      width: 2rem;
+      height: 2rem;
+      color: var(--journal-rose);
+      background: var(--journal-rose-wash);
+      box-shadow: none;
+      border: 1px solid var(--journal-rose-line);
+    }
+    &.guide-recipe .guide-panel-icon,
+    &.guide-verify .guide-panel-icon {
+      color: var(--journal-blue);
+      border-color: var(--journal-blue-line);
+      background: var(--journal-blue-wash);
+    }
+  }
+  .guide-key {
+    border: 1px dashed var(--guide-edge);
+    border-radius: 0.75rem;
+    padding: 0.95rem;
+    background: var(--muted);
+    p {
+      line-height: 1.65;
+      overflow-wrap: anywhere;
+    }
+    [role='status'] {
+      overflow-wrap: anywhere;
+    }
+    [data-slot='button'] {
+      max-width: 100%;
+      height: auto;
+      min-height: 2.1rem;
+      white-space: normal;
+      padding-block: 0.35rem;
+    }
+  }
+  .guide-instructions {
+    counter-reset: step;
+    display: grid;
+    gap: 0.65rem;
+    font-size: 0.875rem;
+    line-height: 1.7;
+    li {
+      display: flex;
+      align-items: start;
+      gap: 0.7rem;
+      counter-increment: step;
+      overflow-wrap: anywhere;
+    }
+    li::before {
+      content: counter(step);
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 1.4rem;
+      height: 1.4rem;
+      border-radius: 50%;
+      color: var(--journal-gold);
+      border: 1px solid var(--journal-frame);
+      background: var(--muted);
+      font: 600 0.875rem var(--journal-number);
+    }
+  }
+  .guide-examples {
+    display: grid;
+    min-width: 0;
+    gap: 0.75rem;
+  }
+  .guide-code,
+  .guide-param {
+    margin: 0;
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: 0.8rem;
+    box-shadow: none;
+    background: var(--guide-code);
+  }
+  .guide-code {
+    > div:first-child {
+      padding-inline: 0.875rem 0.45rem;
+      background: var(--journal-panel);
+      .truncate {
+        text-transform: none;
+        font-size: 0.77rem;
+        letter-spacing: 0;
+        line-height: 1.4;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+    }
+    .cm-editor {
+      color: var(--journal-ink);
+    }
+    .cm-scroller {
+      overscroll-behavior-inline: contain;
+      padding-inline-start: 0.9rem;
+    }
+    &[data-command='true'] {
+      [role='textbox'],
+      .cm-content,
+      .cm-scroller {
+        min-height: 0;
+        min-width: 0;
+      }
+      .cm-content {
+        flex: 1;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        padding-block: 0.75rem;
+      }
+    }
+  }
+  .guide-param {
+    padding: 0.75rem 0.95rem;
+  }
+  .guide-verify {
+    [data-slot='accordion'] {
+      border-top: 1px dashed var(--guide-edge);
+      margin-top: 1rem;
+      padding-top: 0.4rem;
+    }
+    [data-slot='accordion-trigger'] {
+      color: var(--journal-blue);
+    }
+    [data-slot='card-content'] {
+      padding-bottom: 0.75rem;
+    }
+  }
+  .guide-errors {
+    display: grid;
+    gap: 0.65rem;
+    > div {
+      display: grid;
+      grid-template-columns: minmax(3rem, auto) 1fr;
+      align-items: baseline;
+      gap: 0.6rem;
+    }
+    dt {
+      font-weight: 650;
+      color: var(--journal-rose);
+    }
+    dd {
+      line-height: 1.6;
+    }
+  }
+  @media (width >= 64rem) {
+    .guide-grid[data-device='desktop']
+      > .guide-client[data-client='ccswitch-ecosystem']:last-child:nth-child(
+        3n + 1
+      ) {
+      grid-column: 1/-1;
+      overflow: hidden;
+      &::after {
+        content: '';
+        position: absolute;
+        inset: 0 8% 0 auto;
+        width: 47%;
+        pointer-events: none;
+        background: var(--journal-landscape) center 60%/cover no-repeat;
+        mask-image: linear-gradient(
+          90deg,
+          transparent,
+          black 43%,
+          black 60%,
+          transparent
+        );
+        opacity: 0.6;
+      }
+      .guide-client-link {
+        align-items: center;
+        min-height: 6.1rem;
+        padding-block: 1rem;
+      }
+      .guide-client-info {
+        max-width: 54%;
+      }
+      .guide-client-arrow {
+        top: calc(50% - 0.75rem);
+        right: 1.6rem;
+      }
+    }
+  }
+  @media (width < 64rem) {
+    .guide-main {
+      padding-inline: 1.15rem;
+    }
+    .guide-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .guide-directory-head {
+      gap: 0.95rem;
+      grid-template-columns: auto 1fr minmax(10rem, 14rem);
+    }
+    .guide-segment [data-slot='button'] {
+      padding-inline: 0.7rem;
+    }
+    .guide-cover {
+      padding-inline: 2rem;
+      min-height: 13.75rem;
+    }
+    .guide-cover::before {
+      inset-inline-start: 18%;
+      background-position: 58% center;
+      mask-image: linear-gradient(90deg, transparent 10%, black 48%);
+    }
+    .guide-intro {
+      font-size: 0.86rem;
+    }
+    .guide-start li {
+      gap: 0.55rem;
+      font-size: 0.82rem;
+    }
+  }
+  @media (width < 48rem) {
+    .guide-main {
+      padding: 4.5rem 0.95rem 2rem;
+    }
+    .guide-cover {
+      padding: 1.5rem 1.35rem;
+      min-height: 12.75rem;
+      border-radius: 1.1rem;
+      &::before {
+        inset-inline-start: 15%;
+        background-position: 58% center;
+      }
+      &::after {
+        background-size: 2.25rem auto;
+        border-radius: 0.82rem;
+      }
+      &[data-detail='true']::before {
+        inset-inline-start: 31%;
+        background-position: 52% center;
+      }
+      &[data-detail='true'] .guide-title {
+        font-size: 1.45rem;
+        gap: 0.5rem;
+      }
+      &[data-detail='true'] .guide-intro {
+        display: none;
+      }
+      &[data-detail='true'] {
+        min-height: 10rem;
+      }
+    }
+    .guide-cover-content {
+      width: 100%;
+    }
+    .guide-caption,
+    .guide-back {
+      font-size: 0.75rem;
+    }
+    .guide-caption::after,
+    .guide-back::after {
+      width: 3rem;
+    }
+    .guide-title {
+      font-size: clamp(1.5rem, 4.9vw, 2rem);
+      max-width: 64%;
+      margin-block: 0.55rem;
+    }
+    .guide-title .guide-emblem {
+      width: 2rem;
+      height: 2rem;
+    }
+    .guide-title .guide-emblem > svg {
+      width: 1.2rem;
+      height: 1.2rem;
+    }
+    .guide-intro {
+      max-width: 55%;
+      font-size: 0.8rem;
+    }
+    .guide-links {
+      margin-top: 0.95rem;
+      gap: 0.5rem;
+    }
+    .guide-links [data-slot='button'] {
+      padding-inline: 0.7rem;
+      font-size: 0.78rem;
+      min-height: 2.125rem;
+    }
+    .guide-directory {
+      margin-top: 1.25rem;
+    }
+    .guide-directory-head {
+      grid-template-columns: 1fr auto;
+      gap: 0.75rem;
+    }
+    .guide-search {
+      grid-column: 1/-1;
+    }
+    .guide-section-title {
+      font-size: 1.1rem;
+      gap: 0.4rem;
+    }
+    .guide-directory-head h2::before {
+      width: 1.55rem;
+      height: 1.55rem;
+      flex: none;
+    }
+    .guide-segment {
+      flex-wrap: wrap;
+      justify-self: end;
+    }
+    .guide-segment [data-slot='button'] {
+      min-height: 1.8rem;
+      font-size: 0.78rem;
+      padding-inline: 0.55rem;
+    }
+    .guide-categories {
+      gap: 0.28rem;
+      margin-block: 0.65rem 0.8rem;
+    }
+    .guide-categories::after {
+      display: none;
+    }
+    .guide-categories [data-slot='button'] {
+      font-size: 0.775rem;
+      padding-inline: 0.48rem;
+      gap: 0.2rem;
+    }
+    .guide-mobile-options,
+    .guide-start ol {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .guide-mobile-options {
+      margin-top: 0.75rem;
+      padding: 1rem;
+    }
+    .guide-client-link {
+      padding: 1.15rem 1rem 1rem;
+      gap: 0.8rem;
+    }
+    .guide-client-arrow {
+      inset: 1rem 0.85rem auto auto;
+    }
+    .guide-client-name {
+      font-size: 1.05rem;
+    }
+    .guide-emblem {
+      width: 2.85rem;
+      height: 2.85rem;
+    }
+    .guide-emblem > svg {
+      width: 1.55rem;
+      height: 1.55rem;
+    }
+    .guide-start {
+      padding: 1rem 1.2rem;
+    }
+    .guide-start ol {
+      gap: 0.35rem;
+    }
+    .guide-start li::before {
+      width: 2.8rem;
+      height: 2.4rem;
+    }
+    .guide-panel [data-slot='card-header'] {
+      padding: 0.85rem 1.1rem;
+    }
+    .guide-panel [data-slot='card-content'] {
+      padding: 1rem 1.1rem;
+    }
+  }
+  @media (width < 40rem) {
+    .guide-grid,
+    .guide-grid[data-device='mobile'] {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.8rem;
+    }
+    .guide-client-link {
+      min-height: 6.7rem;
+    }
+    .guide-cover::before {
+      inset-inline-start: 0;
+      background-position: 60% center;
+      mask-image: linear-gradient(
+        90deg,
+        transparent 25%,
+        #0002 44%,
+        #0008 60%,
+        black 72%
+      );
+    }
+    .guide-cover[data-detail='true']::before {
+      inset-inline-start: 21%;
+      background-position: 50% center;
+      mask-image: linear-gradient(90deg, transparent 6%, black 75%);
+    }
+    .guide-cover::after {
+      background: none;
+    }
+    .guide-title {
+      font-size: clamp(1.28rem, 5.7vw, 1.7rem);
+      max-width: 64%;
+    }
+    .guide-cover[data-detail='true'] .guide-title {
+      font-size: 1.35rem;
+    }
+    .guide-cover .guide-links {
+      max-width: 78%;
+    }
+  }
+  @media (width < 24rem) {
+    .guide-directory-head {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .guide-segment {
+      width: 100%;
+    }
+    .guide-segment [data-slot='button'] {
+      flex: 1;
+    }
+    .guide-cover {
+      padding-inline: 1.05rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .guide-main [data-slot='button'],
+    .guide-client {
+      transition: none;
+    }
+  }
+}

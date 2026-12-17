@@ -29,7 +29,27 @@ import { useStatus } from '@/hooks/use-status'
 import { getModuleAccessFromStatus } from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { isGuideModelID, type GuideProtocol } from './catalog'
+import { isGuideModelID, type ClientGuide } from './catalog'
+import type { GuideEndpoint } from './guide-targets'
+
+export type DirectoryFilters = {
+  device: ClientGuide['device']
+  category: ClientGuide['category'] | 'all'
+  search: string
+}
+
+export function initialDirectoryFilters(
+  device?: ClientGuide['device']
+): DirectoryFilters {
+  const mobile =
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+    (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  return {
+    device: device ?? (mobile ? 'mobile' : 'desktop'),
+    category: 'all',
+    search: '',
+  }
+}
 
 export type AgentGuideKeyScope = {
   group?: string
@@ -40,7 +60,7 @@ export type AgentGuideKeyScope = {
 type CatalogModel = { model_name: string; supported_endpoint_types?: string[] }
 
 export function guideModels(
-  protocol: GuideProtocol,
+  protocol: GuideEndpoint,
   clientId: string | undefined,
   catalog: CatalogModel[],
   allowed: readonly string[] | undefined,
@@ -78,16 +98,34 @@ export function guideModels(
       if (protocol === 'gemini') return /gemini/i.test(id)
       // Without protocol metadata, suggest only recognizable conversational models.
       return (
-        clientId === 'codex'
+        clientId === 'codex' || protocol === 'openai-response'
           ? /gpt|codex|^o[1-9]/i
-          : /gpt|codex|^o[1-9]|deepseek|qwen|kimi|grok|glm|mimo/i
+          : /gpt|codex|^o[1-9]|deepseek|qwen|kimi|grok|glm|mimo|minimax/i
       ).test(id)
     })
     .sort()
 }
 
+export function useGuideAddress() {
+  const routes = useApiRequestURLs()
+  const addresses = useMemo(
+    () =>
+      routes.addresses.map((item) => ({
+        name: item.label,
+        url: normalizeApiBaseURL(item.url) ?? window.location.origin,
+      })),
+    [routes.addresses]
+  )
+  const [selected, setBaseURL] = useState('')
+  const baseURL =
+    addresses.find((a) => a.url === selected)?.url ?? addresses[0].url
+  return { addresses, baseURL, setBaseURL }
+}
+
+export type GuideAddress = ReturnType<typeof useGuideAddress>
+
 export function useAgentGuideContext(
-  protocol: GuideProtocol,
+  protocol: GuideEndpoint,
   clientId?: string,
   scope?: AgentGuideKeyScope
 ) {
@@ -98,18 +136,6 @@ export function useAgentGuideContext(
     status && access.enabled && (!access.requireAuth || user)
   )
   const pricing = usePricingData(canReadCatalog)
-  const routes = useApiRequestURLs()
-  const addresses = useMemo(
-    () =>
-      routes.addresses.map((item) => ({
-        name: item.label || item.url,
-        url: normalizeApiBaseURL(item.url) ?? window.location.origin,
-      })),
-    [routes.addresses]
-  )
-  const [selected, setBaseURL] = useState('')
-  const baseURL =
-    addresses.find((a) => a.url === selected)?.url ?? addresses[0].url
   const groups =
     scope?.group === 'auto' && scope.auto_groups?.length
       ? [...new Set(scope.auto_groups)]
@@ -144,9 +170,6 @@ export function useAgentGuideContext(
     ]
   )
   return {
-    addresses,
-    baseURL,
-    setBaseURL,
     models,
     modelsLoading:
       statusLoading ||

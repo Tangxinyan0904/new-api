@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 export const protocolLabels = {
   openai: 'OpenAI',
+  'openai-response': 'OpenAI Responses',
   anthropic: 'Anthropic',
   gemini: 'Gemini',
 } as const

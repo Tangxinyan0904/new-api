@@ -370,6 +370,7 @@ it.each(['', 'Read this announcement'])(
     const { post } = await renderKeysPage(1, {}, notice)
     const link = screen.getByRole('link', { name: 'Client setup guide' })
     expect(link).toHaveAttribute('href', '/docs?page=agent-setup')
+    expect(link).toHaveAttribute('data-slot', 'client-guide-entry')
     expect(link.nextElementSibling).toBe(
       screen.getByRole('button', { name: 'Switch to Elaina style' })
     )
@@ -398,6 +399,9 @@ it('switches the console style in place and preserves the current filters and th
   expect(button).toHaveAccessibleName('Switch to default style')
   expect(button).toHaveFocus()
   expect(document.body).toHaveAttribute('data-theme-style', 'anime')
+  expect(
+    screen.getByRole('link', { name: 'Client setup guide' })
+  ).toHaveAttribute('data-slot', 'client-guide-entry')
   expect(localStorage.getItem('newapi:theme:v1:style')).toBe('anime')
 
   await user.click(button)

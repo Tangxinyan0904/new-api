@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import { flexRender, type Table as TanstackTable } from '@tanstack/react-table'
-import { BookOpen, Database, PanelsTopLeft, Sparkles } from 'lucide-react'
+import { BookOpenText, Database, PanelsTopLeft, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -246,12 +246,13 @@ function ApiKeyGuideActions() {
       <Link
         to='/docs'
         search={{ page: 'agent-setup' }}
+        data-slot='client-guide-entry'
         className={cn(
           buttonVariants({ variant: 'pay', size: 'sm' }),
-          'h-auto min-h-8 min-w-0 shrink py-1 text-center text-xs leading-tight whitespace-normal text-rose-950 sm:text-[0.85rem]'
+          'h-auto min-h-8 min-w-0 shrink py-1 text-center text-xs leading-tight whitespace-normal sm:text-[0.85rem]'
         )}
       >
-        <BookOpen aria-hidden='true' />
+        <BookOpenText aria-hidden='true' />
         {t('Client setup guide')}
       </Link>
       <Button

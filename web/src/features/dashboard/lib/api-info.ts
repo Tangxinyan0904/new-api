@@ -23,24 +23,30 @@ import type { PingStatus } from '@/features/dashboard/types'
  */
 export function getLatencyColorClass(latency: number): string {
   if (latency < 200) {
-    return 'text-green-600 dark:text-green-400'
+    return 'text-green-700 dark:text-green-400'
   }
   if (latency < 500) {
-    return 'text-yellow-600 dark:text-yellow-400'
+    return 'text-amber-700 dark:text-yellow-400'
   }
-  return 'text-red-600 dark:text-red-400'
+  return 'text-red-700 dark:text-red-400'
 }
 
 /**
- * Test URL latency
+ * Time the round trip to the node. An opaque response measures reachability,
+ * not whether a model request would succeed. Never send the console session.
  */
 export async function testUrlLatency(url: string): Promise<PingStatus> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 5000)
   try {
     const startTime = performance.now()
     await fetch(url, {
       method: 'HEAD',
       mode: 'no-cors',
-      cache: 'no-cache',
+      cache: 'no-store',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      signal: controller.signal,
     })
     const endTime = performance.now()
     const latency = Math.round(endTime - startTime)
@@ -48,6 +54,8 @@ export async function testUrlLatency(url: string): Promise<PingStatus> {
     return { latency, testing: false, error: false }
   } catch {
     return { latency: null, testing: false, error: true }
+  } finally {
+    clearTimeout(timeout)
   }
 }
 
