@@ -131,7 +131,11 @@ export function RateLimitDialog({
       <Form {...form}>
         <form
           id={RATE_LIMIT_FORM_ID}
-          onSubmit={form.handleSubmit(handleSubmit)}
+          onSubmit={(event) => {
+            // Portal events still reach the settings form. Only stage the group here.
+            event.stopPropagation()
+            void form.handleSubmit(handleSubmit)(event)
+          }}
           className='space-y-4'
         >
           <FormField
