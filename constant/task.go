@@ -5,7 +5,17 @@ type TaskPlatform string
 const (
 	TaskPlatformSuno       TaskPlatform = "suno"
 	TaskPlatformMidjourney              = "mj"
+	TaskPlatformNikoVideo               = "nikoapi-videos-od"
 )
+
+// Canonical keeps existing video tasks retrievable after the plugin rename.
+// Channel bindings and the original execution snapshot stay untouched.
+func (p TaskPlatform) Canonical() TaskPlatform {
+	if p == "opendesign-happywan" {
+		return TaskPlatformNikoVideo
+	}
+	return p
+}
 
 const (
 	TaskActionImageToVideo     = "image_to_video"

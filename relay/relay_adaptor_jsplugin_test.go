@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	jspluginadaptor "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	"github.com/gin-gonic/gin"
@@ -32,6 +33,26 @@ func TestGetTaskAdaptorMapsMigratedPlatformsToFactoryPlugins(t *testing.T) {
 	for _, platform := range platforms {
 		_, isJS := GetTaskAdaptor(platform).(*jspluginadaptor.TaskAdaptor)
 		assert.True(t, isJS, "platform %s should use its factory plugin", platform)
+	}
+}
+
+func TestNikoVideoTaskCompatibility(t *testing.T) {
+	for _, platform := range []constant.TaskPlatform{"opendesign-happywan", "nikoapi-videos-od"} {
+		adaptor := GetTaskAdaptor(platform)
+		require.NotNil(t, adaptor)
+		assert.Equal(t, "nikoapi-videos-OD", adaptor.GetChannelName())
+		task := &model.Task{Platform: platform, TaskID: "task_public", Status: model.TaskStatusSuccess,
+			Properties: model.Properties{OriginModelName: "happywan"},
+			Data:       []byte(`{"task_id":"private-id","duration":7,"assets":[{"url":"https://private.invalid/temporary"}]}`)}
+		item := TaskModel2Dto(task)
+		assert.Equal(t, "nikoapi-videos-od", item.Platform)
+		assert.Empty(t, item.Data)
+		assert.Equal(t, platform, task.Platform)
+		video, err := adaptor.(*jspluginadaptor.TaskAdaptor).ConvertToOpenAIVideo(task)
+		require.NoError(t, err)
+		assert.Contains(t, string(video), `"seconds":7`)
+		assert.Contains(t, string(video), "task_public")
+		assert.NotContains(t, string(video), "private")
 	}
 }
 

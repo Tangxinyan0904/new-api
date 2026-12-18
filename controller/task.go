@@ -56,7 +56,7 @@ func GetTask(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"task_id":     task.TaskID,
-		"platform":    task.Platform,
+		"platform":    task.Platform.Canonical(),
 		"status":      task.Status,
 		"progress":    task.Progress,
 		"fail_reason": failReason,

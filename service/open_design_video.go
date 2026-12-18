@@ -21,8 +21,8 @@ import (
 // read local file handles or perform a signed PUT to a storage host.
 const OpenDesignVideoTasks = OpenDesignMediaOrigin + "/api/v1/media/videos/tasks"
 
-var errDesignVideoFile = errors.New("invalid HappyWan media file or duration")
-var errDesignVideoUpload = errors.New("OpenDesign could not upload the HappyWan media")
+var errDesignVideoFile = errors.New("invalid video input file or duration")
+var errDesignVideoUpload = errors.New("could not upload video input media")
 
 // Inspect all files before reserving quota. Never accept a client-declared
 // length as a billing fact or let an invalid file cause a partial upload.

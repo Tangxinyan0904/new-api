@@ -75,7 +75,7 @@ type TaskAdaptor struct {
 	// multipartContentType is the Content-Type, with its boundary, of a
 	// multipart submit body.
 	multipartContentType string
-	// Only the OpenDesign HappyWan multipart path needs a signed upload
+	// The direct video channel uploads multipart inputs via signed URLs
 	// between the reservation and the actual task submission.
 	openDesignUpload bool
 }
@@ -113,7 +113,7 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 						return service.TaskErrorWrapperLocal(fmt.Errorf("decoder must not return renderer"), "plugin_request_invalid", http.StatusBadRequest)
 					}
 					if body, present := resolved["requestBody"]; present {
-						if a.plugin.Meta.Key == "opendesign-happywan" && pinned.Protocol == "openai_video" &&
+						if a.plugin.Meta.Key == constant.TaskPlatformNikoVideo && pinned.Protocol == "openai_video" &&
 							strings.TrimRight(info.ChannelBaseUrl, "/") == service.OpenDesignMediaOrigin && len(protocolContext.Files) > 0 {
 							prepared, err := a.prepareOpenDesignVideo(c, body)
 							if err != nil {
@@ -311,7 +311,7 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	if a.openDesignUpload {
 		input, ok := descriptor.Body.(map[string]any)
 		if !ok || input == nil || descriptor.URL != service.OpenDesignVideoTasks || descriptor.Method != http.MethodPost {
-			return nil, errors.New("invalid OpenDesign media task")
+			return nil, errors.New("invalid video media task")
 		}
 		form, err := common.ParseMultipartFormReusable(c)
 		if err != nil {
@@ -320,7 +320,7 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 		defer form.RemoveAll()
 		client, err := service.GetHttpClientWithProxySettings(info.ChannelSetting.Proxy, info.ChannelSetting)
 		if err != nil {
-			return nil, errors.New("OpenDesign media client is not available")
+			return nil, errors.New("video media client is not available")
 		}
 		payload, err := service.OpenDesignVideoBody(c.Request.Context(), client, descriptor.Headers["Authorization"], input, form.File)
 		if err != nil {
@@ -1560,20 +1560,20 @@ func (a *TaskAdaptor) buildSubmit(c *gin.Context, info *relaycommon.RelayInfo) (
 	return a.submit, nil
 }
 
-// This is the HappyWan decoder's private request object, never the raw JSON.
+// This is the video decoder's private request object, never the raw JSON.
 // File handles are reopened after billing. Only metadata survives validation.
 func (a *TaskAdaptor) prepareOpenDesignVideo(c *gin.Context, body any) (any, error) {
 	params, ok := body.(map[string]any)
 	if !ok || params == nil {
-		return nil, errors.New("invalid HappyWan request")
+		return nil, errors.New("invalid video request")
 	}
 	form, err := common.ParseMultipartFormReusable(c)
 	if err != nil {
-		return nil, errors.New("invalid HappyWan form")
+		return nil, errors.New("invalid video form")
 	}
 	defer form.RemoveAll()
 	if len(form.File) == 0 {
-		return nil, errors.New("missing HappyWan files")
+		return nil, errors.New("missing video input files")
 	}
 	seconds, err := service.OpenDesignVideoInputSeconds(c.Request.Context(), form.File)
 	if err != nil {

@@ -165,7 +165,7 @@ func ResolveTaskPluginForPlatform(generation *pluginruntime.RoutingGeneration, p
 			return plugin, true
 		}
 	}
-	return generation.Get(string(platform))
+	return generation.Get(string(platform.Canonical()))
 }
 
 // TaskPlatformUnavailableError explains why no adaptor serves the platform:
@@ -176,7 +176,7 @@ func TaskPlatformUnavailableError(platform constant.TaskPlatform) (string, strin
 	if !pluginruntime.DefaultRegistry.Enabled() {
 		return "task_plugin_system_disabled", "the task plugin system is disabled on this gateway"
 	}
-	key := string(platform)
+	key := string(platform.Canonical())
 	if mapped, ok := taskPluginKeys[platform]; ok {
 		key = mapped
 	}
@@ -185,7 +185,7 @@ func TaskPlatformUnavailableError(platform constant.TaskPlatform) (string, strin
 			return "task_plugin_disabled", fmt.Sprintf("task plugin %q is disabled on this gateway", key)
 		}
 	}
-	return "invalid_api_platform", fmt.Sprintf("invalid api platform: %s", platform)
+	return "invalid_api_platform", fmt.Sprintf("invalid api platform: %s", platform.Canonical())
 }
 
 func GetTaskAdaptor(platform constant.TaskPlatform) channel.TaskAdaptor {
