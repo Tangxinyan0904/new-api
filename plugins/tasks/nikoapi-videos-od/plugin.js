@@ -1,6 +1,6 @@
-// New API task plugin v1. All public requests and downloads use the gateway's
-// OpenAI video protocol. OpenDesign credentials stay on the task channel.
-const MODEL = "happywan";
+// New API task plugin v1 for the NikoAPI gateway. Use the channel's credentials.
+const HAPPY = "happywan";
+const KLING = "kling-4.5-preview";
 const MEDIA = "/api/v1/media/videos/tasks";
 const CONTENT = "/api/v3/contents/generations/tasks";
 const RATIOS = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
@@ -28,32 +28,49 @@ const MIME = {
 };
 const MAX_BYTES = { image: 30 * MB, video: 200 * MB, audio: 15 * MB };
 
+const KLING_RESOLUTIONS = ["480p", "1080p"];
+const VIDEO_SECONDS = { type: "number", unit: "second", description: { en: "Video generation unit price", zh: "视频生成单价" } };
+const OUTPUT_RESOLUTION = { en: "Output video resolution", zh: "输出视频分辨率" };
+
 export const meta = {
   apiVersion: 1,
-  key: "opendesign-happywan",
-  name: "OpenDesign · HappyWan",
-  icon: "text:HW",
-  version: "1.0.0",
+  key: "nikoapi-videos-od",
+  name: "nikoapi-videos-OD",
+  icon: "text:NV",
+  version: "2.0.0",
   author: { name: "NikoAPI" },
-  website: "https://go.open-design.ai/zh/models/happywan/",
+  website: "https://nikoapi.xyz",
   baseUrl: "https://amr-link.open-design.ai",
   description: {
-    en: "HappyWan video generation, reference media, editing and extension via OpenDesign",
-    zh: "OpenDesign HappyWan 文生视频、首尾帧、多模态参考、视频编辑与延长",
+    en: "HappyWan and Kling 4.5 Preview video generation from text or frames, with reference media, editing and extension for HappyWan",
+    zh: "HappyWan 和可灵 4.5 Preview 文生视频与首尾帧生成，HappyWan 另支持多模态参考、编辑和延长",
   },
-  models: [MODEL],
+  models: [HAPPY, KLING],
   fetchMode: "per_task",
   protocols: ["openai_video"],
   usageSchema: {
-    seconds: { type: "number", unit: "second", description: { en: "Video generation unit price", zh: "视频生成单价" } },
+    seconds: VIDEO_SECONDS,
     input_seconds: { type: "number", unit: "second", description: { en: "Reference video unit price", zh: "参考视频单价" } },
-    resolution: { enum: RESOLUTIONS, description: { en: "Output video resolution", zh: "输出视频分辨率" } },
+    resolution: { enum: RESOLUTIONS, description: OUTPUT_RESOLUTION },
     generate_audio: { type: "boolean", description: { en: "Whether audio is generated", zh: "是否生成音频" } },
   },
   usageExamples: [
     { label: "480p · 5s", facts: { seconds: 5, input_seconds: 0, resolution: "480p", generate_audio: true } },
     { label: "720p · 10s", facts: { seconds: 10, input_seconds: 0, resolution: "720p", generate_audio: true } },
     { label: "1080p · 5s + 3s input", facts: { seconds: 5, input_seconds: 3, resolution: "1080p", generate_audio: false } },
+  ],
+  usageProfiles: [
+    {
+      models: [KLING],
+      schema: {
+        seconds: VIDEO_SECONDS,
+        resolution: { enum: KLING_RESOLUTIONS, description: OUTPUT_RESOLUTION },
+      },
+      examples: [
+        { label: "480p · 5s", facts: { seconds: 5, resolution: "480p" } },
+        { label: "1080p · 10s", facts: { seconds: 10, resolution: "1080p" } },
+      ],
+    },
   ],
 };
 
@@ -63,67 +80,93 @@ function object(x) {
 function has(obj, name) {
   return Object.prototype.hasOwnProperty.call(obj, name);
 }
-function parseDuration(value) {
+function parseDuration(value, model) {
   if (typeof value === "string" && /^(?:-1|\d{1,2})$/.test(value)) value = Number(value);
-  if (!Number.isInteger(value) || (value !== -1 && (value < 2 || value > 45))) throw new Error("HappyWan duration must be -1 or an integer from 2 to 45");
+  if (model === KLING) {
+    if (!Number.isInteger(value) || value < 3 || value > 45) throw new Error("Kling duration must be an integer from 3 to 45");
+  } else if (!Number.isInteger(value) || (value !== -1 && (value < 2 || value > 45))) {
+    throw new Error("HappyWan duration must be -1 or an integer from 2 to 45");
+  }
   return value;
 }
 function bool(value, isForm) {
   if (typeof value === "boolean") return value;
   if (isForm && (value === "true" || value === "false")) return value === "true";
-  throw new Error("HappyWan audio and watermark switches must be booleans");
+  throw new Error("Audio and watermark switches must be booleans");
 }
 
-function parameters(req, isForm) {
-  if (typeof req.prompt !== "string" || !req.prompt.trim()) throw new Error("HappyWan requires a non-empty prompt");
-  const duration = parseDuration(req.duration === undefined ? (req.seconds === undefined ? 5 : req.seconds) : req.duration);
-  if (has(req, "seconds") && parseDuration(req.seconds) !== duration) throw new Error("Conflicting video durations");
-  const sizeRes = has(req, "size") ? RESOLUTIONS.find((res) => SIZES[res].includes(req.size)) : undefined;
-  if (has(req, "size") && !sizeRes) throw new Error("Unsupported HappyWan pixel size");
+function parameters(req, isForm, model, media) {
+  if (model !== HAPPY && model !== KLING) throw new Error("Unsupported video model");
+  if (typeof req.prompt !== "string" || !req.prompt.trim()) throw new Error("A non-empty video prompt is required");
+  const kling = model === KLING;
+  const requested = has(req, "duration") ? req.duration : req.seconds;
+  const duration = parseDuration(requested === undefined ? (kling ? 10 : 5) : requested, model);
+  if (has(req, "seconds") && parseDuration(req.seconds, model) !== duration) throw new Error("Conflicting video durations");
+  const resolutions = kling ? KLING_RESOLUTIONS : RESOLUTIONS;
+  const sizeRes = has(req, "size") ? resolutions.find((res) => SIZES[res].includes(req.size)) : undefined;
+  if (has(req, "size") && !sizeRes) throw new Error("Unsupported video pixel size");
   const sizeRatio = sizeRes ? RATIOS[SIZES[sizeRes].indexOf(req.size)] : undefined;
-  const ratio = req.ratio ?? req.aspect_ratio ?? sizeRatio ?? "16:9";
-  if (!RATIOS.includes(ratio) || (has(req, "aspect_ratio") && ratio !== req.aspect_ratio) || (sizeRatio && ratio !== sizeRatio))
-    throw new Error("Unsupported or conflicting HappyWan aspect ratio");
-  const resolution = typeof req.resolution === "string" ? req.resolution.toLowerCase() : req.resolution === undefined ? sizeRes || "720p" : "";
-  if (!RESOLUTIONS.includes(resolution) || (sizeRes && resolution !== sizeRes))
-    throw new Error("HappyWan supports 480p, 720p or 1080p matching the selected size");
+  const ratio = req.ratio ?? req.aspect_ratio ?? sizeRatio ?? (kling && media.length ? "adaptive" : "16:9");
+  if (
+    !RATIOS.includes(ratio) ||
+    (has(req, "ratio") && ratio !== req.ratio) ||
+    (has(req, "aspect_ratio") && ratio !== req.aspect_ratio) ||
+    (sizeRatio && ratio !== sizeRatio)
+  )
+    throw new Error("Unsupported or conflicting video aspect ratio");
+  const defaultResolution = sizeRes || (kling ? "1080p" : "720p");
+  const resolution = typeof req.resolution === "string" ? req.resolution.toLowerCase() : req.resolution === undefined ? defaultResolution : "";
+  if (!resolutions.includes(resolution) || (sizeRes && resolution !== sizeRes)) throw new Error("Unsupported or conflicting video resolution");
+  const watermark = has(req, "watermark") ? bool(req.watermark, isForm) : false;
+  const values = { model, prompt: req.prompt.trim(), duration, ratio, resolution, watermark };
+  if (kling) {
+    if (has(req, "generate_audio") || has(req, "enable_audio") || has(req, "omni_reference_task_type"))
+      throw new Error("Kling does not accept audio or reference mode settings");
+    if (media.length ? ratio !== "adaptive" : ratio === "adaptive") throw new Error("Use adaptive ratio only for Kling frame input");
+    return values;
+  }
   const mode = req.omni_reference_task_type ?? "auto";
   if (!MODES.includes(mode)) throw new Error("Invalid HappyWan task mode");
   if (mode === "edit" && (duration !== -1 || ratio !== "adaptive")) throw new Error("Video editing requires adaptive ratio and duration -1");
   const audio = has(req, "generate_audio") ? bool(req.generate_audio, isForm) : has(req, "enable_audio") ? bool(req.enable_audio, isForm) : true;
   if (has(req, "enable_audio") && audio !== bool(req.enable_audio, isForm)) throw new Error("Conflicting audio switches");
-  const watermark = has(req, "watermark") ? bool(req.watermark, isForm) : false;
-  const values = { model: MODEL, prompt: req.prompt.trim(), duration, ratio, resolution, generate_audio: audio, watermark };
+  values.generate_audio = audio;
   if (mode !== "auto") values.omni_reference_task_type = mode;
   return values;
 }
 
-function checkAssets(assets, mode) {
+function checkAssets(assets, params) {
+  const mode = params.omni_reference_task_type || "auto";
   const counts = {};
   for (const item of assets) {
     const role = item.field;
-    if (!has(MEDIA_TYPES, role)) throw new Error("Unsupported HappyWan file field");
+    if (!has(MEDIA_TYPES, role)) throw new Error("Unsupported video file field");
     counts[role] = (counts[role] || 0) + 1;
-    if (counts[role] > MEDIA_TYPES[role].max) throw new Error("Too many HappyWan assets for " + role);
+    if (counts[role] > MEDIA_TYPES[role].max) throw new Error("Too many video assets for " + role);
   }
   const frames = counts.first_frame || counts.last_frame;
   const references = counts.reference_image || counts.reference_audio || counts.reference_video;
+  if (params.model === KLING) {
+    if (references) throw new Error("Kling accepts only first_frame and last_frame");
+    return;
+  }
   if (counts.last_frame && !counts.first_frame) throw new Error("Add a first frame before a last frame");
   if (frames && (references || mode !== "auto")) throw new Error("First/last frames cannot be combined with reference media");
   if (mode === "reference" && !references) throw new Error("Reference mode requires media");
   if ((mode === "edit" || mode === "extend") && counts.reference_video !== 1) throw new Error("Editing and extending require one source video");
 }
 
-function fileAsset(file) {
+function fileAsset(file, model) {
   const field = file?.field === "input_reference" ? "first_frame" : file?.field;
-  if (!object(file) || !has(MEDIA_TYPES, field) || !file.ref) throw new Error("Unsupported HappyWan upload");
+  if (!object(file) || !has(MEDIA_TYPES, field) || !file.ref) throw new Error("Unsupported video upload");
+  if (model === KLING && file.mimeType !== "image/png" && file.mimeType !== "image/jpeg") throw new Error("Kling requires a JPEG or PNG frame");
   const type = MEDIA_TYPES[field].type;
-  if (!MIME[type].includes(file.mimeType)) throw new Error("Unsupported HappyWan " + type + " format");
-  if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > MAX_BYTES[type]) throw new Error("Invalid HappyWan " + type + " size");
+  if (!MIME[type].includes(file.mimeType)) throw new Error("Unsupported " + type + " format");
+  if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > MAX_BYTES[type]) throw new Error("Invalid " + type + " size");
   return { field, value: { __fileRef: file.ref, encoding: "dataUrl", mimeType: file.mimeType, maxBytes: MAX_BYTES[type] } };
 }
 
-// Public HTTPS references are sent to OpenDesign as content. The gateway
+// HappyWan HTTPS references use the content endpoint. The gateway
 // never fetches a client-supplied media URL or forwards its key to one.
 function urlAsset(field, input) {
   const type = MEDIA_TYPES[field].type;
@@ -163,12 +206,12 @@ function decode(ctx) {
   const body = ctx.body || {};
   const form = body.kind === "multipart";
   const request = form ? body.fields : body.value;
-  if ((!form && body.kind !== "json") || !object(request)) throw new Error("Use JSON or multipart form data for HappyWan");
+  if ((!form && body.kind !== "json") || !object(request)) throw new Error("Use JSON or multipart form data for video generation");
   const values = {};
   const media = [];
   for (const key of Object.keys(request)) {
     if (VALUE_FIELDS.includes(key)) {
-      if (form && (!Array.isArray(request[key]) || request[key].length !== 1)) throw new Error("Duplicate HappyWan field " + key);
+      if (form && (!Array.isArray(request[key]) || request[key].length !== 1)) throw new Error("Duplicate video field " + key);
       values[key] = form ? request[key][0] : request[key];
     } else if (!form && has(URL_FIELDS, key)) {
       const list = key.startsWith("reference_") ? request[key] : [request[key]];
@@ -178,13 +221,16 @@ function decode(ctx) {
       // A remote video can change after preflight. Never let it bypass the
       // server-side duration check by accepting a client-declared duration.
       throw new Error("Upload the original video in the multipart reference_video field");
-    } else throw new Error("Unsupported HappyWan parameter");
+    } else throw new Error("Unsupported video parameter");
   }
   const model = ctx.model || values.model;
-  if (!model || (values.model && model !== values.model)) throw new Error("Invalid HappyWan model");
-  const params = parameters(values, form);
-  if (form) for (const file of body.files || []) media.push(fileAsset(file));
-  checkAssets(media, params.omni_reference_task_type || "auto");
+  if (!model || (has(values, "model") && model !== values.model)) throw new Error("Conflicting video models");
+  // Keep the client's alias on the pin. Shape and price the selected channel model.
+  const target = ctx.upstreamModel || model;
+  if (target === KLING && media.length) throw new Error("Upload Kling frames as multipart JPEG or PNG files");
+  if (form) for (const file of body.files || []) media.push(fileAsset(file, target));
+  const params = parameters(values, form, target, media);
+  checkAssets(media, params);
   if (media[0]?.field === "last_frame") media.reverse();
   const action = media.some((x) => x.field.startsWith("reference_")) ? "reference_to_video" : media.length ? "image_to_video" : "text_to_video";
   return { kind: "submit", model, action, requestBody: { params, media } };
@@ -192,34 +238,34 @@ function decode(ctx) {
 
 function origin(ctx) {
   const host = String(ctx.baseUrl || "").replace(/\/+$/, "");
-  if (!/^https:\/\/(?:amr-link|amr-api)\.open-design\.ai$/i.test(host))
-    throw new Error("Set the OpenDesign channel Base URL to https://amr-link.open-design.ai");
+  if (!/^https:\/\/(?:amr-link|amr-api)\.open-design\.ai$/i.test(host)) throw new Error("Use the default video channel base URL");
   return host;
 }
 function authorization(ctx) {
-  if (!ctx.apiKey) throw new Error("Missing OpenDesign channel key");
+  if (!ctx.apiKey) throw new Error("Missing video channel key");
   return { Authorization: "Bearer " + ctx.apiKey };
 }
 function validId(value) {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(value);
 }
 function taskPath(ctx, id) {
-  if (!validId(id)) throw new Error("Invalid OpenDesign task ID");
+  if (!validId(id)) throw new Error("Invalid video task ID");
   return origin(ctx) + (ctx.state?.api === "content" ? CONTENT : MEDIA) + "/" + encodeURIComponent(id);
 }
 
 function submission(ctx) {
   const req = ctx.requestBody;
-  if (ctx.action === "remix" || !object(req) || !object(req.params) || !Array.isArray(req.media)) throw new Error("Invalid HappyWan request");
+  if (ctx.action === "remix" || !object(req) || !object(req.params) || !Array.isArray(req.media)) throw new Error("Invalid video task");
   const model = ctx.upstreamModel || ctx.model;
-  if (typeof model !== "string" || model.toLowerCase() !== MODEL) throw new Error("Map the upstream model to happywan");
-  const params = parameters(req.params, false);
-  checkAssets(req.media, params.omni_reference_task_type || "auto");
+  if (model !== req.params.model) throw new Error("Conflicting channel and request video models");
+  const params = parameters(req.params, false, model, req.media);
+  checkAssets(req.media, params);
   // The NikoAPI host accepts file handles and commits them via Media uploads.
   // Standalone v1 plugin hosts also support the official Content endpoint,
   // which uses typed URLs or host-inlined multipart data URLs.
   const inline = req.media.length > 0 && !req.signedUploads;
   if (inline) {
+    if (params.model === KLING) throw new Error("Kling frames require a gateway with signed video uploads enabled");
     if (
       req.media.length > 5 ||
       req.media.filter((m) => m.field === "reference_video").length > 1 ||
@@ -280,8 +326,8 @@ function failure(body) {
   if (body?.status === "cancelled" || body?.status === "canceled") return "视频任务已取消";
   if (body?.status === "expired") return "视频任务已过期";
   if (typeof code === "string" && /safety|content_filter|moderation|policy|sensitive/i.test(code)) return "素材或提示词未通过内容审核";
-  if (code === "invalid_request") return "请检查 HappyWan 的素材、生成方式和时长";
-  return "HappyWan 视频生成失败，请查看任务日志";
+  if (code === "invalid_request") return "请检查素材、生成方式和时长";
+  return "视频生成失败，请查看任务日志";
 }
 function number(value) {
   if (typeof value === "string" && /^\d{1,13}(?:\.\d{1,9})?$/.test(value)) value = Number(value);
@@ -291,7 +337,7 @@ function progress(value) {
   const n = number(typeof value === "string" ? value.replace(/%$/, "") : value);
   return n <= 100 ? n : undefined;
 }
-function outputDuration(body) {
+function outputDuration(body, model) {
   for (const raw of [
     body?.usage?.output_seconds,
     body?.usage?.output_video_duration,
@@ -302,7 +348,7 @@ function outputDuration(body) {
     body?.duration_seconds,
   ]) {
     const value = number(raw);
-    if (value >= 2 && value <= 45) return value;
+    if (value <= 45 && (model === KLING ? Number.isInteger(value) && value >= 3 : value >= 2)) return value;
   }
   return undefined;
 }
@@ -310,9 +356,10 @@ function outputDuration(body) {
 export function parseSubmitResponse(ctx, response) {
   const body = response.body || {};
   const id = body.task_id || body.id;
-  if (!validId(id)) throw new Error("OpenDesign did not return a valid task ID");
+  if (!validId(id)) throw new Error("Missing or invalid video task ID");
   const { params, inline, media } = submission(ctx);
-  const data = { ratio: params.ratio, resolution: params.resolution, generate_audio: params.generate_audio, watermark: params.watermark };
+  const data = { ratio: params.ratio, resolution: params.resolution, watermark: params.watermark };
+  if (params.model === HAPPY) data.generate_audio = params.generate_audio;
   if (params.duration > 0) data.duration = params.duration;
   return {
     taskId: id,
@@ -329,7 +376,7 @@ export function parseTaskResult(_ctx, body) {
   const percent = progress(body?.progress);
   if (percent > 0 && percent < 100) result.progress = percent + "%";
   if (status === "FAILURE") result.reason = failure(body);
-  if (status === "UNKNOWN") result.reason = "Unrecognized OpenDesign task status";
+  if (status === "UNKNOWN") result.reason = "Unrecognized video task status";
   return result;
 }
 
@@ -340,12 +387,13 @@ export function extractUsage(ctx) {
   const seconds = params.duration === -1 ? (inline ? 30 : 45) : Math.max(5, params.duration);
   if (!Number.isFinite(videoSeconds) || videoSeconds < 0 || videoSeconds + seconds > 3600) throw new Error("Invalid reference duration");
   if (ctx.usagePurpose === "billing_ratios") return { seconds: seconds + videoSeconds };
+  if (params.model === KLING) return { seconds, resolution: params.resolution };
   return { seconds, input_seconds: videoSeconds, resolution: params.resolution, generate_audio: params.generate_audio };
 }
 export function extractUsageOnComplete(ctx, result, body) {
   if (result?.status !== "SUCCESS" && statusOf(body?.status) !== "SUCCESS") return null;
   const facts = {};
-  const seconds = outputDuration(body);
+  const seconds = outputDuration(body, ctx.upstreamModel || ctx.model);
   if (seconds !== undefined) facts.seconds = Math.max(5, seconds);
   if (ctx.state?.hasVideo) {
     const input = number(body?.usage?.input_seconds ?? body?.usage?.input_video_duration ?? body?.input_video_seconds);
@@ -384,18 +432,20 @@ export function buildContentRequest(ctx) {
 export const protocols = {
   openai_video: {
     decodeRequest: decode,
-    render(_ctx, task) {
+    render(ctx, task) {
       const data = task.data || {};
       const status = PUBLIC_STATUS[task.status] || "queued";
       // Expose only gateway IDs and scalar result fields. The raw response
       // may contain vendor IDs, user prompts and time-limited download URLs.
-      const out = { object: "video", id: task.task_id, model: task.model || MODEL, status };
-      const seconds = outputDuration(data);
+      const model = task.model || ctx.model || (data.model === KLING ? KLING : HAPPY);
+      const target = ctx.upstreamModel || (data.model === KLING ? KLING : model);
+      const out = { object: "video", id: task.task_id, model, status };
+      const seconds = outputDuration(data, target);
       if (seconds !== undefined) out.seconds = seconds;
-      if (RESOLUTIONS.includes(data.resolution)) out.resolution = data.resolution;
+      if ((target === KLING ? KLING_RESOLUTIONS : RESOLUTIONS).includes(data.resolution)) out.resolution = data.resolution;
       if (RATIOS.includes(data.ratio)) out.ratio = data.ratio;
       if (out.resolution && out.ratio) out.size = SIZES[out.resolution][RATIOS.indexOf(out.ratio)];
-      if (typeof data.generate_audio === "boolean") out.generate_audio = data.generate_audio;
+      if (target !== KLING && typeof data.generate_audio === "boolean") out.generate_audio = data.generate_audio;
       if (typeof data.watermark === "boolean") out.watermark = data.watermark;
       if (status === "failed") out.error = { code: "video_generation_failed", message: failure(data) };
       return out;

@@ -693,12 +693,12 @@ func mapTaskStatusToSimple(status model.TaskStatus) string {
 }
 
 func TaskModel2Dto(task *model.Task) *dto.TaskDto {
-	return &dto.TaskDto{
+	item := &dto.TaskDto{
 		ID:         task.ID,
 		CreatedAt:  task.CreatedAt,
 		UpdatedAt:  task.UpdatedAt,
 		TaskID:     task.TaskID,
-		Platform:   string(task.Platform),
+		Platform:   string(task.Platform.Canonical()),
 		UserId:     task.UserId,
 		Group:      task.Group,
 		ChannelId:  task.ChannelId,
@@ -713,6 +713,11 @@ func TaskModel2Dto(task *model.Task) *dto.TaskDto {
 		Progress:   task.Progress,
 		Properties: task.Properties,
 		Username:   task.Username,
-		Data:       task.PublicData(),
 	}
+	// These tasks retain the raw poll payload for settlement and artifact
+	// retrieval. Only /v1/videos renders its allowlisted public fields.
+	if item.Platform != constant.TaskPlatformNikoVideo {
+		item.Data = task.PublicData()
+	}
+	return item
 }

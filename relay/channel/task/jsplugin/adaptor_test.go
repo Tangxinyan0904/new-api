@@ -72,33 +72,114 @@ export const protocols = {openai_video: {
 }};
 `
 
-func TestHappyWanGateway(t *testing.T) {
-	source, err := plugins.Source("opendesign-happywan")
+func TestNikoVideoGateway(t *testing.T) {
+	const kling = "kling-4.5-preview"
+	source, err := plugins.Source("nikoapi-videos-od")
 	require.NoError(t, err)
 	plugin, err := pluginruntime.NewRegistry().Register(source, pluginruntime.Options{})
 	require.NoError(t, err)
-	newRequest := func(t *testing.T, body map[string]any, files []map[string]any) (*TaskAdaptor, *gin.Context, *relaycommon.RelayInfo) {
+	newRequest := func(t *testing.T, modelName string, body map[string]any, files []map[string]any) (*TaskAdaptor, *gin.Context, *relaycommon.RelayInfo) {
 		t.Helper()
 		a := New(plugin)
 		info := &relaycommon.RelayInfo{
-			ChannelMeta:     &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeTaskPlugin, ChannelBaseUrl: service.OpenDesignMediaOrigin, ApiKey: "qa-vendor", UpstreamModelName: "happywan"},
+			ChannelMeta:     &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeTaskPlugin, ChannelBaseUrl: service.OpenDesignMediaOrigin, ApiKey: "qa-vendor", UpstreamModelName: modelName},
 			TaskRelayInfo:   &relaycommon.TaskRelayInfo{PublicTaskID: "task_public"},
-			OriginModelName: "happywan",
+			OriginModelName: modelName,
 		}
 		a.Init(info)
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		t.Cleanup(func() { common.CleanupBodyStorage(c) })
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
-		c.Set(pluginruntime.ContextKeyPinnedEndpoint, pluginruntime.PinnedEndpoint{Plugin: plugin, Protocol: "openai_video", Model: "happywan"})
+		c.Set(pluginruntime.ContextKeyPinnedEndpoint, pluginruntime.PinnedEndpoint{Plugin: plugin, Protocol: "openai_video", Model: modelName})
 		c.Set(pluginruntime.ContextKeyProtocolRequest, pluginruntime.ProtocolRequestContext{
 			RouteRequestContext: pluginruntime.RouteRequestContext{Body: body, Files: files},
-			Protocol:            "openai_video", Operation: "create", Model: "happywan",
+			Protocol:            "openai_video", Operation: "create", Model: modelName,
 		})
 		return a, c, info
 	}
 
+	t.Run("Kling forwards actual length and bills at least five seconds", func(t *testing.T) {
+		for _, tc := range []struct {
+			fields            map[string]any
+			duration, billed  int
+			resolution, ratio string
+		}{
+			{map[string]any{}, 10, 10, "1080p", "16:9"},
+			{map[string]any{"duration": 3, "resolution": "480p", "ratio": "4:3"}, 3, 5, "480p", "4:3"},
+			{map[string]any{"seconds": "4", "size": "1080x1920"}, 4, 5, "1080p", "9:16"},
+		} {
+			tc.fields["model"], tc.fields["prompt"] = kling, " kite "
+			a, c, info := newRequest(t, kling, map[string]any{"kind": "json", "value": tc.fields}, nil)
+			require.Nil(t, a.ValidateRequestAndSetAction(c, info))
+			assert.Equal(t, "text_to_video", info.Action)
+			facts, err := a.ExtractUsageFactsValidated(c, info)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]any{"seconds": float64(tc.billed), "resolution": tc.resolution}, facts)
+			ratios, err := a.EstimateBillingValidated(c, info)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]float64{"seconds": float64(tc.billed)}, ratios)
+			body, err := a.BuildRequestBody(c, info)
+			require.NoError(t, err)
+			var payload map[string]any
+			require.NoError(t, common.DecodeJson(body, &payload))
+			assert.Equal(t, map[string]any{"model": kling, "prompt": "kite", "duration": float64(tc.duration), "ratio": tc.ratio, "resolution": tc.resolution, "watermark": false}, payload)
+
+			parsed, taskErr := a.ParseResponse(c, &http.Response{StatusCode: 202, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"task_id":"job-1","status":"queued"}`))}, info)
+			require.Nil(t, taskErr)
+			task := &model.Task{TaskID: info.PublicTaskID, Data: parsed.TaskData, Properties: model.Properties{OriginModelName: kling},
+				PrivateData: model.TaskPrivateData{UpstreamTaskID: parsed.UpstreamTaskID, PluginState: parsed.PluginState}}
+			public, err := a.ConvertToOpenAIVideo(task)
+			require.NoError(t, err)
+			assert.Contains(t, string(public), fmt.Sprintf(`"seconds":%d`, tc.duration))
+			assert.NotContains(t, string(public), "generate_audio")
+			assert.NotContains(t, string(public), "job-1")
+			result, err := a.ParseTaskResult(task, nil, fmt.Appendf(nil, `{"status":"succeeded","usage":{"output_seconds":%d,"input_seconds":50}}`, tc.duration))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]any{"seconds": float64(tc.billed)}, result.UsageFacts)
+			for _, raw := range []string{`{"status":"failed","duration":20}`, `{"status":"succeeded","duration":2}`, `{"status":"succeeded","duration":46}`, `{"status":"succeeded","duration":12.5}`} {
+				result, err = a.ParseTaskResult(task, nil, []byte(raw))
+				require.NoError(t, err)
+				assert.Empty(t, result.UsageFacts)
+			}
+		}
+	})
+
+	t.Run("channel alias preserves the public name and uses Kling pricing", func(t *testing.T) {
+		const alias = "video-preview"
+		a, c, info := newRequest(t, alias, map[string]any{"kind": "json", "value": map[string]any{
+			"model": alias, "prompt": "kite", "duration": 4,
+		}}, nil)
+		info.UpstreamModelName = kling
+		protocol := c.MustGet(pluginruntime.ContextKeyProtocolRequest).(pluginruntime.ProtocolRequestContext)
+		protocol.UpstreamModel = kling
+		c.Set(pluginruntime.ContextKeyProtocolRequest, protocol)
+		require.Nil(t, a.ValidateRequestAndSetAction(c, info))
+		facts, err := a.ExtractUsageFactsValidated(c, info)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"seconds": float64(5), "resolution": "1080p"}, facts)
+		body, err := a.BuildRequestBody(c, info)
+		require.NoError(t, err)
+		var payload map[string]any
+		require.NoError(t, common.DecodeJson(body, &payload))
+		assert.Equal(t, kling, payload["model"])
+		assert.Equal(t, alias, info.OriginModelName)
+	})
+
+	t.Run("Kling rejects unsupported options before billing", func(t *testing.T) {
+		for _, fields := range []map[string]any{
+			{"duration": -1}, {"duration": 2}, {"duration": 46}, {"duration": 3.1}, {"duration": 3, "seconds": "4"},
+			{"resolution": "720p"}, {"size": "1280x720"}, {"ratio": "adaptive"}, {"ratio": "5:4"},
+			{"generate_audio": false}, {"enable_audio": true}, {"return_last_frame": true}, {"omni_reference_task_type": "reference"},
+			{"first_frame": "https://example.org/image.png"}, {"images": []string{"asset"}}, {"model": "happywan"},
+		} {
+			fields["prompt"] = "selection"
+			a, c, info := newRequest(t, kling, map[string]any{"kind": "json", "value": fields}, nil)
+			require.NotNil(t, a.ValidateRequestAndSetAction(c, info), "%v", fields)
+		}
+	})
+
 	t.Run("text to video and smart duration settlement", func(t *testing.T) {
-		a, c, info := newRequest(t, map[string]any{"kind": "json", "value": map[string]any{
+		a, c, info := newRequest(t, "happywan", map[string]any{"kind": "json", "value": map[string]any{
 			"model": "happywan", "prompt": " star trail ", "duration": -1, "generate_audio": false, "watermark": false, "resolution": "1080p", "ratio": "21:9",
 		}}, nil)
 		require.Nil(t, a.ValidateRequestAndSetAction(c, info))
@@ -159,30 +240,42 @@ func TestHappyWanGateway(t *testing.T) {
 	})
 
 	t.Run("pinned multipart uses signed uploads only after validation", func(t *testing.T) {
-		for _, valid := range []bool{false, true} {
+		for _, tc := range []struct {
+			model, role string
+			valid       bool
+		}{
+			{"happywan", "first_frame", false},
+			{"happywan", "first_frame", true},
+			{kling, "last_frame", true},
+			{kling, "first_frame", true},
+			{kling, "reference_image", false},
+		} {
 			var form bytes.Buffer
 			w := multipart.NewWriter(&form)
-			part, err := w.CreatePart(textproto.MIMEHeader{"Content-Disposition": {`form-data; name="first_frame"; filename="frame.png"`}, "Content-Type": {"image/png"}})
+			part, err := w.CreatePart(textproto.MIMEHeader{"Content-Disposition": {fmt.Sprintf(`form-data; name="%s"; filename="frame.png"`, tc.role)}, "Content-Type": {"image/png"}})
 			require.NoError(t, err)
 			var data bytes.Buffer
-			if valid {
+			if tc.valid || tc.role == "reference_image" {
 				require.NoError(t, png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 2, 2))))
 			} else {
 				data.WriteString("\x89PNG\r\n\x1a\nmissing header")
 			}
 			_, err = part.Write(data.Bytes())
 			require.NoError(t, err)
-			fields := map[string][]string{"model": {"happywan"}, "prompt": {"a cloud"}, "duration": {"45"}, "generate_audio": {"false"}}
+			fields := map[string][]string{"model": {tc.model}, "prompt": {"a cloud"}, "duration": {"45"}}
+			if tc.model == "happywan" {
+				fields["generate_audio"] = []string{"false"}
+			}
 			for key, value := range fields {
 				require.NoError(t, w.WriteField(key, value[0]))
 			}
 			require.NoError(t, w.Close())
-			files := []map[string]any{{"ref": pluginruntime.FileReference("first_frame", 0), "field": "first_frame", "size": data.Len(), "mimeType": "image/png"}}
-			a, c, info := newRequest(t, map[string]any{"kind": "multipart", "fields": fields, "files": files}, files)
+			files := []map[string]any{{"ref": pluginruntime.FileReference(tc.role, 0), "field": tc.role, "size": data.Len(), "mimeType": "image/png"}}
+			a, c, info := newRequest(t, tc.model, map[string]any{"kind": "multipart", "fields": fields, "files": files}, files)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", &form)
 			c.Request.Header.Set("Content-Type", w.FormDataContentType())
 			taskErr := a.ValidateRequestAndSetAction(c, info)
-			if !valid {
+			if !tc.valid {
 				require.NotNil(t, taskErr)
 				assert.Equal(t, 400, taskErr.StatusCode)
 				continue
@@ -193,7 +286,14 @@ func TestHappyWanGateway(t *testing.T) {
 			assert.Equal(t, service.OpenDesignVideoTasks, url)
 			facts, err := a.ExtractUsageFactsValidated(c, info)
 			require.NoError(t, err)
-			assert.Equal(t, false, facts["generate_audio"])
+			if tc.model == kling {
+				assert.Equal(t, map[string]any{"seconds": float64(45), "resolution": "1080p"}, facts)
+				desc, err := a.buildSubmit(c, info)
+				require.NoError(t, err)
+				assert.Equal(t, "adaptive", desc.Body.(map[string]any)["ratio"])
+			} else {
+				assert.Equal(t, false, facts["generate_audio"])
+			}
 			assert.Equal(t, float64(45), facts["seconds"])
 		}
 	})
@@ -209,13 +309,13 @@ func TestHappyWanGateway(t *testing.T) {
 			{"size": "720x1280", "resolution": "480p"}, {"size": "1280x720", "ratio": "9:16"},
 		} {
 			fields["prompt"] = "selection"
-			a, c, info := newRequest(t, map[string]any{"kind": "json", "value": fields}, nil)
+			a, c, info := newRequest(t, "happywan", map[string]any{"kind": "json", "value": fields}, nil)
 			require.NotNil(t, a.ValidateRequestAndSetAction(c, info), "%v", fields)
 		}
 	})
 
 	t.Run("content API references retain their protocol and isolate signed downloads", func(t *testing.T) {
-		a, c, info := newRequest(t, map[string]any{"kind": "json", "value": map[string]any{
+		a, c, info := newRequest(t, "happywan", map[string]any{"kind": "json", "value": map[string]any{
 			"prompt": "new background", "input_reference": "https://media.example/frame.png", "seconds": "2", "size": "1080x1920",
 		}}, nil)
 		require.Nil(t, a.ValidateRequestAndSetAction(c, info))
