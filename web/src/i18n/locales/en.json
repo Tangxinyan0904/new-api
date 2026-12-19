@@ -8939,7 +8939,6 @@
     "{{cached}} of {{total}} input tokens served from cache.": "{{cached}} of {{total}} input tokens served from cache.",
     "Cache hit rate is cached input tokens divided by total input tokens.": "Cache hit rate is cached input tokens divided by total input tokens.",
     "Logged cache hit rate": "Logged cache hit rate",
-    "Model cache hit rates include the group adjustment.": "Model cache hit rates include the group adjustment.",
     "Show cache hit rate": "Show cache hit rate",
     "Average first token": "Average first token",
     "Card order": "Card order",

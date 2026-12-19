@@ -8939,7 +8939,6 @@
     "{{cached}} of {{total}} input tokens served from cache.": "Из {{total}} входных токенов из кэша прочитано {{cached}}.",
     "Cache hit rate is cached input tokens divided by total input tokens.": "Доля попаданий в кэш равна числу токенов, прочитанных из кэша, делённому на общее число входных токенов.",
     "Logged cache hit rate": "По журналам",
-    "Model cache hit rates include the group adjustment.": "В долях попаданий в кэш по моделям учтена поправка группы.",
     "Show cache hit rate": "Показывать долю попаданий в кэш",
     "Average first token": "Среднее до 1-го токена",
     "Card order": "Порядок карточек",

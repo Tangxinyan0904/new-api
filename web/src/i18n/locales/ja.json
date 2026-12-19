@@ -8939,7 +8939,6 @@
     "{{cached}} of {{total}} input tokens served from cache.": "入力 {{total}} トークンのうち {{cached}} トークンをキャッシュから読み込みました。",
     "Cache hit rate is cached input tokens divided by total input tokens.": "キャッシュヒット率は、キャッシュから読み込んだトークンの合計を総入力トークン数で割った値です。",
     "Logged cache hit rate": "実測ヒット率",
-    "Model cache hit rates include the group adjustment.": "各モデルのキャッシュヒット率にはグループの補正が反映されています。",
     "Show cache hit rate": "キャッシュヒット率を表示",
     "Average first token": "平均初動時間",
     "Card order": "カードの並び順",

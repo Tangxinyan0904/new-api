@@ -22,7 +22,6 @@ import {
   CircleAlert,
   Loader2,
   ListOrdered,
-  Info,
   Plus,
   RefreshCw,
   Timer,
@@ -332,17 +331,6 @@ export function ChannelStatus() {
                   ))}
                 </div>
               )}
-              {visible.some((m) => m.cache_enabled) ? (
-                <p className='flex items-start gap-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300'>
-                  <Info
-                    className='mt-0.5 size-4 shrink-0 text-sky-600 dark:text-sky-300'
-                    aria-hidden
-                  />
-                  {t(
-                    'Cache hit rate is cached input tokens divided by total input tokens.'
-                  )}
-                </p>
-              ) : null}
             </div>
           ) : null}
         </SectionPageLayout.Content>

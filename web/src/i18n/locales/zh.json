@@ -8939,7 +8939,6 @@
     "{{cached}} of {{total}} input tokens served from cache.": "共输入 {{total}} 个 Token，其中 {{cached}} 个来自缓存。",
     "Cache hit rate is cached input tokens divided by total input tokens.": "缓存命中率 = 缓存读取 Token 总数 ÷ 输入 Token 总数（不含输出）。",
     "Logged cache hit rate": "原始命中率",
-    "Model cache hit rates include the group adjustment.": "各模型的缓存命中率已按分组设置调整。",
     "Show cache hit rate": "显示缓存命中率",
     "Average first token": "平均首字",
     "Card order": "卡片排序",

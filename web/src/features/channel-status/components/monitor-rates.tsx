@@ -23,22 +23,17 @@ import { formatNumber, formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { rateColorStyle, rateTextClass } from '../lib/rate-color'
-import {
-  formatCacheTokenSummary,
-  formatFirstTokenTime,
-} from '../lib/status-format'
+import { formatFirstTokenTime } from '../lib/status-format'
 import type { ChannelModelStatus, ChannelStatusItem } from '../types'
 
 type Timing = Pick<
   ChannelModelStatus,
-  'average_first_token_ms' | 'display_first_token_ms' | 'first_token_samples'
+  'display_first_token_ms' | 'first_token_samples'
 >
 
 export function FirstTokenMetric(props: { timing: Timing; detail?: boolean }) {
   const { t } = useTranslation()
-  const raw = props.timing.average_first_token_ms
-  const displayed = props.timing.display_first_token_ms ?? raw
-  const adjusted = raw != null && displayed !== raw
+  const samples = props.timing.first_token_samples
   return (
     <span
       data-slot='monitor-metric'
@@ -48,9 +43,9 @@ export function FirstTokenMetric(props: { timing: Timing; detail?: boolean }) {
           '@max-[23rem]:gap-x-0.5 @max-[23rem]:text-[11px] @max-[23rem]:[&_b]:text-xs'
       )}
       title={
-        raw == null
-          ? undefined
-          : `${t('Measured first token')} ${formatFirstTokenTime(raw)} · ${t('Streaming samples')} ${formatNumber(props.timing.first_token_samples)}`
+        samples
+          ? `${t('Streaming samples')} ${formatNumber(samples)}`
+          : undefined
       }
     >
       {!props.detail && (
@@ -58,13 +53,8 @@ export function FirstTokenMetric(props: { timing: Timing; detail?: boolean }) {
       )}
       <span>{t('Average first token')}</span>
       <b className='text-foreground text-[13px] font-semibold'>
-        {formatFirstTokenTime(displayed)}
+        {formatFirstTokenTime(props.timing.display_first_token_ms)}
       </b>
-      {props.detail && adjusted && (
-        <span className='text-muted-foreground text-xs'>
-          ({t('Measured first token')} <span>{formatFirstTokenTime(raw)}</span>)
-        </span>
-      )}
     </span>
   )
 }
@@ -73,8 +63,6 @@ export function MonitorRates(props: { monitor: ChannelStatusItem }) {
   const { t } = useTranslation()
   const m = props.monitor
   const rate = m.cache_display_rate
-  const adjusted = rate !== null && rate !== m.cache_hit_rate
-  const tokens = m.cache_enabled ? formatCacheTokenSummary(t, m) : undefined
   const key =
     'flex flex-wrap items-center gap-x-1 text-[12px] leading-4 font-medium text-muted-foreground'
   const value =
@@ -104,11 +92,6 @@ export function MonitorRates(props: { monitor: ChannelStatusItem }) {
         <div
           data-slot='monitor-metric'
           className='min-w-0 border-s px-2 @max-[23rem]:px-1.5 @min-[24rem]:px-3'
-          title={
-            adjusted
-              ? `${t('Logged cache hit rate')} ${formatPercent(m.cache_hit_rate)} · ${tokens}`
-              : tokens
-          }
         >
           <span className={key}>
             <Database className='size-3.5' aria-hidden />

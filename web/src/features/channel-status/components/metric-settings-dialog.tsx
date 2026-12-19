@@ -17,12 +17,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, ChartNoAxesCombined, Info } from 'lucide-react'
 import { useId } from 'react'
 import { useForm, useFormContext, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
+import { LoadingState } from '@/components/loading-state'
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -42,6 +52,7 @@ import { Switch } from '@/components/ui/switch'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatPercent } from '@/lib/format'
 
+import { channelStatusQueryKeys, getChannelStatusDetail } from '../api'
 import {
   metricFormSchema,
   metricFormValues,
@@ -49,7 +60,10 @@ import {
   type MetricFormValues,
 } from '../lib/monitor-form'
 import { rateColorStyle, rateTextClass } from '../lib/rate-color'
-import { formatCacheTokenSummary } from '../lib/status-format'
+import {
+  formatCacheTokenSummary,
+  formatFirstTokenTime,
+} from '../lib/status-format'
 import type { ChannelStatusItem } from '../types'
 import { FirstTokenFields } from './first-token-fields'
 import { MonitorBrand } from './monitor-brand'
@@ -202,6 +216,74 @@ function GroupCachePreview(props: {
   )
 }
 
+function ModelMeasurements(props: { monitorId: number }) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const query = useQuery({
+    queryKey: channelStatusQueryKeys.detail(props.monitorId),
+    queryFn: () => getChannelStatusDetail(props.monitorId),
+    meta: { errorToast: false, redirectOnServerError: false },
+  })
+
+  if (query.isPending) {
+    return <LoadingState inline size='sm' message={t('Loading...')} />
+  }
+  if (!query.data) {
+    return (
+      <ErrorState
+        className='min-h-0 py-3'
+        title={t('Channel details unavailable')}
+        onRetry={() => void query.refetch()}
+      />
+    )
+  }
+  if (query.data.models.length === 0) {
+    return (
+      <EmptyState
+        className='min-h-0 py-3'
+        title={t('No calls in the last hour')}
+      />
+    )
+  }
+
+  const showCache = query.data.monitor.cache_enabled
+  return (
+    <ul className='divide-y text-xs tabular-nums'>
+      {query.data.models.map((model) => (
+        <li
+          key={model.model}
+          className='space-y-1 py-2 [overflow-wrap:anywhere]'
+        >
+          <div className='font-semibold'>{model.model}</div>
+          <div className='flex flex-wrap gap-x-4 gap-y-1'>
+            <span>
+              {t('Measured first token')}{' '}
+              <strong>
+                {formatFirstTokenTime(model.average_first_token_ms)}
+              </strong>
+            </span>
+            {showCache && (
+              <span>
+                {t('Logged cache hit rate')}{' '}
+                <strong>
+                  {model.cache_hit_rate === null
+                    ? '—'
+                    : formatPercent(model.cache_hit_rate)}
+                </strong>
+              </span>
+            )}
+          </div>
+          {showCache && model.cache_hit_rate !== null && (
+            <div className='text-muted-foreground'>
+              {formatCacheTokenSummary(t, model, locale)}
+            </div>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 export function MetricSettingsDialog(props: {
   monitor: ChannelStatusItem | null
   onOpenChange: (open: boolean) => void
@@ -302,6 +384,16 @@ function MetricEditor(props: {
           </div>
         </form>
       </Form>
+      <Accordion className='mt-3 border-t'>
+        <AccordionItem value='measurements'>
+          <AccordionTrigger type='button'>
+            {t('Model breakdown')}
+          </AccordionTrigger>
+          <AccordionContent>
+            <ModelMeasurements monitorId={monitor.id} />
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
     </Dialog>
   )
 }

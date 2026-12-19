@@ -65,6 +65,8 @@ const vip: ChannelStatusItem = {
   group_ratio: 0.16,
   average_first_token_ms: 1250,
   display_first_token_ms: 800,
+  first_token_compensation_ms: 450,
+  first_token_floor_ms: 400,
   first_token_samples: 80,
   group_category: 'Chinese models and others',
   public_enabled: false,
@@ -126,6 +128,8 @@ function renderPage(staff: boolean, publicItem: ChannelStatusItem = quiet) {
         {
           ...publicItem,
           group: undefined,
+          first_token_compensation_ms: undefined,
+          first_token_floor_ms: undefined,
           cache_compensation: undefined,
           cache_display_cap: undefined,
         },
@@ -152,7 +156,7 @@ function renderPage(staff: boolean, publicItem: ChannelStatusItem = quiet) {
           success: true,
           data: {
             last_updated_at: WINDOW_START + 3000,
-            monitor: vip,
+            monitor: items.find((item) => item.id === vip.id),
             models: [
               {
                 model: 'gpt-5',
@@ -239,7 +243,7 @@ describe('ChannelStatus', () => {
     expect(within(card).queryByText('Average duration')).toBeNull()
   })
 
-  it('shows the adjusted cache hit rate and explains the raw token totals', async () => {
+  it('shows only the displayed metrics on the card and in hover text', async () => {
     renderPage(true)
     const card = await screen.findByRole('button', {
       name: 'View VIP lane details',
@@ -251,14 +255,11 @@ describe('ChannelStatus', () => {
     expect(cache).not.toHaveTextContent('≥')
     expect(cache).toHaveTextContent('68.5%')
     expect(cache).not.toHaveTextContent('Adjusted')
-    expect(cache).toHaveAttribute(
-      'title',
-      expect.stringContaining('Logged cache hit rate 63.5%')
-    )
-    expect(cache).toHaveAttribute(
-      'title',
-      expect.stringContaining('1,270 of 2,000 input tokens')
-    )
+    expect(
+      within(card).queryAllByTitle(
+        /Logged cache|input tokens|Measured first token|63\.5%|1\.25s/i
+      )
+    ).toHaveLength(0)
   })
 
   it('keeps first-token timing available without cache statistics and keeps a measured zero distinct from no samples', async () => {
@@ -354,30 +355,18 @@ describe('ChannelStatus', () => {
       'image',
     ])
     const panel = within(screen.getByRole('dialog'))
-    expect(panel.getByText('90%')).toHaveAttribute(
-      'title',
-      expect.stringContaining(
-        'Logged cache hit rate 89% · 890 of 1,000 input tokens'
-      )
-    )
-    expect(
-      panel.getByRole('progressbar', { name: /claude/ })
-    ).toHaveAccessibleDescription(
-      '380 of 1,000 input tokens served from cache.'
+    expect(panel.getByText('90%')).toBeVisible()
+    expect(panel.getByRole('progressbar', { name: /claude/ })).toHaveAttribute(
+      'aria-valuenow',
+      '43'
     )
     expect(panel.getAllByText('—')).toHaveLength(2)
     expect(panel.getByText('0.8s')).toBeVisible()
-    expect(panel.getByText('1.25s')).toBeVisible()
     expect(panel.getByText('1.35s')).toBeVisible()
     expect(panel.getByText('0.42s')).toBeVisible()
     expect(panel.queryByText('Average duration')).toBeNull()
     expect(panel.getAllByRole('progressbar')).toHaveLength(2)
     expect(panel.getByText('43%')).toBeVisible()
-    expect(panel.getByText('89%')).toBeVisible()
-    expect(panel.getByText(/890 of 1,000 input tokens/)).toBeVisible()
-    expect(panel.getByText('38%')).toBeVisible()
-    expect(panel.getByText(/380 of 1,000 input tokens/)).toBeVisible()
-    expect(panel.getByText(/1,270 of 2,000 input tokens/)).toBeVisible()
     const color = panel.getByText('90%').style.getPropertyValue('--rate-hue')
     expect(color).not.toBe('')
     expect(
@@ -393,8 +382,39 @@ describe('ChannelStatus', () => {
       '90'
     )
     expect(panel.getByText('68.5%')).toBeVisible()
-    expect(panel.getByText(/63.5%/)).toBeVisible()
+    expect(panel.getByText(/Streaming samples/)).toHaveTextContent('80')
   })
+
+  it.each([
+    { role: 'viewer', staff: false },
+    { role: 'admin', staff: true },
+  ])(
+    'shows only final measurements in the $role breakdown, including hover text and accessible descriptions',
+    async ({ staff }) => {
+      const user = userEvent.setup()
+      renderPage(staff, { ...vip, public_enabled: true })
+
+      await user.click(
+        await screen.findByRole('button', { name: 'View VIP lane details' })
+      )
+      const dialog = screen.getByRole('dialog')
+      const panel = within(dialog)
+      expect(await panel.findByText('gpt-5')).toBeVisible()
+      expect(panel.getByText('90%')).toBeVisible()
+      const raw =
+        /compensation|display cap|group adjustment|adjusted|logged cache|input tokens|measured first token|63\.5%|89%|38%|1\.25s|1\.8s/i
+      expect(dialog).not.toHaveTextContent(raw)
+      expect(panel.queryAllByTitle(raw)).toHaveLength(0)
+      for (const bar of panel.getAllByRole('progressbar')) {
+        expect(bar).not.toHaveAccessibleDescription(raw)
+      }
+      if (!staff) {
+        expect(
+          panel.queryByRole('button', { name: 'Metric settings' })
+        ).toBeNull()
+      }
+    }
+  )
 
   it('filters by model category even with no calls and returns to all monitors', async () => {
     const user = userEvent.setup()
@@ -477,7 +497,7 @@ describe('ChannelStatus', () => {
     }
   )
 
-  it('opens metric settings separately without drilling into model details', async () => {
+  it('loads raw model readings only when staff expand the breakdown in metric settings', async () => {
     const user = userEvent.setup()
     const get = renderPage(true)
     await user.click(
@@ -487,6 +507,64 @@ describe('ChannelStatus', () => {
       await screen.findByRole('switch', { name: 'Show cache hit rate' })
     ).toBeChecked()
     expect(get).not.toHaveBeenCalledWith('/api/channel-monitor/status/17')
+    const settings = within(screen.getByRole('dialog'))
+    expect(settings.getByText('63.5%')).toBeVisible()
+    expect(settings.getByText('1.25s')).toBeVisible()
+    expect(settings.getByText(/1,270 of 2,000 input tokens/)).toBeVisible()
+    const trigger = settings.getByRole('button', { name: 'Model breakdown' })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(await settings.findByText('gpt-5')).toBeVisible()
+    expect(settings.getByText('1.8s')).toBeVisible()
+    expect(settings.getByText('89%')).toBeVisible()
+    expect(settings.getByText(/890 of 1,000 input tokens/)).toBeVisible()
+    expect(settings.getByText('38%')).toBeVisible()
+    expect(settings.getByText(/380 of 1,000 input tokens/)).toBeVisible()
+    expect(settings.getAllByText('—')).toHaveLength(2)
+    await user.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('lets staff retry unavailable model readings without losing draft settings', async () => {
+    const user = userEvent.setup()
+    const get = renderPage(true)
+    await user.click(
+      await screen.findByRole('button', { name: 'Metric settings · VIP lane' })
+    )
+    const settings = within(screen.getByRole('dialog'))
+    const compensation = settings.getByLabelText('Cache compensation')
+    await user.clear(compensation)
+    await user.type(compensation, '4')
+    get.mockRejectedValueOnce(new Error('No snapshot'))
+    await user.click(settings.getByRole('button', { name: 'Model breakdown' }))
+    expect(
+      await settings.findByText('Channel details unavailable')
+    ).toBeVisible()
+    await user.click(settings.getByRole('button', { name: 'Retry' }))
+    expect(await settings.findByText('gpt-5')).toBeVisible()
+    expect(compensation).toHaveValue('4')
+  })
+
+  it('shows the no-calls message in metric settings when the group is idle', async () => {
+    const user = userEvent.setup()
+    const get = renderPage(true)
+    await user.click(
+      await screen.findByRole('button', {
+        name: 'Metric settings · Quiet group',
+      })
+    )
+    const settings = within(screen.getByRole('dialog'))
+    get.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: { last_updated_at: WINDOW_START, monitor: quiet, models: [] },
+      },
+    })
+    await user.click(settings.getByRole('button', { name: 'Model breakdown' }))
+    expect(await settings.findByText('No calls in the last hour')).toBeVisible()
+    expect(settings.getByRole('button', { name: 'Save' })).toBeEnabled()
   })
 
   it('keeps a long display name accessible and shows a zero cap to ordinary users', async () => {

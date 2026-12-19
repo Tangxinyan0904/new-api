@@ -8939,7 +8939,6 @@
     "{{cached}} of {{total}} input tokens served from cache.": "Đã đọc {{cached}} trong tổng số {{total}} token đầu vào từ bộ nhớ đệm.",
     "Cache hit rate is cached input tokens divided by total input tokens.": "Tỷ lệ trúng bộ nhớ đệm bằng tổng số token đọc từ bộ nhớ đệm chia cho tổng số token đầu vào.",
     "Logged cache hit rate": "Tỷ lệ thực tế",
-    "Model cache hit rates include the group adjustment.": "Tỷ lệ trúng bộ nhớ đệm của các mô hình đã được điều chỉnh theo nhóm.",
     "Show cache hit rate": "Hiển thị tỷ lệ trúng bộ nhớ đệm",
     "Average first token": "TB token đầu",
     "Card order": "Sắp xếp thẻ",

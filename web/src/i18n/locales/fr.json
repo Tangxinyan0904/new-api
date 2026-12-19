@@ -8939,7 +8939,6 @@
     "{{cached}} of {{total}} input tokens served from cache.": "{{cached}} tokens lus en cache sur {{total}} tokens d’entrée.",
     "Cache hit rate is cached input tokens divided by total input tokens.": "Le taux de cache correspond au nombre de tokens lus en cache divisé par le total des tokens d’entrée.",
     "Logged cache hit rate": "Taux mesuré",
-    "Model cache hit rates include the group adjustment.": "Les taux de cache des modèles tiennent compte des réglages du groupe.",
     "Show cache hit rate": "Afficher le taux de cache",
     "Average first token": "Délai moyen",
     "Card order": "Ordre des cartes",
