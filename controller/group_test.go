@@ -129,6 +129,77 @@ func TestGetGroupRatiosListsBaseAndSpecialRatios(t *testing.T) {
 	assert.Equal(t, map[string]map[string]float64{"vip": {"cheap": 0.4}}, response.Data.GroupGroupRatio)
 }
 
+func TestPriceNoticeTracksOnlyCurrentViewerPrices(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	withSelfUseModeDisabled(t)
+	base, special, usable := ratio_setting.GroupRatio2JSONString(), ratio_setting.GroupGroupRatio2JSONString(), setting.UserUsableGroups2JSONString()
+	prices := ratio_setting.ModelPrice2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(base))
+		require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(special))
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(usable))
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(prices))
+		model.InvalidatePricingCache()
+	})
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"gpt":"Visible","auto":"Automatic","free":""}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"gpt":1,"auto":1,"free":0,"staff":2}`))
+	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"vip":{"gpt":0.5}}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"image":0.04}`))
+	require.NoError(t, db.Create(&[]model.Ability{
+		{Model: "image", Group: "gpt", ChannelId: 1, Enabled: true},
+		{Model: "image", Group: "staff", ChannelId: 2, Enabled: true},
+		{Model: "hidden", Group: "staff", ChannelId: 2, Enabled: true},
+	}).Error)
+	model.InvalidatePricingCache()
+	request := func(id int, etag string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/pricing?view=changes&user_group=staff", nil)
+		req.Header.Set("If-None-Match", etag)
+		engine := gin.New()
+		engine.GET("/api/pricing", func(c *gin.Context) {
+			if id > 0 {
+				c.Set("id", id)
+				common.SetContextKey(c, constant.ContextKeyUserGroup, "vip")
+			}
+			GetPricing(c)
+		})
+		engine.ServeHTTP(rec, req)
+		return rec
+	}
+	assert.Equal(t, http.StatusUnauthorized, request(0, "").Code)
+	first := request(17, "")
+	require.Equal(t, http.StatusOK, first.Code)
+	var view struct {
+		Success bool
+		Viewer  int                `json:"viewer_id"`
+		Ratios  map[string]float64 `json:"group_ratio"`
+		Data    []model.Pricing
+	}
+	require.NoError(t, common.Unmarshal(first.Body.Bytes(), &view))
+	require.True(t, view.Success)
+	assert.Equal(t, 17, view.Viewer)
+	assert.Equal(t, map[string]float64{"gpt": 0.5, "free": 0}, view.Ratios)
+	require.Len(t, view.Data, 1)
+	assert.Equal(t, "image", view.Data[0].ModelName)
+	assert.Equal(t, []string{"gpt"}, view.Data[0].EnableGroup)
+	assert.Equal(t, 0.04, view.Data[0].ModelPrice)
+	for _, field := range []string{"model_order", "vendors", "original_group_ratio", "staff"} {
+		assert.NotContains(t, first.Body.String(), field)
+	}
+	tag := first.Header().Get("ETag")
+	require.NotEmpty(t, tag)
+	cached := request(17, tag)
+	assert.Equal(t, http.StatusNotModified, cached.Code)
+	assert.Empty(t, cached.Body.Bytes())
+	assert.Equal(t, http.StatusOK, request(18, tag).Code)
+	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"vip":{"gpt":0.4}}`))
+	changed := request(17, tag)
+	assert.Equal(t, http.StatusOK, changed.Code)
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"image":0.09}`))
+	model.InvalidatePricingCache()
+	assert.Equal(t, http.StatusOK, request(17, changed.Header().Get("ETag")).Code)
+}
+
 func TestGroupAndPricingAPIsShowOnlyTheViewersApplicableOriginalRatios(t *testing.T) {
 	base, special, usable := ratio_setting.GroupRatio2JSONString(), ratio_setting.GroupGroupRatio2JSONString(), setting.UserUsableGroups2JSONString()
 	t.Cleanup(func() {

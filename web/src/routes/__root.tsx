@@ -25,7 +25,7 @@ import {
   useNavigate,
 } from '@tanstack/react-router'
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 
 import { NavigationProgress } from '@/components/navigation-progress'
 import { Toaster } from '@/components/ui/sonner'
@@ -44,9 +44,14 @@ import { subscribeAuthSessionEvents } from '@/lib/auth-session-sync'
 import { resolveLegacyRoute } from '@/lib/legacy-route'
 import { useAuthStore } from '@/stores/auth-store'
 
+const PriceNotice = lazy(
+  () => import('@/features/pricing/components/price-notice')
+)
+
 function RootComponent() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const viewerId = useAuthStore((state) => state.auth.user?.id)
 
   // Load system configuration (logo, system name, etc.) from backend
   useSystemConfig({ autoLoad: true })
@@ -96,6 +101,11 @@ function RootComponent() {
     <ThemeCustomizationProvider>
       <NavigationProgress />
       <Outlet />
+      {viewerId ? (
+        <Suspense fallback={null}>
+          <PriceNotice key={viewerId} userId={viewerId} />
+        </Suspense>
+      ) : null}
       <Toaster closeButton duration={5000} position='top-center' richColors />
       {import.meta.env.MODE === 'development' && (
         <>

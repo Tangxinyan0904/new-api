@@ -1,0 +1,278 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+/* Keep both direction and amount legible across the two site skins. */
+[data-slot='dialog-content'].price-notice {
+  --rise: #b5224c;
+  --rise-wash: #ffedf1;
+  --fall: #00754e;
+  --fall-wash: #def8eb;
+  --panel-line: var(
+    --journal-hairline,
+    color-mix(in srgb, var(--primary) 12%, var(--border))
+  );
+  --panel-surface: var(--journal-glaze, var(--background));
+  --panel-ink: var(--journal-heading, var(--foreground));
+  --panel-accent: var(--journal-blue, var(--primary));
+  --panel-tint: var(
+    --journal-blue-wash,
+    color-mix(in srgb, var(--primary) 6%, var(--background))
+  );
+  --panel-gutter: 22px;
+  .dark & {
+    --rise: #ffa0b4;
+    --rise-wash: #482336;
+    --fall: #78e5b0;
+    --fall-wash: #113c35;
+  }
+  display: flex;
+  background: var(--journal-paper, var(--popover));
+  border: 1px solid var(--journal-frame, var(--panel-line));
+  border-radius: 22px;
+  padding: var(--panel-gutter);
+  gap: 16px;
+  color: var(--panel-ink);
+  box-shadow:
+    0 18px 72px #17133329,
+    0 3px 9px #1713330f;
+  [data-direction='up'] {
+    --ink: var(--rise);
+    --wash: var(--rise-wash);
+  }
+  [data-direction='down'] {
+    --ink: var(--fall);
+    --wash: var(--fall-wash);
+  }
+  .price-notice-heading {
+    position: relative;
+    isolation: isolate;
+    margin: calc(-1 * var(--panel-gutter)) calc(-1 * var(--panel-gutter)) 0;
+    padding: 20px 44px 16px var(--panel-gutter);
+    border-bottom: 1px solid var(--panel-line);
+    background: linear-gradient(105deg, var(--panel-tint), transparent);
+    &::before {
+      content: '';
+      position: absolute;
+      z-index: -1;
+      inset: 0;
+      background: var(
+          --journal-landscape,
+          radial-gradient(circle at 87% 18%, #ffa9c850, transparent 36%)
+        )
+        center 58% / cover;
+      mask-image: linear-gradient(to right, transparent 35%, black 90%);
+      opacity: 0.4;
+    }
+    [data-slot='dialog-title'] {
+      font-family: var(--journal-serif, inherit);
+      color: var(--panel-ink);
+    }
+    [data-slot='dialog-description'] {
+      padding-left: 46px;
+    }
+  }
+  .price-notice-icon {
+    display: grid;
+    place-items: center;
+    height: 36px;
+    width: 36px;
+    border-radius: 12px;
+    flex-shrink: 0;
+    background: var(
+      --journal-ribbon,
+      linear-gradient(135deg, #ff99b5, #dc437b)
+    );
+    color: white;
+    box-shadow: 0 3px 10px #4010301a;
+  }
+  .price-notice-filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    [data-slot='toggle-group-item'] {
+      gap: 7px;
+      flex-wrap: wrap;
+      padding: 8px;
+      height: auto;
+      min-height: 38px;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      border-radius: 12px;
+      color: var(--ink, var(--panel-ink));
+      background: var(--wash, var(--muted));
+      border: 1px solid transparent;
+      &[aria-pressed='true'] {
+        border-color: currentColor;
+        &:first-child {
+          background: var(--panel-tint);
+          color: var(--journal-blue, var(--foreground));
+          border-color: var(--panel-accent);
+        }
+      }
+      b {
+        font-size: 16px;
+        font-variant-numeric: tabular-nums;
+      }
+    }
+  }
+  .price-notice-section {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 650;
+    svg {
+      width: 16px;
+      height: 16px;
+      color: var(--journal-gold, var(--primary));
+    }
+    span {
+      margin-left: auto;
+    }
+  }
+  .price-notice-groups,
+  .price-notice-model {
+    border: 1px solid var(--panel-line);
+    padding-inline: 14px;
+    background: var(--panel-surface);
+    border-radius: 14px;
+  }
+  .price-notice-model {
+    padding-block: 12px 4px;
+    & > div:first-child {
+      padding-bottom: 9px;
+    }
+    .price-notice-group {
+      max-width: 100%;
+      height: auto;
+      padding: 3px 8px;
+      background: var(--panel-tint);
+      color: var(--journal-blue, var(--foreground));
+      border-color: var(--panel-line);
+      font-size: 12px;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+  .price-notice-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 332px);
+    align-items: center;
+    gap: 10px;
+    padding-block: 10px;
+    &:not(:first-child) {
+      border-top: 1px solid var(--panel-line);
+    }
+  }
+  .price-notice-delta {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 116px;
+    align-items: center;
+    gap: 14px;
+    strong {
+      color: var(--ink);
+    }
+  }
+  .price-notice-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 9px;
+    del {
+      text-align: end;
+    }
+  }
+  .price-notice-direction {
+    background: var(--wash);
+    color: var(--ink);
+    height: auto;
+    min-height: 26px;
+    max-width: 100%;
+    flex-wrap: wrap;
+    border-radius: 8px;
+    padding: 3px 7px;
+    gap: 4px;
+    white-space: normal;
+    font-size: 12px;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+    justify-self: end;
+  }
+  .price-notice-footer {
+    margin: 0 calc(-1 * var(--panel-gutter)) calc(-1 * var(--panel-gutter));
+    padding: 14px var(--panel-gutter);
+    border-color: var(--panel-line);
+    background: var(--journal-glaze, var(--background));
+    flex-direction: row;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    border-radius: 0;
+    [data-slot='button'] {
+      white-space: normal;
+      height: auto;
+      min-height: 36px;
+      padding: 7px 16px;
+    }
+  }
+  @media (width < 640px) {
+    --panel-gutter: 14px;
+    width: calc(100vw - 20px);
+    max-width: calc(100vw - 20px);
+    gap: 12px;
+    .price-notice-heading [data-slot='dialog-description'] {
+      padding: 0;
+    }
+    .price-notice-filters [data-slot='toggle-group-item'] {
+      gap: 4px;
+      font-size: 12px;
+      padding: 6px 3px;
+    }
+    .price-notice-line {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 5px;
+    }
+    .price-notice-delta {
+      grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+      gap: 6px;
+      strong {
+        font-size: 16px;
+      }
+    }
+    .price-notice-pair {
+      max-width: 210px;
+      grid-template-columns: minmax(0, 0.9fr) auto minmax(0, 1.1fr);
+      column-gap: 5px;
+      del {
+        text-align: start;
+      }
+    }
+    .price-notice-direction {
+      max-width: 116px;
+    }
+    .price-notice-groups,
+    .price-notice-model {
+      padding-inline: 10px;
+    }
+    .price-notice-footer [data-slot='button'] {
+      flex: 1;
+      padding-inline: 6px;
+      font-size: 13px;
+    }
+  }
+}
