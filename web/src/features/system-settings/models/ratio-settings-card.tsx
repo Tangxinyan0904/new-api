@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -38,10 +38,13 @@ import {
 import { pricingOptions } from '@/features/model-pricing/pricing'
 import { useMediaQuery } from '@/hooks'
 import { handleServerError } from '@/lib/handle-server-error'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
+import { updateSystemOption } from '../api'
 import { SettingsPageTitleStatusPortal } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import type { UpdateOptionRequest } from '../types'
 import { positiveIntegerSchema } from '../utils/numeric-field'
 import { GroupRatioForm } from './group-ratio-form'
 import {
@@ -180,6 +183,7 @@ const createGroupSchema = (t: Translate) =>
 
 type ModelFormValues = z.infer<ReturnType<typeof createModelSchema>>
 type GroupFormValues = z.infer<ReturnType<typeof createGroupSchema>>
+type GroupOptionUpdate = UpdateOptionRequest & { field: keyof GroupFormValues }
 type RatioTabId =
   | 'models'
   | 'unset-models'
@@ -203,6 +207,7 @@ export function RatioSettingsCard({
   visibleTabs = ['models', 'groups', 'tool-prices', 'upstream-sync'],
 }: RatioSettingsCardProps) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const isMobile = useMediaQuery('(max-width: 639px)')
   const updateOption = useUpdateOption()
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -455,6 +460,26 @@ export function RatioSettingsCard({
     [t, updateOption, pricingBaseline, savePricing, pricingQuery]
   )
 
+  // Refreshing after each option would reset the form to a partially saved group.
+  const { mutateAsync: saveGroupOptions, isPending: isSavingGroups } =
+    useMutation({
+      mutationFn: async (updates: GroupOptionUpdate[]) => {
+        for (const { field, key, value } of updates) {
+          requireServerSuccess(await updateSystemOption({ key, value }))
+          // A retry should only send changes that are still outstanding.
+          groupNormalizedDefaults.current = {
+            ...groupNormalizedDefaults.current,
+            [field]: value,
+          }
+        }
+      },
+      onSuccess: async () => {
+        await queryClient.invalidateQueries({ queryKey: ['system-options'] })
+        toast.success(t('Setting updated successfully'))
+      },
+      meta: { errorToast: false },
+    })
+
   const saveGroupRatios = useCallback(
     async (values: GroupFormValues) => {
       const normalized = {
@@ -474,48 +499,51 @@ export function RatioSettingsCard({
         ),
       }
 
-      const walletDisplayUpdates = buildWalletDisplayOptionUpdates(
-        {
-          GroupGroupRatio: normalized.GroupGroupRatio,
-          GroupGroupRatioWalletDisplay: normalized.GroupGroupRatioWalletDisplay,
-        },
-        {
-          GroupGroupRatio: groupNormalizedDefaults.current.GroupGroupRatio,
-          GroupGroupRatioWalletDisplay:
-            groupNormalizedDefaults.current.GroupGroupRatioWalletDisplay,
-        }
-      )
-      for (const update of walletDisplayUpdates) {
-        await updateOption.mutateAsync(update)
-      }
-
-      // Map form field names to API keys (most are 1:1, except GroupSpecialUsableGroup)
-      const apiKeyMap: Record<string, string> = {
+      const baseline = groupNormalizedDefaults.current
+      const updates: GroupOptionUpdate[] = buildWalletDisplayOptionUpdates(
+        normalized,
+        baseline
+      ).map((update) => ({
+        ...update,
+        field:
+          update.key === 'GroupGroupRatio'
+            ? 'GroupGroupRatio'
+            : 'GroupGroupRatioWalletDisplay',
+      }))
+      const apiKeyMap: Partial<Record<keyof GroupFormValues, string>> = {
         RecommendedGroups: 'group_ratio_setting.recommended_groups',
         GroupSpecialUsableGroup:
           'group_ratio_setting.group_special_usable_group',
       }
 
-      const updates = (
-        Object.keys(normalized) as Array<keyof typeof normalized>
-      ).filter((key) => {
+      for (const field of Object.keys(normalized) as Array<
+        keyof GroupFormValues
+      >) {
         if (
-          key === 'GroupGroupRatio' ||
-          key === 'GroupGroupRatioWalletDisplay'
+          field === 'GroupGroupRatio' ||
+          field === 'GroupGroupRatioWalletDisplay' ||
+          normalized[field] === baseline[field]
         ) {
-          return false
+          continue
         }
-        return normalized[key] !== groupNormalizedDefaults.current[key]
-      })
-
-      for (const key of updates) {
-        const apiKey = apiKeyMap[key] || key
-        await updateOption.mutateAsync({ key: apiKey, value: normalized[key] })
+        updates.push({
+          field,
+          key: apiKeyMap[field] ?? field,
+          value: normalized[field],
+        })
       }
 
-      groupNormalizedDefaults.current = normalized
+      if (!updates.length) {
+        toast.info(t('No changes to save'))
+        return
+      }
+      try {
+        await saveGroupOptions(updates)
+      } catch (error) {
+        handleServerError(error, t('Failed to update setting'))
+      }
     },
-    [updateOption]
+    [saveGroupOptions, t]
   )
 
   const handleResetRatios = useCallback(() => {
@@ -587,7 +615,7 @@ export function RatioSettingsCard({
         <GroupRatioForm
           form={groupForm}
           onSave={saveGroupRatios}
-          isSaving={updateOption.isPending}
+          isSaving={isSavingGroups}
         />
       )
     }
