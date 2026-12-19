@@ -164,9 +164,10 @@ test('inline group switching sends only group-selection fields', async () => {
       .getByRole('option', { name: /Recommended/ })
       .textContent?.includes('vip')
   )
-  assert.equal(screen.queryByRole('option', { name: /Default group/ }), null)
+  assert.equal(screen.queryByRole('option', { name: /^default/ }), null)
   assert.deepEqual(calls, [])
-  const vipOption = screen.getByRole('option', { name: /Priority group/ })
+  const vipOption = screen.getByRole('option', { name: /^vip/ })
+  assert.ok(!vipOption.textContent?.includes('Priority group'))
   await act(async () => {
     vipOption.click()
     await Promise.resolve()

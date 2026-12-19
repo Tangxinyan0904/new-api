@@ -102,6 +102,24 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
   const { meta: currency } = getCurrencyDisplay()
   const quotaUnit = currency.kind === 'tokens' ? t('Tokens') : currency.symbol
   const { options: groupOptions } = useGroupOptions()
+  // TanStack renders the cell function as a React component. Keep its
+  // identity stable while the clock and activity counters refresh.
+  const groupColumn = useMemo<ColumnDef<ApiKey>>(
+    () => ({
+      accessorKey: 'group',
+      header: t('Group'),
+      cell: ({ row }) => (
+        <EditableApiKeyGroupCell
+          apiKey={row.original}
+          groupOptions={groupOptions}
+        />
+      ),
+      enableSorting: false,
+      size: anime ? 205 : 400,
+      meta: { mobileHidden: true },
+    }),
+    [anime, groupOptions, t]
+  )
   const activity = useApiKeyActivity()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const justNowLabel = t('Just now')
@@ -188,19 +206,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         ),
         size: anime ? 105 : 150,
       },
-      {
-        accessorKey: 'group',
-        header: t('Group'),
-        cell: ({ row }) => (
-          <EditableApiKeyGroupCell
-            apiKey={row.original}
-            groupOptions={groupOptions}
-          />
-        ),
-        enableSorting: false,
-        size: anime ? 205 : 400,
-        meta: { mobileHidden: true },
-      },
+      groupColumn,
       {
         id: 'model_limits',
         accessorKey: 'model_limits',
@@ -280,6 +286,6 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         meta: { pinned: 'right' as const },
       },
     ],
-    [t, quotaUnit, now, groupOptions, activity, locale, justNowLabel, anime]
+    [t, quotaUnit, now, groupColumn, activity, locale, justNowLabel, anime]
   )
 }

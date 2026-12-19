@@ -16,11 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import dayjs from 'dayjs'
 import type { TFunction } from 'i18next'
 
 import { formatNumber } from '@/lib/format'
 
 import type { ChannelModelStatus } from '../types'
+
+export function formatStatusTimeRange(start: number, seconds: number): string {
+  return `${dayjs.unix(start).format('HH:mm')}–${dayjs.unix(start + seconds).format('HH:mm')}`
+}
 
 /** Show a missing measurement separately from a compensated zero. */
 export function formatFirstTokenTime(ms?: number | null): string {

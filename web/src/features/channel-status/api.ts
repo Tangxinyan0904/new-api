@@ -24,6 +24,7 @@ import {
   channelStatusDetailSchema,
   channelStatusResponseSchema,
   publicChannelStatusSummarySchema,
+  userGroupStatusSchema,
   type ChannelStatusDetail,
   type ChannelStatusMonitorInput,
   type ChannelStatusResponse,
@@ -49,6 +50,8 @@ export const channelStatusQueryKeys = {
   all: ['channel-status'] as const,
   status: ['channel-status', 'status'] as const,
   detail: (id: number) => ['channel-status', 'detail', id] as const,
+  picker: (userId: number | undefined, group: string | undefined) =>
+    ['channel-status', 'group-picker', userId, group] as const,
   publicSummary: ['channel-status', 'public-summary'] as const,
 }
 
@@ -63,6 +66,15 @@ function parseApiData<T>(payload: unknown, schema: z.ZodType<T>): T {
 export async function getChannelStatus(): Promise<ChannelStatusResponse> {
   const response = await api.get('/api/channel-monitor/status')
   return parseApiData(response.data, channelStatusResponseSchema)
+}
+
+export async function getUserGroupStatus() {
+  const response = await api.get('/api/user/self/groups/status', {
+    timeout: 10_000,
+    skipBusinessError: true,
+    skipErrorHandler: true,
+  })
+  return parseApiData(response.data, userGroupStatusSchema)
 }
 
 export async function getChannelStatusDetail(

@@ -81,6 +81,27 @@ function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
             },
           },
         }
+      case '/api/user/self/groups/status':
+        return {
+          data: {
+            success: true,
+            data: {
+              window_start: 1786838400,
+              bucket_seconds: 300,
+              items: [
+                {
+                  group: 'vip',
+                  status: 'operational',
+                  success_rate: 99.4,
+                  display_first_token_ms: 610,
+                  cache_enabled: true,
+                  cache_display_rate: 92.6,
+                  timeline: [],
+                },
+              ],
+            },
+          },
+        }
       case '/api/token/auto-groups':
         return {
           data: {
@@ -202,15 +223,10 @@ function changeInput(input: HTMLInputElement, value: string): void {
 
 function selectComboboxOption(
   trigger: HTMLButtonElement,
-  optionDescription: string
+  groupName: string
 ): void {
   fireEvent.click(trigger)
-  const option = [
-    ...document.querySelectorAll<HTMLElement>('[data-slot="command-item"]'),
-  ].find((candidate) => candidate.textContent?.includes(optionDescription))
-  if (!option) {
-    throw new Error(`Expected option containing "${optionDescription}"`)
-  }
+  const option = within(screen.getByRole('listbox')).getByText(groupName)
   fireEvent.click(option)
 }
 
@@ -240,24 +256,24 @@ describe('API keys mutate drawer Auto group integration', () => {
     installApiFixtures(createdPayloads)
     await renderCreateDrawer()
     const trigger = getControlByLabel('Group')
-    selectComboboxOption(trigger, 'Standard access')
+    selectComboboxOption(trigger, 'default')
     expect(within(trigger).queryByText('partners group rate')).toBeNull()
     fireEvent.click(trigger)
     fireEvent.click(
       screen.getByRole('radio', { name: 'Chinese models and others' })
     )
-    expect(
-      screen.queryByRole('option', { name: /Automatic routing/ })
-    ).toBeNull()
+    expect(screen.queryByRole('option', { name: /^auto/ })).toBeNull()
     expect(createdPayloads).toHaveLength(0)
-    const recommended = screen.getByRole('option', { name: /Priority access/ })
+    const recommended = screen.getByRole('option', { name: /^vip/ })
+    expect(recommended).not.toHaveTextContent('Priority access')
+    expect(await within(recommended).findByText('99.4%')).toBeVisible()
     await waitFor(() =>
       expect(within(recommended).getByText('Recommended')).toBeVisible()
     )
     expect(
-      within(
-        screen.getByRole('option', { name: /Standard access/ })
-      ).queryByText('Recommended')
+      within(screen.getByRole('option', { name: /^default/ })).queryByText(
+        'Recommended'
+      )
     ).toBeNull()
     fireEvent.click(recommended)
     expect(within(trigger).getByText('Recommended')).toBeVisible()
@@ -315,7 +331,7 @@ describe('API keys mutate drawer Auto group integration', () => {
     if (!addGroupTrigger) {
       throw new Error('Expected Auto group order combobox')
     }
-    selectComboboxOption(addGroupTrigger, 'Priority access')
+    selectComboboxOption(addGroupTrigger, 'vip')
 
     expect(
       document.querySelector('button[aria-label="Remove vip"]')
@@ -326,9 +342,9 @@ describe('API keys mutate drawer Auto group integration', () => {
     expect(findButton('Restore global Auto', true).disabled).toBe(false)
 
     const groupTrigger = getControlByLabel('Group')
-    selectComboboxOption(groupTrigger, 'Standard access')
+    selectComboboxOption(groupTrigger, 'default')
     expect(document.querySelector('button[aria-label="Remove vip"]')).toBe(null)
-    selectComboboxOption(groupTrigger, 'Automatic routing')
+    selectComboboxOption(groupTrigger, 'auto')
 
     expect(
       document.querySelector('button[aria-label="Remove vip"]')

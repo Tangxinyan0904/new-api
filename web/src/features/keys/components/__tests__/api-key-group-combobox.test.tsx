@@ -16,15 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   fireEvent,
-  render,
+  render as renderComponent,
   screen,
   waitFor,
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, test, vi } from 'vitest'
+import type { ReactElement } from 'react'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 let shouldReduceMotion = false
 const reducedMotionMediaQuery = window.matchMedia('(prefers-reduced-motion)')
@@ -46,6 +48,8 @@ const { useState } = await import('react')
 const { createInstance } = await import('i18next')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
 const { ApiKeyGroupCombobox } = await import('../api-key-group-combobox')
+const { api } = await import('@/lib/api')
+const { useAuthStore } = await import('@/stores/auth-store')
 
 const i18n = createInstance()
 await i18n.use(initReactI18next).init({
@@ -73,6 +77,20 @@ const options = [
   { value: 'default', label: 'default', desc: 'User group', ratio: 1 },
   { value: 'vip', label: 'vip', desc: 'Priority group', ratio: 3 },
 ]
+
+function render(element: ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { gcTime: Infinity } },
+  })
+  return renderComponent(
+    <QueryClientProvider client={client}>{element}</QueryClientProvider>
+  )
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  useAuthStore.getState().auth.setUser(null)
+})
 
 function Harness(props: { initialValue: string; compact?: boolean }) {
   const [value, setValue] = useState(props.initialValue)
@@ -103,6 +121,158 @@ function getCommandItem(label: string): HTMLElement {
   }
   return item
 }
+
+test('fetches once on opening and matches the displayed statistics to routing names across both pickers', async () => {
+  const user = userEvent.setup()
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 12, group: 'partners', username: 'member', role: 1 })
+  const readings = {
+    group: 'vip',
+    status: 'degraded',
+    success_rate: 86.47,
+    display_first_token_ms: 420,
+    cache_enabled: true,
+    cache_display_rate: 94.6,
+    timeline: [null, 0, 50, 75, 90, 100, 100, 90, 95, 100, 100, 100],
+  }
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        window_start: 1786838400,
+        bucket_seconds: 300,
+        items: [
+          readings,
+          {
+            ...readings,
+            group: 'default',
+            status: 'unknown',
+            success_rate: null,
+            cache_display_rate: null,
+            display_first_token_ms: null,
+            timeline: [],
+          },
+          { ...readings, group: 'auto', status: 'failed', success_rate: 0 },
+        ],
+      },
+    },
+  })
+  render(
+    <>
+      <Harness initialValue='vip' compact />
+      <Harness initialValue='default' />
+    </>
+  )
+  const [compact, drawer] = screen.getAllByRole('combobox')
+  expect(get).not.toHaveBeenCalled()
+  await user.click(compact)
+  const row = within(
+    await screen.findByRole('option', { name: /vip.*Degraded/ })
+  )
+  expect(get.mock.calls.map(([url]) => url)).toEqual([
+    '/api/user/self/groups/status',
+  ])
+  expect(row.getByText('86.47%')).toBeVisible()
+  expect(row.getByText('0.42s')).toBeVisible()
+  expect(row.getByText('94.6%')).toBeVisible()
+  expect(row.getByText('3x')).toBeVisible()
+  expect(
+    row.getByRole('img', { name: 'Success rate in the last hour' }).children
+  ).toHaveLength(12)
+  expect(row.getByTitle(/· 0%$/)).toBeInTheDocument()
+  expect(screen.getByRole('option', { name: /default/ })).toHaveTextContent(
+    'No calls'
+  )
+  expect(screen.getByRole('option', { name: /^auto/ })).not.toHaveTextContent(
+    /Success rate|Failed|No calls/
+  )
+  expect(screen.getByRole('listbox')).not.toHaveTextContent(
+    /Priority group|User group|Global automatic routing/
+  )
+  await user.keyboard('{Escape}')
+  await user.click(drawer)
+  expect(await screen.findByText('86.47%')).toBeVisible()
+  expect(get).toHaveBeenCalledTimes(1)
+  await user.type(screen.getByPlaceholderText('Search...'), 'priority')
+  expect(screen.getAllByRole('option')).toHaveLength(1)
+  await user.keyboard('{Enter}')
+  expect(drawer).toHaveTextContent('vip')
+  expect(drawer).not.toHaveTextContent('Priority group')
+})
+
+test('distinguishes zero, unavailable samples and disabled statistics without showing unmonitored groups as idle', async () => {
+  const user = userEvent.setup()
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 12, group: 'partners', username: 'member', role: 1 })
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        window_start: 1786838400,
+        bucket_seconds: 300,
+        items: [
+          {
+            group: 'vip',
+            status: 'operational',
+            success_rate: 100,
+            display_first_token_ms: 0,
+            cache_enabled: true,
+            cache_display_rate: 0,
+            timeline: [],
+          },
+          {
+            group: 'default',
+            status: 'failed',
+            success_rate: 0,
+            display_first_token_ms: null,
+            cache_enabled: false,
+            cache_display_rate: null,
+            timeline: [],
+          },
+        ],
+      },
+    },
+  })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <ApiKeyGroupCombobox
+        value='unmonitored'
+        options={[...options, { value: 'unmonitored', label: 'Unpublished' }]}
+        onValueChange={vi.fn()}
+      />
+    </I18nextProvider>
+  )
+  await user.click(getTrigger())
+  const vip = within(
+    await screen.findByRole('option', { name: /vip.*Operational/ })
+  )
+  expect(vip.getByText('0s')).toBeVisible()
+  expect(vip.getByText('0%')).toBeVisible()
+  const failed = within(screen.getByRole('option', { name: /default.*Failed/ }))
+  expect(failed.getByText('0%')).toBeVisible()
+  expect(failed.getByText('—')).toBeVisible()
+  expect(failed.queryByText('Cache')).toBeNull()
+  expect(
+    screen.getByRole('option', { name: /Unpublished/ })
+  ).not.toHaveTextContent(/No calls|Success rate/)
+})
+
+test('keeps search and selection available after a status request fails', async () => {
+  const user = userEvent.setup()
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 15, group: 'other', username: 'member', role: 1 })
+  const get = vi.spyOn(api, 'get').mockRejectedValue(new Error('Offline'))
+  render(<Harness initialValue='default' />)
+  const trigger = getTrigger()
+  await user.click(trigger)
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+  await user.click(screen.getByRole('option', { name: /vip/ }))
+  expect(trigger).toHaveTextContent('vip')
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+})
 
 test('pins Auto and shows matching families in price order while keyboard search still selects the real group', async () => {
   const user = userEvent.setup()
@@ -210,6 +380,10 @@ test('selecting a category replaces the previous one and combines with search an
   await user.click(gpt)
   expect(gpt).toBeChecked()
   expect(screen.getByRole('option', { name: /Coding route/ })).toBeVisible()
+  await user.keyboard('{ArrowRight}{Enter}')
+  expect(screen.getByRole('radio', { name: 'Claude' })).toBeChecked()
+  expect(screen.getByRole('option', { name: /Writing route/ })).toBeVisible()
+  expect(onSelect).not.toHaveBeenCalled()
   await user.click(gemini)
   expect(gpt).not.toBeChecked()
   expect(gemini).toBeChecked()
@@ -275,7 +449,7 @@ describe('API key group combobox Auto effect', () => {
     fireEvent.click(trigger)
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
 
-    const autoOption = getCommandItem('Global automatic routing')
+    const autoOption = getCommandItem('auto')
     expect(autoOption).toHaveAttribute('data-auto-group-effect', 'option')
     expect(autoOption).toHaveAttribute('aria-selected', 'true')
     expect(autoOption).not.toHaveClass('bg-linear-to-r')
@@ -292,7 +466,7 @@ describe('API key group combobox Auto effect', () => {
       optionRatio?.querySelector('[data-auto-group-flow-border]')
     ).toHaveClass('auto-group-flow-border-subtle')
 
-    const defaultOption = getCommandItem('User group')
+    const defaultOption = getCommandItem('default')
     expect(defaultOption).not.toHaveAttribute('data-auto-group-effect')
     expect(defaultOption.querySelector('[data-auto-group-flow-border]')).toBe(
       null
@@ -328,11 +502,9 @@ describe('API key group combobox Auto effect', () => {
       ...document.querySelectorAll<HTMLElement>('[data-slot="command-item"]'),
     ]
     expect(
-      visibleOptions.some((option) =>
-        option.textContent?.includes('Global automatic routing')
-      )
+      visibleOptions.some((option) => option.textContent?.includes('auto'))
     ).toBe(false)
-    const vipOption = getCommandItem('Priority group')
+    const vipOption = getCommandItem('vip')
     fireEvent.click(vipOption)
 
     expect(within(container).getByTestId('selected-group')).toHaveTextContent(
@@ -353,7 +525,7 @@ describe('API key group combobox Auto effect', () => {
     expect(within(trigger).getByText('Auto')).toBeInTheDocument()
 
     fireEvent.click(trigger)
-    const autoOption = getCommandItem('Global automatic routing')
+    const autoOption = getCommandItem('auto')
     expect(autoOption).toHaveAttribute('data-auto-group-effect', 'option')
     expect(autoOption.querySelector('[data-auto-group-flow-border]')).toBe(null)
     expect(within(autoOption).getByText('Auto')).toBeInTheDocument()

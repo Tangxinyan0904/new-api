@@ -16,33 +16,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, ChevronsUpDown } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { ChevronsUpDown } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  GroupCategoryFilter,
-  type GroupCategoryFilterValue,
-} from '@/components/group-category-filter'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command'
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { useMediaQuery } from '@/hooks'
-import { categorizeApiKeyGroups } from '@/lib/group-pricing'
 import { cn } from '@/lib/utils'
 
+import { ApiKeyGroupMenu } from './api-key-group-menu'
 import {
   AUTO_GROUP_FRAME_CLASS_NAME,
   AutoGroupFlowBorder,
@@ -77,62 +65,24 @@ export function ApiKeyGroupCombobox({
 }: ApiKeyGroupComboboxProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const [searchValue, setSearchValue] = useState('')
-  const [categoryFilter, setCategoryFilter] =
-    useState<GroupCategoryFilterValue>('All')
   const searchInput = useRef<HTMLInputElement>(null)
   const shouldReduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const selectedOption = options.find((option) => option.value === value)
   const isAutoSelected = selectedOption?.value === 'auto'
 
-  const matchingGroups = useMemo(() => {
-    const search = searchValue.trim().toLowerCase()
-    const filtered = search
-      ? options.filter((option) => {
-          const ratioText = String(option.ratio ?? '').toLowerCase()
-          return (
-            option.value.toLowerCase().includes(search) ||
-            option.label.toLowerCase().includes(search) ||
-            option.desc?.toLowerCase().includes(search) ||
-            ratioText.includes(search)
-          )
-        })
-      : options
-    const auto = filtered.find((option) => option.value === 'auto')
-    const categories = categorizeApiKeyGroups(
-      filtered.filter((option) => option.value !== 'auto'),
-      (option) => option.value,
-      (option) => option.ratio
-    )
-    return auto ? [{ label: null, items: [auto] }, ...categories] : categories
-  }, [options, searchValue])
-  const visibleGroups =
-    categoryFilter === 'All'
-      ? matchingGroups
-      : matchingGroups.filter((group) => group.label === categoryFilter)
-
-  const handleSelect = (selectedValue: string) => {
-    onValueChange(selectedValue)
-    setOpen(false)
-  }
-
   return (
-    <Popover
-      open={open}
-      onOpenChange={(nextOpen) => {
-        if (nextOpen) {
-          setSearchValue('')
-          setCategoryFilter('All')
-        }
-        setOpen(nextOpen)
-      }}
-    >
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
           <Button
             type='button'
             variant={compact ? 'apiKeyAction' : 'outline'}
             role='combobox'
+            aria-label={
+              selectedOption
+                ? `${t('Group')} ${selectedOption.label}`
+                : placeholder || t('Select a group')
+            }
             aria-expanded={open}
             data-auto-group-effect={isAutoSelected ? 'trigger' : undefined}
             disabled={disabled}
@@ -140,7 +90,7 @@ export function ApiKeyGroupCombobox({
               'active:bg-background data-popup-open:border-ring data-popup-open:bg-background data-popup-open:ring-ring/20 relative w-full justify-between gap-2 text-start shadow-none transition-[background-color,border-color,box-shadow] duration-150 data-popup-open:ring-[3px]',
               compact
                 ? 'h-auto min-h-8 px-3 py-1 text-xs'
-                : 'border-input bg-muted/40 hover:bg-muted/55 hover:text-foreground h-auto min-h-14 rounded-lg px-3 py-2 sm:min-h-20 sm:gap-3 sm:px-4 sm:py-3',
+                : 'border-input bg-muted/40 hover:bg-muted/55 hover:text-foreground h-auto min-h-14 rounded-lg px-3 py-2 sm:gap-3 sm:px-4 sm:py-3',
               isAutoSelected &&
                 cn(
                   AUTO_GROUP_FRAME_CLASS_NAME,
@@ -171,11 +121,6 @@ export function ApiKeyGroupCombobox({
                 </Badge>
               )}
             </span>
-            {!compact && selectedOption?.desc && (
-              <span className='text-muted-foreground block text-[11px] break-words whitespace-normal sm:text-xs'>
-                {selectedOption.desc}
-              </span>
-            )}
           </span>
           <span className='max-w-full min-w-0'>
             <GroupRatioBadge
@@ -192,11 +137,9 @@ export function ApiKeyGroupCombobox({
         />
       </PopoverTrigger>
       <PopoverContent
-        className={cn(
-          'data-closed:zoom-out-100 data-open:zoom-in-100 data-[side=bottom]:slide-in-from-top-0 data-[side=left]:slide-in-from-right-0 data-[side=right]:slide-in-from-left-0 data-[side=top]:slide-in-from-bottom-0 w-[var(--anchor-width)] overflow-hidden rounded-xl p-0 shadow-lg data-closed:duration-75 data-open:duration-100',
-          '@container max-h-[var(--available-height)] max-w-[var(--available-width)] gap-0',
-          compact && 'min-w-[min(20rem,var(--available-width))]'
-        )}
+        className='api-key-group-picker data-closed:zoom-out-100 data-open:zoom-in-100 data-[side=bottom]:slide-in-from-top-0 data-[side=top]:slide-in-from-bottom-0 @container max-h-[var(--available-height)] gap-0 overflow-hidden p-1 data-closed:duration-75 data-open:duration-100'
+        sideOffset={7}
+        collisionPadding={10}
         initialFocus={(interaction) =>
           interaction === 'touch' ? true : searchInput.current
         }
@@ -204,87 +147,16 @@ export function ApiKeyGroupCombobox({
         onTouchMove={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <GroupCategoryFilter
-          value={categoryFilter}
-          onChange={setCategoryFilter}
+        <ApiKeyGroupMenu
+          options={options}
+          value={value}
+          searchInput={searchInput}
+          shouldReduceMotion={shouldReduceMotion}
+          onSelect={(group) => {
+            onValueChange(group)
+            setOpen(false)
+          }}
         />
-        <Command shouldFilter={false} className='min-h-0'>
-          <CommandInput
-            ref={searchInput}
-            placeholder={t('Search...')}
-            value={searchValue}
-            onValueChange={setSearchValue}
-          />
-          <CommandList className='max-h-[min(360px,calc(var(--available-height)-3rem))]'>
-            <CommandEmpty>{t('No group found.')}</CommandEmpty>
-            {visibleGroups.map((group) => (
-              <CommandGroup
-                key={group.label ?? 'auto'}
-                heading={group.label ? t(group.label) : undefined}
-              >
-                {group.items.map((option) => {
-                  const isAutoOption = option.value === 'auto'
-
-                  return (
-                    <CommandItem
-                      key={option.value}
-                      value={option.value}
-                      data-auto-group-effect={
-                        isAutoOption ? 'option' : undefined
-                      }
-                      onSelect={() => handleSelect(option.value)}
-                      className={cn(
-                        'data-[selected=true]:bg-muted flex-wrap items-start gap-2 rounded-lg px-3 py-3 transition-colors sm:gap-3',
-                        isAutoOption &&
-                          cn(
-                            AUTO_GROUP_FRAME_CLASS_NAME,
-                            'border-primary/35 data-[selected=true]:border-primary/55'
-                          )
-                      )}
-                    >
-                      {isAutoOption && (
-                        <AutoGroupFlowBorder
-                          shouldReduceMotion={shouldReduceMotion}
-                        />
-                      )}
-                      <Check
-                        aria-hidden='true'
-                        className={cn(
-                          'mt-0.5 size-4',
-                          value === option.value ? 'opacity-100' : 'opacity-0'
-                        )}
-                      />
-                      <span className='min-w-0 flex-1 basis-20'>
-                        <span className='block font-medium break-words whitespace-normal'>
-                          {option.label}
-                          {option.recommended && (
-                            <Badge
-                              variant='secondary'
-                              className='ms-1 align-middle text-[10px]'
-                            >
-                              {t('Recommended')}
-                            </Badge>
-                          )}
-                        </span>
-                        {option.desc && (
-                          <span className='text-muted-foreground block text-xs break-words whitespace-normal'>
-                            {option.desc}
-                          </span>
-                        )}
-                      </span>
-                      <GroupRatioBadge
-                        ratio={option.ratio}
-                        originalRatio={option.originalRatio}
-                        isAuto={isAutoOption}
-                        shouldReduceMotion={shouldReduceMotion}
-                      />
-                    </CommandItem>
-                  )
-                })}
-              </CommandGroup>
-            ))}
-          </CommandList>
-        </Command>
       </PopoverContent>
     </Popover>
   )

@@ -221,6 +221,63 @@ func (item *channelStatusItem) setPrice(group string, ratios, originals map[stri
 	}
 }
 
+// GetUserGroupStatus matches public monitors to the caller's selectable groups
+// by routing name. Aliases need not be unique. Auto routes to other groups.
+func GetUserGroupStatus(c *gin.Context) {
+	monitors, err := model.ListChannelStatusMonitors(false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	ratios, _ := channelStatusPrices(c, false)
+	monitors = slices.DeleteFunc(monitors, func(m model.ChannelStatusMonitor) bool {
+		_, selectable := ratios[m.Group]
+		return !selectable || m.Group == "" || m.Group == "auto"
+	})
+
+	// Keep the picker payload independent of the full monitor and its raw metrics.
+	type groupStatus struct {
+		Group               string     `json:"group"`
+		Status              string     `json:"status"`
+		SuccessRate         *float64   `json:"success_rate"`
+		DisplayFirstTokenMs *float64   `json:"display_first_token_ms"`
+		CacheEnabled        bool       `json:"cache_enabled"`
+		CacheDisplayRate    *float64   `json:"cache_display_rate"`
+		Timeline            []*float64 `json:"timeline"`
+	}
+	items := make([]groupStatus, 0, len(monitors))
+	var windowStart int64
+	if len(monitors) > 0 {
+		snapshot, err := service.GetChannelStatusSnapshot()
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		windowStart = snapshot.WindowStart
+		for _, monitor := range monitors {
+			item := channelStatusItemOf(monitor, snapshot, false)
+			rates := make([]*float64, len(item.Timeline))
+			for i, point := range item.Timeline {
+				rates[i] = point.SuccessRate
+			}
+			items = append(items, groupStatus{
+				Group:               monitor.Group,
+				Status:              item.Status,
+				SuccessRate:         item.SuccessRate,
+				DisplayFirstTokenMs: item.DisplayFirstTokenMs,
+				CacheEnabled:        item.CacheEnabled,
+				CacheDisplayRate:    item.CacheDisplayRate,
+				Timeline:            rates,
+			})
+		}
+	}
+	common.ApiSuccess(c, gin.H{
+		"window_start":   windowStart,
+		"bucket_seconds": service.ChannelStatusBucketSeconds,
+		"items":          items,
+	})
+}
+
 // GetChannelStatusDetail returns one monitor with its models, busiest first.
 func GetChannelStatusDetail(c *gin.Context) {
 	id, ok := channelStatusMonitorIdParam(c)
