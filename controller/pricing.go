@@ -45,10 +45,30 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 }
 
 func GetPricing(c *gin.Context) {
+	notice := c.Query("view") == "changes"
+	if notice && c.GetInt("id") <= 0 {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
 	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	usableGroup := service.GetUserUsableGroups(userGroup)
-	pricing := filterPricingByUsableGroups(model.GetPricing(), usableGroup)
 	groupRatio, originalGroupRatio := ratio_setting.GetVisibleGroupRatios(userGroup, usableGroup)
+	if notice {
+		// Auto delegates to real groups. Only groups with a selectable price
+		// can be compared across visits, including a zero personal multiplier.
+		delete(groupRatio, "auto")
+		delete(groupRatio, "")
+		for group := range usableGroup {
+			if _, ok := groupRatio[group]; !ok {
+				delete(usableGroup, group)
+			}
+		}
+	}
+	pricing := filterPricingByUsableGroups(model.GetPricing(), usableGroup)
+	if notice {
+		servePriceNotice(c, pricing, groupRatio)
+		return
+	}
 
 	c.JSON(200, gin.H{
 		"success":              true,
@@ -62,6 +82,42 @@ func GetPricing(c *gin.Context) {
 		"model_order":          service.BuildModelSquareOrder(pricing),
 		"pricing_version":      "a42d372ccf0b5dd13ecf71203521f9d2",
 	})
+}
+
+// The returning visitor needs rates, not catalog metadata or usage rankings.
+// Only edit the viewer-specific copies made by filterPricingByUsableGroups.
+func servePriceNotice(c *gin.Context, pricing []model.Pricing, ratios map[string]float64) {
+	for i := range pricing {
+		p := &pricing[i]
+		p.Description, p.Icon, p.Tags, p.OwnerBy, p.PricingVersion = "", "", "", "", ""
+		p.VendorID = 0
+		p.SupportedEndpointTypes = nil
+		p.BillingUsageExamples = nil
+		p.BillingPluginVariants = slices.Clone(p.BillingPluginVariants)
+		for j := range p.BillingPluginVariants {
+			p.BillingPluginVariants[j].Icon = ""
+			p.BillingPluginVariants[j].BillingUsageExamples = nil
+		}
+		slices.Sort(p.EnableGroup)
+	}
+	slices.SortFunc(pricing, func(a, b model.Pricing) int { return strings.Compare(a.ModelName, b.ModelName) })
+	body, err := common.Marshal(gin.H{
+		"success":     true,
+		"viewer_id":   c.GetInt("id"),
+		"group_ratio": ratios,
+		"data":        pricing,
+	})
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	etag := common.ETagFor("price-notice:v1", string(body))
+	c.Header("ETag", etag)
+	if common.ETagMatches(c.GetHeader("If-None-Match"), etag) {
+		c.Status(http.StatusNotModified)
+		return
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", body)
 }
 
 func GetImageStudioPrice(c *gin.Context) {

@@ -290,6 +290,25 @@ export function getDynamicPriceEntries(
   tier: DynamicPricingTier | null,
   options: DynamicPriceOptions
 ): DynamicPriceEntry[] {
+  return getDynamicPriceTerms(tier, options).map((entry) => ({
+    ...entry,
+    formatted: entry.variable
+      ? formatDynamicUnitPrice(entry.value, options)
+      : formatTaskUsageUnitPrice(entry.value, options),
+  }))
+}
+
+type DynamicPriceTerm = Omit<DynamicPriceEntry, 'formatted'>
+
+// Comparing a catalog needs the same unit prices as the model square, but
+// currency formatting is only needed for the few amounts shown on screen.
+export function getDynamicPriceTerms(
+  tier: DynamicPricingTier | null,
+  options: Pick<
+    DynamicPriceOptions,
+    'usageSchema' | 'cachePricingMode' | 'modelName'
+  >
+): DynamicPriceTerm[] {
   if (!tier) return []
   if (
     !isTaskPricingTier(tier) &&
@@ -304,14 +323,13 @@ export function getDynamicPriceEntries(
         shortLabel: tier.imageCount ? 'Per image' : 'Per-call',
         labelKind: 'i18n',
         value: tier.fixedPrice,
-        formatted: formatTaskUsageUnitPrice(tier.fixedPrice, options),
         unit: tier.imageCount ? 'image' : 'request',
       },
     ]
   }
 
   if (isTaskPricingTier(tier) && options.usageSchema) {
-    const usageEntries: DynamicPriceEntry[] = getTaskNumberFields(
+    const usageEntries: DynamicPriceTerm[] = getTaskNumberFields(
       options.usageSchema
     ).flatMap(([field, definition]) => {
       const value = Number(tier.unitPrices[field])
@@ -324,11 +342,10 @@ export function getDynamicPriceEntries(
           shortLabel: field,
           labelKind: 'schema',
           value,
-          formatted: formatTaskUsageUnitPrice(value, options),
           unit: definition.unit,
           unitLabel: definition.unitLabel,
           description: definition.description,
-        } satisfies DynamicPriceEntry,
+        } satisfies DynamicPriceTerm,
       ]
     })
     if (tier.constant > 0) {
@@ -339,7 +356,6 @@ export function getDynamicPriceEntries(
         shortLabel: 'Additional charge',
         labelKind: 'i18n',
         value: tier.constant,
-        formatted: formatTaskUsageUnitPrice(tier.constant, options),
         unit: 'request',
       })
     }
@@ -373,7 +389,6 @@ export function getDynamicPriceEntries(
         shortLabel,
         labelKind: 'i18n' as const,
         value,
-        formatted: formatDynamicUnitPrice(value, options),
         unit: 'token' as const,
         variable,
       },
