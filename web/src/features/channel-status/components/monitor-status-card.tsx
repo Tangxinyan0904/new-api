@@ -33,7 +33,7 @@ import {
 import { formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { rateBarClass, rateColorStyle } from '../lib/rate-color'
+import { formatStatusTimeRange } from '../lib/status-format'
 import type {
   ChannelStatus,
   ChannelStatusItem,
@@ -41,7 +41,7 @@ import type {
 } from '../types'
 import { MonitorBrand } from './monitor-brand'
 import { MonitorRates } from './monitor-rates'
-import { ChannelStatusIndicator } from './status-summary'
+import { ChannelStatusIndicator, StatusTimelineBar } from './status-summary'
 
 function useStatusLabel() {
   const { t } = useTranslation()
@@ -59,9 +59,7 @@ function TimelinePoint(props: {
 }) {
   const { t } = useTranslation()
   const statusLabel = useStatusLabel()
-  const range = `${dayjs.unix(props.point.start_at).format('HH:mm')}–${dayjs
-    .unix(props.point.start_at + props.bucketSeconds)
-    .format('HH:mm')}`
+  const range = formatStatusTimeRange(props.point.start_at, props.bucketSeconds)
   const rate = props.point.success_rate
   const percentage = rate === null ? '' : ` · ${formatPercent(rate)}`
   const label = `${range} ${statusLabel(props.point.status)}${percentage} · ${t(
@@ -72,19 +70,7 @@ function TimelinePoint(props: {
     }
   )}`
   return (
-    <span
-      data-slot='timeline-point'
-      data-status={props.point.status}
-      className={cn(
-        'h-2.5 min-w-0 flex-1 rounded-[3px] transition-transform hover:scale-y-125',
-        rate === null
-          ? 'bg-slate-200 dark:bg-slate-700'
-          : cn('bg-current', rateBarClass)
-      )}
-      style={rateColorStyle(rate)}
-      title={label}
-      aria-label={label}
-    />
+    <StatusTimelineBar rate={rate} status={props.point.status} label={label} />
   )
 }
 

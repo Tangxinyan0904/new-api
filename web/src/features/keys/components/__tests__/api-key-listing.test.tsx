@@ -364,6 +364,24 @@ async function renderKeysPage(
   return { post, put }
 }
 
+it('keeps the open group picker and its search when the key table refreshes', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  try {
+    const user = userEvent.setup()
+    const { put } = await renderKeysPage()
+    await user.click(await screen.findByRole('combobox', { name: /default/ }))
+    await user.type(screen.getByPlaceholderText('Search...'), 'def')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000)
+    })
+    expect(screen.getByPlaceholderText('Search...')).toHaveValue('def')
+    expect(screen.getByRole('option', { name: /default/ })).toBeVisible()
+    expect(put).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it.each(['', 'Read this announcement'])(
   'opens the client setup guide from the toolbar even when the notice is empty (%s)',
   async (notice) => {

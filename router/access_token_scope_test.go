@@ -16,6 +16,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -187,6 +189,112 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 		assert.Equal(t, "scope", rule.Kind(), key)
 		assert.Equal(t, service.AccessTokenScopeOf(permission), rule.Scope(), key)
 	}
+}
+
+func TestGroupPickerStatusUsesOnlySelectablePublicGroupsAndDisplayedMetrics(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.UserAccessToken{}, &model.AuditLog{}, &model.UserSession{}, &model.ChannelStatusMonitor{}, &model.Log{}))
+	service.InvalidateChannelStatusSnapshot()
+	usable, ratios := setting.UserUsableGroups2JSONString(), ratio_setting.GroupRatio2JSONString()
+	special := ratio_setting.GetGroupRatioSetting().GroupSpecialUsableGroup
+	original := special.ReadAll()
+	t.Cleanup(func() {
+		service.InvalidateChannelStatusSnapshot()
+		special.Clear()
+		special.AddAll(original)
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(usable))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(ratios))
+	})
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"auto":"","idle":"","hidden":"","removed":"","unpriced":""}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"auto":1,"idle":1,"hidden":1,"removed":1,"codex-pro":0.13}`))
+	special.Set("partner", map[string]string{"-:removed": "", "+:codex-pro": "Coding"})
+	for _, name := range []string{"codex-pro", "idle", "hidden", "removed", "unpriced", "auto"} {
+		require.NoError(t, model.SaveChannelStatusMonitor(&model.ChannelStatusMonitor{
+			Group: name, PublicName: "Shared alias", PublicEnabled: name != "hidden",
+			CacheHitThreshold: 1, CacheCompensation: 5, CacheDisplayCap: new(87.5),
+			FirstTokenCompensationMs: 450, FirstTokenFloorMs: 900,
+		}))
+	}
+	now := common.GetTimestamp()
+	require.NoError(t, model.LOG_DB.Create(&[]model.Log{
+		{Group: "codex-pro", ModelName: "gpt-test", Type: model.LogTypeConsume, CreatedAt: now - 20, IsStream: true, PromptTokens: 1000, Other: `{"frt":1250,"cache_tokens":850}`},
+		{Group: "codex-pro", ModelName: "gpt-test", Type: model.LogTypeError, CreatedAt: now - 10, Other: `{"status_code":503}`},
+	}).Error)
+	engine := gin.New()
+	SetApiRouter(engine)
+	user := model.User{Username: "picker-user", AffCode: "picker", Role: common.RoleCommonUser, AuthVersion: 1, Status: common.UserStatusEnabled, Group: "partner"}
+	require.NoError(t, model.DB.Create(&user).Error)
+	session, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "picker-test")
+	require.NoError(t, err)
+	send := func(key string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/user/self/groups/status?user_group=removed&group=hidden", nil)
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		return rec
+	}
+	require.Equal(t, http.StatusUnauthorized, send("").Code)
+	for _, tc := range []struct {
+		scope string
+		want  int
+	}{{"wallet:read", http.StatusForbidden}, {"profile:read", http.StatusOK}} {
+		suffix, err := common.GenerateRandomCharsKey(43)
+		require.NoError(t, err)
+		raw := model.AccessTokenPrefix + suffix
+		token := model.UserAccessToken{Name: tc.scope, TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+		require.NoError(t, token.SetScopes([]string{tc.scope}))
+		require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
+		assert.Equal(t, tc.want, send(raw).Code)
+	}
+	rec := send(session.AccessToken)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Header().Get("Cache-Control"), "no-store")
+	var result struct {
+		Success bool
+		Data    struct {
+			BucketSeconds int `json:"bucket_seconds"`
+			Items         []struct {
+				Group       string
+				Status      string
+				SuccessRate *float64 `json:"success_rate"`
+				First       *float64 `json:"display_first_token_ms"`
+				Cache       *float64 `json:"cache_display_rate"`
+				Timeline    []*float64
+			}
+		}
+	}
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+	require.True(t, result.Success, rec.Body.String())
+	require.Equal(t, 300, result.Data.BucketSeconds)
+	require.Len(t, result.Data.Items, 2)
+	active, idle := result.Data.Items[0], result.Data.Items[1]
+	assert.Equal(t, "codex-pro", active.Group)
+	assert.Equal(t, service.ChannelStatusDegraded, active.Status)
+	assert.Equal(t, new(50.0), active.SuccessRate)
+	assert.Equal(t, new(87.5), active.Cache)
+	assert.Equal(t, new(900.0), active.First)
+	require.Len(t, active.Timeline, 12)
+	assert.Nil(t, active.Timeline[0])
+	assert.Equal(t, new(50.0), active.Timeline[11])
+	assert.Equal(t, "idle", idle.Group)
+	assert.Equal(t, service.ChannelStatusUnknown, idle.Status)
+	assert.Nil(t, idle.SuccessRate)
+	assert.Nil(t, idle.First)
+	assert.Nil(t, idle.Cache)
+	for _, field := range []string{"Shared alias", "gpt-test", "cache_hit_rate", "cache_read_tokens", "cache_input_tokens", "average_first_token_ms", "compensation", "display_cap", "first_token_floor"} {
+		assert.NotContains(t, rec.Body.String(), field)
+	}
+
+	// A warm snapshot must not retain access when available groups change.
+	special.Set("partner", map[string]string{"-:removed": "", "-:idle": ""})
+	rec = send(session.AccessToken)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+	require.True(t, result.Success)
+	assert.NotNil(t, result.Data.Items)
+	assert.Empty(t, result.Data.Items)
 }
 
 func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {

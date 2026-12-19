@@ -54,23 +54,20 @@ export function GroupCategoryFilter(props: {
       className={
         props.counts
           ? 'grid min-w-0 grid-cols-6 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:gap-2'
-          : 'grid min-w-0 shrink-0 grid-cols-2 gap-1.5 border-b p-2 @min-[32rem]:grid-cols-5'
+          : 'min-w-0 shrink-0 grid-cols-6 gap-1 border-b px-2.5 pb-2 @min-[408px]:grid-cols-[0.85fr_0.88fr_1.02fr_1.05fr_1.33fr] @min-[408px]:gap-1.5 @min-[408px]:px-3 @min-[408px]:pb-2.5'
       }
     >
       {categoryFilters.map((category) => (
         <Label
           key={category}
           className={cn(
-            'border-border hover:bg-accent has-data-checked:border-primary/50 has-data-checked:bg-primary/5 min-h-8 cursor-pointer gap-1.5 rounded-full border px-2 py-1 text-xs leading-tight',
-            !props.counts &&
-              category === 'All' &&
-              'col-span-2 @min-[32rem]:col-span-1',
-            props.counts &&
-              'relative col-span-2 min-w-0 justify-center text-slate-600 has-focus-visible:ring-2 has-focus-visible:ring-sky-500 has-data-checked:border-sky-300 has-data-checked:bg-sky-50 has-data-checked:text-sky-800 sm:px-3 sm:text-[13px] dark:text-slate-300 dark:has-data-checked:border-sky-600 dark:has-data-checked:bg-sky-900/40 dark:has-data-checked:text-sky-200',
-            props.counts &&
-              (category === 'Gemini' ||
-                category === 'Chinese models and others') &&
-              'col-span-3'
+            'border-border hover:bg-accent relative min-w-0 cursor-pointer justify-center gap-1.5 border py-1 text-xs leading-tight has-focus-visible:ring-2 has-focus-visible:ring-sky-500',
+            category === 'Gemini' || category === 'Chinese models and others'
+              ? 'col-span-3'
+              : 'col-span-2',
+            props.counts
+              ? 'min-h-8 rounded-full px-2 text-slate-600 has-data-checked:border-sky-300 has-data-checked:bg-sky-50 has-data-checked:text-sky-800 sm:px-3 sm:text-[13px] dark:text-slate-300 dark:has-data-checked:border-sky-600 dark:has-data-checked:bg-sky-900/40 dark:has-data-checked:text-sky-200'
+              : 'min-h-7 rounded-[11px] px-1 @min-[408px]:col-span-1 @min-[408px]:min-h-[31px]'
           )}
         >
           <span
@@ -79,21 +76,14 @@ export function GroupCategoryFilter(props: {
           >
             {categoryIcons[category]}
           </span>
-          <span
-            className={cn(
-              'min-w-0',
-              props.counts
-                ? 'text-center tabular-nums [overflow-wrap:anywhere]'
-                : 'flex-1'
-            )}
-          >
+          <span className='min-w-0 text-center [overflow-wrap:anywhere] tabular-nums'>
             {props.counts
               ? `${t(category)} ${formatNumber(props.counts.get(category) ?? 0)}`
               : t(category)}
           </span>
           <RadioGroupItem
             value={category}
-            className={props.counts ? 'sr-only absolute size-px' : undefined}
+            className='sr-only absolute size-px'
           />
         </Label>
       ))}

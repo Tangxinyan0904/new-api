@@ -16,7 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { fireEvent, render, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  fireEvent,
+  render as renderComponent,
+  within,
+} from '@testing-library/react'
+import type { ReactElement } from 'react'
 import { describe, expect, test } from 'vitest'
 
 const { useState } = await import('react')
@@ -63,6 +69,14 @@ const globalOptions = [
   { value: 'default', label: 'Default', desc: 'Standard access', ratio: 1 },
   { value: 'team', label: 'Team', desc: 'Shared access', ratio: 2 },
 ]
+
+function render(element: ReactElement) {
+  return renderComponent(
+    <QueryClientProvider client={new QueryClient()}>
+      {element}
+    </QueryClientProvider>
+  )
+}
 
 function Harness(props: { initialGroups?: string[] }) {
   const [groups, setGroups] = useState(

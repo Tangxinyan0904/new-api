@@ -108,6 +108,29 @@ export const channelStatusDetailSchema = z.object({
   models: z.array(channelModelStatusSchema),
 })
 
+// Only the display values are available to the key group picker.
+const groupStatusItemSchema = channelStatusItemSchema
+  .pick({
+    status: true,
+    success_rate: true,
+    display_first_token_ms: true,
+    cache_enabled: true,
+    cache_display_rate: true,
+  })
+  .extend({
+    group: z.string(),
+    timeline: z.array(z.number().min(0).max(100).nullable()),
+  })
+
+export const userGroupStatusSchema = channelStatusResponseSchema
+  .pick({
+    window_start: true,
+    bucket_seconds: true,
+  })
+  .extend({ items: z.array(groupStatusItemSchema) })
+
+export type GroupStatusItem = z.infer<typeof groupStatusItemSchema>
+
 export const publicChannelStatusMonitorSchema = z.object({
   id: z.number().int().positive(),
   public_name: z.string(),

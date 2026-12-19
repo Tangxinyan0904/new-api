@@ -1,0 +1,304 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+/* The dropdown is a portal shared by the key table, drawer and Auto editor. */
+.api-key-group-picker {
+  --picker-line: var(--journal-frame, var(--border));
+  --picker-ink: var(--journal-ink, var(--foreground));
+  --picker-rule: color-mix(in srgb, var(--picker-line) 38%, transparent);
+  --picker-blue: var(--journal-blue, #176fbc);
+  --picker-highlight: var(
+    --journal-blue-wash,
+    color-mix(in srgb, var(--primary) 6%, var(--background))
+  );
+  --picker-outline: var(
+    --journal-blue-line,
+    color-mix(in srgb, var(--primary) 48%, var(--border))
+  );
+  --picker-rose: var(--journal-rose, #a93a67);
+  --picker-rose-wash: var(--journal-rose-wash, #fce9f1);
+
+  width: max(32.5rem, var(--anchor-width));
+  max-width: min(var(--available-width), calc(100vw - 20px));
+  border: 1px solid var(--picker-line);
+  border-radius: 19px;
+  background: var(--journal-paper, var(--popover));
+  color: var(--picker-ink);
+  box-shadow:
+    0 13px 35px #341f431a,
+    0 3px 8px #3721320e,
+    inset 0 0 0 3px var(--background),
+    inset 0 0 0 4px var(--picker-rule);
+
+  .dark & {
+    --picker-blue: var(--journal-blue, #8fcbff);
+    --picker-highlight: var(--journal-blue-wash, #1e3550);
+    --picker-rose: var(--journal-rose, #ffc0d1);
+    --picker-rose-wash: var(--journal-rose-wash, #50243b);
+  }
+
+  .group-picker-toolbar::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 -40px;
+    z-index: -1;
+    background: var(--journal-landscape, none) right 52% / cover;
+    opacity: 0.135;
+    mask-image: linear-gradient(
+      160deg,
+      transparent 16%,
+      black 76%,
+      transparent 99%
+    );
+    pointer-events: none;
+  }
+  [data-slot='command-input-wrapper'] {
+    padding: 0;
+    flex: 1;
+    min-width: 0;
+    [data-slot='input-group'] {
+      background: color-mix(in srgb, var(--background) 86%, var(--muted));
+      border: 1px solid var(--border);
+      &:focus-within {
+        border-color: var(--picker-outline);
+      }
+    }
+  }
+  [data-slot='radio-group'] label {
+    color: var(--picker-ink);
+    background: var(--journal-glaze, var(--background));
+    &:hover {
+      border-color: var(--picker-outline);
+    }
+    &:has([aria-checked='true']) {
+      color: var(--journal-on-ribbon, var(--primary-foreground));
+      background: var(--journal-ribbon, var(--primary));
+      border-color: var(--journal-frame, transparent);
+      box-shadow:
+        inset 0 0 0 2px #ffffff14,
+        inset 0 0 0 3px #ffd7a441;
+    }
+  }
+  [cmdk-group-heading] {
+    color: var(--journal-gold, var(--muted-foreground));
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    &::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: linear-gradient(to right, var(--picker-line), transparent);
+    }
+  }
+
+  .group-picker-option {
+    display: grid;
+    grid-template-columns: 17px minmax(0, 1fr) max-content;
+    gap: 5px 8px;
+    margin-block: 1px;
+    padding: 11px 12px 11px 9px;
+    color: var(--picker-ink);
+    border: 1px solid transparent;
+    border-radius: 12px;
+    /* The shared command adds a trailing tick. Keep a single leading check. */
+    & > svg:last-child {
+      display: none;
+    }
+    &:not(
+        :last-child,
+        [data-current='true'],
+        [data-auto-group-effect],
+        :has(+ [data-current='true'])
+      )::after {
+      content: '';
+      position: absolute;
+      inset: auto 12px -2px 34px;
+      height: 1px;
+      background: var(--picker-rule);
+    }
+    &[data-auto-group-effect] {
+      padding: 9px;
+      margin: 3px 2px 6px;
+      border-color: var(--picker-outline);
+    }
+    &[data-current='true'] {
+      background: var(--picker-highlight);
+      border-color: var(--picker-outline);
+      [data-slot='badge'][data-variant='outline'] {
+        background: var(--background);
+      }
+    }
+    .group-picker-check {
+      color: var(--background);
+      background: var(--picker-blue);
+    }
+    [data-slot='status-badge'] {
+      height: 20px;
+      gap: 3px;
+      padding-inline: 7px;
+      font-size: 11px;
+      svg {
+        width: 12px;
+        height: 12px;
+      }
+    }
+    .group-picker-recommended {
+      height: 19px;
+      gap: 3px;
+      padding-inline: 6px;
+      border-radius: 6px;
+      color: var(--picker-rose);
+      background: var(--picker-rose-wash);
+      font-size: 11px;
+    }
+  }
+  .group-picker-price {
+    max-width: min(35cqi, 148px);
+    text-align: end;
+    font-size: 12px;
+    color: var(--muted-foreground);
+    [data-slot='badge'] {
+      color: var(--picker-blue);
+      background: color-mix(
+        in srgb,
+        var(--picker-highlight) 68%,
+        var(--background)
+      );
+      border-color: color-mix(in srgb, var(--picker-outline) 66%, transparent);
+      font-weight: 650;
+      min-width: 54px;
+      height: 22px;
+      font-size: 13px;
+    }
+    & > span:has(del) {
+      align-items: flex-end;
+      & > span {
+        justify-content: flex-end;
+        gap: 5px;
+      }
+    }
+    @container (width >= 460px) {
+      max-width: min(44cqi, 16rem);
+      & > span:has(del) {
+        flex-direction: row-reverse;
+        align-items: center;
+        gap: 9px;
+        & > span {
+          flex-shrink: 0;
+        }
+        small {
+          min-width: 0;
+          color: var(--picker-rose);
+        }
+      }
+    }
+  }
+  /* Always span the name and price. A personal price must not move the metrics. */
+  [data-slot='group-metrics'] {
+    grid-column: 2 / -1;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) clamp(
+        60px,
+        calc(100% - 342px),
+        118px
+      );
+    & > span {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      min-width: 0;
+      gap: 0 4px;
+      overflow-wrap: anywhere;
+    }
+    svg {
+      width: 13px;
+      height: 13px;
+      stroke-width: 1.8;
+      opacity: 0.87;
+    }
+    b {
+      font-size: 13px;
+      font-weight: 650;
+    }
+    .group-picker-trend {
+      grid-column: 4;
+      flex-wrap: nowrap;
+      gap: 2px;
+    }
+    /* Longer translations share one row for labels and one for values. */
+    &:not(:lang(zh)) {
+      grid-template-rows: auto auto;
+      row-gap: 1px;
+      & > span {
+        grid-row: 1 / -1;
+        &:not(.group-picker-trend) {
+          display: grid;
+          grid-template-rows: subgrid;
+          align-self: stretch;
+          line-height: 1.3;
+        }
+      }
+    }
+  }
+  @container (width < 460px) {
+    .group-picker-option {
+      padding: 9px 8px;
+      gap: 4px 6px;
+    }
+    .group-picker-price [data-slot='badge'] {
+      min-width: 44px;
+      font-size: 12px;
+    }
+    .group-picker-price small {
+      font-size: 10px;
+    }
+    [data-slot='group-metrics'] {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      .group-picker-trend,
+      svg {
+        display: none;
+      }
+      b {
+        font-size: 12px;
+      }
+    }
+  }
+  @container (width < 353px) {
+    .group-picker-option {
+      grid-template-columns: 13px minmax(0, 1fr) max-content;
+      padding-inline: 6px;
+    }
+    .group-picker-check {
+      width: 13px;
+      height: 13px;
+    }
+    .group-picker-price {
+      max-width: 100px;
+    }
+    [data-slot='group-metrics'] {
+      font-size: 11px;
+      gap: 4px;
+      & > span {
+        column-gap: 2px;
+      }
+      b {
+        font-size: inherit;
+      }
+    }
+  }
+}

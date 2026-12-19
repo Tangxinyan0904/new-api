@@ -34,7 +34,30 @@ import { StatusBadge, type StatusVariant } from '@/components/status-badge'
 import { formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import { rateBarClass, rateColorStyle } from '../lib/rate-color'
 import type { ChannelStatus, ChannelStatusResponse } from '../types'
+
+export function StatusTimelineBar(props: {
+  rate: number | null
+  label: string
+  status?: ChannelStatus
+}) {
+  return (
+    <span
+      data-slot='timeline-point'
+      data-status={props.status}
+      className={cn(
+        'h-2.5 min-w-0 flex-1 rounded-[3px] transition-transform hover:scale-y-125',
+        props.rate === null
+          ? 'bg-slate-200 dark:bg-slate-700'
+          : cn('bg-current', rateBarClass)
+      )}
+      style={rateColorStyle(props.rate)}
+      title={props.label}
+      aria-label={props.label}
+    />
+  )
+}
 
 type StatusPresentation = {
   icon: LucideIcon
