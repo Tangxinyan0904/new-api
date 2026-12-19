@@ -8939,7 +8939,6 @@
     "{{cached}} of {{total}} input tokens served from cache.": "共輸入 {{total}} 個 Token，其中 {{cached}} 個來自快取。",
     "Cache hit rate is cached input tokens divided by total input tokens.": "快取命中率 = 快取讀取 Token 總數 ÷ 輸入 Token 總數（不含輸出）。",
     "Logged cache hit rate": "原始命中率",
-    "Model cache hit rates include the group adjustment.": "各模型的快取命中率已依群組設定調整。",
     "Show cache hit rate": "顯示快取命中率",
     "Average first token": "平均首字",
     "Card order": "卡片排序",

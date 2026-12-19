@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { Activity, CircleAlert, Info, Settings2 } from 'lucide-react'
+import { Activity, CircleAlert, Settings2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -46,44 +46,15 @@ import { cn } from '@/lib/utils'
 
 import { channelStatusQueryKeys, getChannelStatusDetail } from '../api'
 import { rateBarClass, rateTextClass, rateColorStyle } from '../lib/rate-color'
-import {
-  formatFirstTokenTime,
-  formatCacheTokenSummary,
-} from '../lib/status-format'
 import type { ChannelModelStatus, ChannelStatusItem } from '../types'
 import { MonitorBrand } from './monitor-brand'
 import { FirstTokenMetric, MonitorRates } from './monitor-rates'
 import { ChannelStatusIndicator } from './status-summary'
 
-function LoggedCacheUsage({
-  usage,
-}: {
-  usage: ChannelStatusItem | ChannelModelStatus
-}) {
-  const { t } = useTranslation()
-  const rate = usage.cache_hit_rate
-  if (rate === null) return null
-  return (
-    <p className='text-muted-foreground text-xs leading-relaxed [overflow-wrap:anywhere] tabular-nums'>
-      {rate !== usage.cache_display_rate ? (
-        <>
-          {t('Logged cache hit rate')}{' '}
-          <strong className={rateTextClass} style={rateColorStyle(rate)}>
-            {formatPercent(rate)}
-          </strong>{' '}
-          ·{' '}
-        </>
-      ) : null}
-      {formatCacheTokenSummary(t, usage)}
-    </p>
-  )
-}
-
 function ModelRow(props: { model: ChannelModelStatus; showCache: boolean }) {
   const { t } = useTranslation()
   const m = props.model
   const rate = m.cache_display_rate
-  const tokens = props.showCache ? formatCacheTokenSummary(t, m) : undefined
   return (
     <div
       data-slot='model-status'
@@ -117,40 +88,30 @@ function ModelRow(props: { model: ChannelModelStatus; showCache: boolean }) {
         <FirstTokenMetric timing={m} detail />
       </div>
       {props.showCache ? (
-        <div className='space-y-1'>
-          <div className='flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300'>
-            <span>{t('Cache hit rate')}</span>
-            {rate !== null ? (
-              <Progress
-                value={rate}
-                style={rateColorStyle(rate)}
-                aria-label={`${m.model} · ${t('Cache hit rate')}`}
-                aria-description={tokens}
-                title={tokens}
-                className={cn(
-                  'min-w-10 flex-1 [&_[data-slot=progress-indicator]]:rounded-full [&_[data-slot=progress-indicator]]:bg-current [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-slate-100 dark:[&_[data-slot=progress-track]]:bg-slate-800',
-                  rateBarClass
-                )}
-              />
-            ) : (
-              <span className='flex-1' />
-            )}
-            <strong
+        <div className='flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300'>
+          <span>{t('Cache hit rate')}</span>
+          {rate !== null ? (
+            <Progress
+              value={rate}
               style={rateColorStyle(rate)}
+              aria-label={`${m.model} · ${t('Cache hit rate')}`}
               className={cn(
-                'min-w-16 text-end text-[15px] leading-5 tabular-nums',
-                rateTextClass
+                'min-w-10 flex-1 [&_[data-slot=progress-indicator]]:rounded-full [&_[data-slot=progress-indicator]]:bg-current [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-slate-100 dark:[&_[data-slot=progress-track]]:bg-slate-800',
+                rateBarClass
               )}
-              title={
-                m.cache_hit_rate === null
-                  ? tokens
-                  : `${t('Logged cache hit rate')} ${formatPercent(m.cache_hit_rate)} · ${tokens}`
-              }
-            >
-              {rate === null ? '—' : formatPercent(rate)}
-            </strong>
-          </div>
-          <LoggedCacheUsage usage={m} />
+            />
+          ) : (
+            <span className='flex-1' />
+          )}
+          <strong
+            style={rateColorStyle(rate)}
+            className={cn(
+              'min-w-16 text-end text-[15px] leading-5 tabular-nums',
+              rateTextClass
+            )}
+          >
+            {rate === null ? '—' : formatPercent(rate)}
+          </strong>
         </div>
       ) : null}
     </div>
@@ -236,32 +197,19 @@ export function MonitorStatusDetails(props: {
             <div className='px-4 py-4 sm:px-6 sm:py-5'>
               <section className='@container rounded-2xl border border-pink-100 bg-linear-to-br from-pink-50/80 to-sky-50 px-3 sm:px-5 dark:border-slate-700 dark:from-pink-950/20 dark:to-sky-950/40'>
                 <MonitorRates monitor={monitor} />
-                {monitor.cache_enabled && monitor.cache_hit_rate !== null ? (
-                  <div className='-mt-1 pb-3'>
-                    <LoggedCacheUsage usage={monitor} />
-                  </div>
-                ) : null}
-                <div className='grid grid-cols-2 gap-2 border-t border-dashed py-3 text-xs text-slate-600 tabular-nums sm:flex sm:flex-wrap sm:justify-between sm:text-[13px] dark:text-slate-300 [&_b]:font-semibold [&_b]:text-slate-800 dark:[&_b]:text-slate-100'>
+                <div className='flex flex-wrap justify-between gap-2 border-t border-dashed py-3 text-xs text-slate-600 tabular-nums sm:text-[13px] dark:text-slate-300 [&_b]:font-semibold [&_b]:text-slate-800 dark:[&_b]:text-slate-100'>
                   <span>
                     {t('Success')} <b>{formatNumber(monitor.success_count)}</b>
                   </span>
                   <span>
                     {t('Failed')} <b>{formatNumber(monitor.failure_count)}</b>
                   </span>
-                  {monitor.average_first_token_ms != null && (
-                    <>
-                      <span>
-                        {t('Streaming samples')}{' '}
-                        <b>{formatNumber(monitor.first_token_samples)}</b>
-                      </span>
-                      <span>
-                        {t('Measured first token')}{' '}
-                        <b>
-                          {formatFirstTokenTime(monitor.average_first_token_ms)}
-                        </b>
-                      </span>
-                    </>
-                  )}
+                  {monitor.first_token_samples ? (
+                    <span>
+                      {t('Streaming samples')}{' '}
+                      <b>{formatNumber(monitor.first_token_samples)}</b>
+                    </span>
+                  ) : null}
                 </div>
               </section>
               <div className='mt-4 flex flex-wrap items-center justify-between gap-2'>
@@ -293,43 +241,6 @@ export function MonitorStatusDetails(props: {
                   />
                 ))}
               </div>
-              {monitor.cache_enabled && detailQuery.data.models.length > 0 ? (
-                <aside className='mt-1 flex items-start gap-2 rounded-2xl bg-sky-50/80 px-4 py-3 text-xs leading-relaxed text-slate-600 dark:bg-sky-950/40 dark:text-slate-300'>
-                  <Info
-                    aria-hidden
-                    className='mt-0.5 size-4 shrink-0 text-sky-600 dark:text-sky-300'
-                  />
-                  <div>
-                    <p>
-                      {t(
-                        'Cache hit rate is cached input tokens divided by total input tokens.'
-                      )}
-                    </p>
-                    {monitor.cache_compensation !== undefined &&
-                    monitor.cache_display_cap !== undefined &&
-                    (monitor.cache_compensation > 0 ||
-                      monitor.cache_display_cap < 100) ? (
-                      <p>
-                        {t('Cache compensation')} +
-                        {formatNumber(monitor.cache_compensation)}{' '}
-                        {t('percentage points')} · {t('Display cap')}{' '}
-                        {formatPercent(monitor.cache_display_cap)}
-                      </p>
-                    ) : null}
-                    {detailQuery.data.models.some(
-                      (row) =>
-                        row.cache_display_rate !== null &&
-                        row.cache_display_rate !== row.cache_hit_rate
-                    ) ? (
-                      <p>
-                        {t(
-                          'Model cache hit rates include the group adjustment.'
-                        )}
-                      </p>
-                    ) : null}
-                  </div>
-                </aside>
-              ) : null}
               {detailQuery.data.models.length === 0 ? (
                 <Empty className='min-h-64'>
                   <EmptyHeader>
