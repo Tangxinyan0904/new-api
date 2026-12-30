@@ -24,10 +24,14 @@ export const DASHBOARD_CHART_PREFERENCES_STORAGE_KEY =
 export const DEFAULT_TIME_GRANULARITY = 'hour' as const
 export const MAX_CHART_TREND_POINTS = 7
 
+// Zero previous days means the current local calendar day. Positive
+// presets keep their rolling durations and existing saved values.
+export const TODAY_RANGE = 0
+
 export const DEFAULT_DASHBOARD_CHART_PREFERENCES: DashboardChartPreferences = {
   consumptionDistributionChart: 'bar',
   modelAnalyticsChart: 'trend',
-  defaultTimeRangeDays: 1,
+  defaultTimeRangeDays: TODAY_RANGE,
   defaultTimeGranularity: DEFAULT_TIME_GRANULARITY,
 }
 
@@ -52,6 +56,7 @@ export const TIME_GRANULARITY_OPTIONS = [
 ] as const
 
 export const TIME_RANGE_PRESETS = [
+  { label: 'Today', days: TODAY_RANGE },
   { label: '1 Day', days: 1 },
   { label: '7 Days', days: 7 },
   { label: '14 Days', days: 14 },

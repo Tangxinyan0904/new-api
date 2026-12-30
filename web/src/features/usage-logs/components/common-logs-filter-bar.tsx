@@ -329,6 +329,7 @@ export function CommonLogsFilterBar<TData>(
     <Button
       size='sm'
       variant={flaggedOnly ? 'destructive' : 'outline'}
+      className='usage-review-button'
       aria-pressed={flaggedOnly}
       onClick={() =>
         navigate({

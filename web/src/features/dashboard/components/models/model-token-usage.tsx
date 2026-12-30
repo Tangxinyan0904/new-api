@@ -87,6 +87,7 @@ function AllModelTokenUsageDialog(props: {
   return (
     <Dialog
       title={t('Model token usage')}
+      contentClassName='analytics-dialog'
       description={t('Every model used in the selected time range.')}
       trigger={
         <Button variant='ghost' size='sm' disabled={props.disabled}>
@@ -144,7 +145,7 @@ export function ModelTokenUsageCard(props: ModelTokenUsageCardProps) {
   return (
     <section
       aria-labelledby={headingId}
-      className='overflow-hidden rounded-lg border'
+      className='analytics-card overflow-hidden rounded-lg border'
     >
       <div className='flex items-center justify-between gap-2 border-b px-2.5 py-1 sm:px-5 sm:py-1.5'>
         <h2 id={headingId} className='text-sm font-semibold'>

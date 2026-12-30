@@ -32,7 +32,7 @@ import {
   buildQueryParams,
   calculateDashboardStats,
   formatStatNumber,
-  getDefaultDays,
+  getDashboardTimeRange,
 } from '@/features/dashboard/lib'
 import type {
   QuotaDataItem,
@@ -40,7 +40,6 @@ import type {
 } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatQuota } from '@/lib/format'
-import { computeTimeRange } from '@/lib/time'
 import { useAuthStore } from '@/stores/auth-store'
 
 interface LogStatCardsProps {
@@ -80,11 +79,7 @@ export function LogStatCards(props: LogStatCardsProps) {
     setError(false)
     onDataUpdate?.([], true)
 
-    const timeRange = computeTimeRange(
-      getDefaultDays(filters?.time_granularity),
-      filters?.start_timestamp,
-      filters?.end_timestamp
-    )
+    const timeRange = getDashboardTimeRange(filters)
     const timeDiff = (timeRange.end_timestamp - timeRange.start_timestamp) / 60
     setTimeRangeMinutes(timeDiff)
 
@@ -161,7 +156,7 @@ export function LogStatCards(props: LogStatCardsProps) {
   })
 
   return (
-    <div className='overflow-hidden rounded-lg border'>
+    <div className='analytics-card overflow-hidden rounded-lg border'>
       <StatStrip
         items={items}
         columnsClassName='grid-cols-2 sm:grid-cols-4 2xl:grid-cols-8'

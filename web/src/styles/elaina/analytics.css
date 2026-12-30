@@ -1,0 +1,223 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+/* Use the console's paper and ink palette in the dashboard and in its
+   portaled dialogs. Keep the log table itself out of decorative layers. */
+body[data-theme-style='anime']:has([data-slot='sidebar-wrapper']) {
+  :is(.analytics-card, .review-panel, .analytics-dialog, .review-dialog) {
+    background: var(--journal-paper);
+    border: 1px solid var(--journal-frame);
+    border-radius: 1.125rem;
+    box-shadow: var(--journal-frame-shadow);
+  }
+
+  .analytics-card {
+    > .border-b {
+      min-height: 2.75rem;
+      border-color: var(--journal-hairline);
+      background: linear-gradient(95deg, var(--muted), transparent 75%);
+      padding-inline: clamp(0.875rem, 2vw, 1.375rem);
+    }
+    h2,
+    > .border-b .text-sm.font-semibold {
+      font: 700 0.9375rem/1.4 var(--journal-serif);
+      color: var(--journal-heading);
+    }
+    h2::before {
+      content: '';
+      display: inline-block;
+      vertical-align: -0.075em;
+      margin-inline-end: 0.45rem;
+      width: 0.95em;
+      height: 0.95em;
+      background: url('../../assets/elaina/star.svg') center/contain no-repeat;
+    }
+    > .border-b [data-variant='ghost'] {
+      color: var(--journal-blue);
+    }
+  }
+
+  .analytics-stats {
+    padding: 0.275rem;
+    > [role='group'] {
+      border-color: var(--journal-hairline);
+      background: linear-gradient(
+        135deg,
+        var(--journal-hairline),
+        transparent 38%
+      );
+      > .font-mono {
+        font-family: var(--journal-number);
+        color: var(--journal-heading);
+        font-variant-numeric: lining-nums tabular-nums;
+      }
+      .text-muted-foreground,
+      .truncate:not(.font-mono) {
+        color: var(--journal-ink);
+      }
+      > .truncate[title]:not(.font-mono) {
+        color: var(--muted-foreground);
+      }
+    }
+  }
+
+  .analytics-cache .analytics-stats > [role='group'] {
+    background: linear-gradient(
+      135deg,
+      var(--journal-blue-wash),
+      transparent 68%
+    );
+    > .font-mono {
+      color: var(--journal-blue);
+    }
+    > .font-mono + .truncate {
+      color: var(--journal-rose);
+      font-weight: 550;
+    }
+  }
+
+  :is(.review-dialog, .analytics-page)
+    [data-slot='tabs-list'][data-variant='default'] {
+    background: var(--muted);
+    box-shadow: inset 0 0 0 1px var(--journal-hairline);
+    [data-slot='tabs-trigger'] {
+      color: var(--journal-ink);
+      &[data-active] {
+        background: var(--journal-ribbon);
+        border-color: var(--journal-frame);
+        box-shadow: inset 0 0 0 1px #ffe7ac55;
+        color: var(--journal-on-ribbon);
+      }
+    }
+  }
+
+  :is(.analytics-dialog, .review-dialog) {
+    :is([data-slot='dialog-title'], [data-slot='alert-dialog-title']) {
+      color: var(--journal-heading);
+      font-family: var(--journal-serif);
+      &::after {
+        content: '';
+        display: inline-block;
+        width: clamp(2rem, 9vw, 5rem);
+        height: 0.8rem;
+        margin-inline-start: 0.6rem;
+        background: url('../../assets/elaina/mark.svg') center/contain no-repeat;
+      }
+    }
+    :is([data-slot='input'], [data-slot='select-trigger']) {
+      background-color: var(--background);
+    }
+    [data-slot='dialog-footer'] {
+      border-color: var(--journal-hairline);
+    }
+  }
+
+  .analytics-dialog [data-slot='select-trigger'] {
+    width: 100%;
+  }
+
+  .review-panel {
+    padding-inline: clamp(0.875rem, 2vw, 1.375rem);
+    padding-block: 0.875rem;
+    > .border-t {
+      border-color: var(--journal-hairline);
+    }
+    > [data-settings-form-span] > div > label {
+      font: 700 0.975rem/1.5 var(--journal-serif);
+      color: var(--journal-heading);
+    }
+    [data-slot='radio-group'] label:has([data-checked]) {
+      color: var(--journal-blue);
+    }
+    [data-slot='switch'][data-checked] {
+      background: var(--journal-blue);
+      border-color: var(--journal-frame);
+    }
+  }
+
+  .review-storage {
+    background:
+      linear-gradient(109deg, var(--journal-blue-wash), transparent 48%),
+      var(--journal-paper);
+    .font-mono {
+      color: var(--journal-blue);
+      font-family: var(--journal-number);
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+  }
+
+  .review-model-picker {
+    [data-slot='radio-group'] label {
+      background: var(--background);
+      border-color: var(--input);
+      color: var(--journal-ink);
+      &:hover {
+        border-color: var(--journal-gold);
+      }
+      &:has([data-checked]) {
+        box-shadow:
+          inset 0 0 0 2px var(--journal-blue-wash),
+          inset 0 0 0 3px var(--journal-hairline);
+        background: var(--journal-blue-wash);
+        border-color: var(--journal-blue-line);
+        color: var(--journal-blue);
+      }
+    }
+    [data-slot='combobox-chips'] {
+      background: var(--background);
+    }
+    [data-slot='combobox-chip'] {
+      color: var(--journal-lilac-ink);
+      background: var(--journal-lilac-face);
+      border: 1px solid var(--journal-lilac-line);
+      border-radius: 0.5rem;
+    }
+  }
+
+  .usage-stat-badge {
+    border-radius: 999px;
+    color: var(--journal-ink);
+    border-color: var(--journal-hairline);
+    background: var(--journal-paper);
+    box-shadow: var(--journal-shadow);
+    .font-mono {
+      color: var(--journal-heading);
+    }
+  }
+
+  .usage-review-button[data-variant='outline'] {
+    border-color: var(--journal-blue-line);
+    color: var(--journal-blue);
+    background: var(--journal-blue-wash);
+    box-shadow: none;
+    &:hover {
+      border-color: var(--journal-blue);
+    }
+  }
+  :is(
+    .usage-review-button,
+    .review-panel [data-slot='button']
+  )[data-variant='destructive'] {
+    color: var(--journal-rose);
+    background: var(--journal-rose-wash);
+    border: 1px solid var(--journal-rose-line);
+    &:hover:not(:disabled) {
+      border-color: var(--journal-rose);
+    }
+  }
+}

@@ -29,10 +29,13 @@ import { useTheme } from '@/context/theme-provider'
 import { getUserQuotaDataByUsers } from '@/features/dashboard/api'
 import {
   TIME_GRANULARITY_OPTIONS,
+  TIME_RANGE_BY_GRANULARITY,
   TIME_RANGE_PRESETS,
 } from '@/features/dashboard/constants'
+import { useCurrentDashboardFilters } from '@/features/dashboard/hooks/use-current-dashboard-filters'
 import {
-  getDefaultDays,
+  buildDashboardRange,
+  getDashboardTimeRange,
   saveGranularity,
   processUserChartData,
 } from '@/features/dashboard/lib'
@@ -41,7 +44,7 @@ import type {
   UserChartsFilters,
 } from '@/features/dashboard/types'
 import { requireServerSuccess } from '@/lib/server-error-message'
-import { getRollingDateRange, type TimeGranularity } from '@/lib/time'
+import type { TimeGranularity } from '@/lib/time'
 import { VCHART_OPTION } from '@/lib/vchart'
 
 let themeManagerPromise: Promise<
@@ -81,19 +84,18 @@ export function UserCharts(props: UserChartsProps) {
   >(null)
 
   // The selection is owned by the dashboard parent so it persists across
-  // sub-section switches; the rolling window is derived from the chosen range.
+  // sub-section switches.
   const timeGranularity = props.filters.timeGranularity
   const selectedRange = props.filters.selectedRange
   const topUserLimit = props.filters.topUserLimit
   const onFiltersChange = props.onFiltersChange
 
-  const timeRange = useMemo(() => {
-    const { start, end } = getRollingDateRange(selectedRange)
-    return {
-      start_timestamp: Math.floor(start.getTime() / 1000),
-      end_timestamp: Math.floor(end.getTime() / 1000),
-    }
-  }, [selectedRange])
+  const selectedDates = useMemo(
+    () => buildDashboardRange(selectedRange),
+    [selectedRange]
+  )
+  const dates = useCurrentDashboardFilters(selectedDates)
+  const timeRange = useMemo(() => getDashboardTimeRange(dates), [dates])
 
   const handleRangeChange = useCallback(
     (days: number) => {
@@ -108,7 +110,7 @@ export function UserCharts(props: UserChartsProps) {
       onFiltersChange({
         ...props.filters,
         timeGranularity: g,
-        selectedRange: getDefaultDays(g),
+        selectedRange: TIME_RANGE_BY_GRANULARITY[g],
       })
     },
     [onFiltersChange, props.filters]
@@ -230,7 +232,7 @@ export function UserCharts(props: UserChartsProps) {
           return (
             <div
               key={chart.value}
-              className='overflow-hidden rounded-lg border'
+              className='analytics-card overflow-hidden rounded-lg border'
             >
               <div className='flex w-full items-center gap-2 border-b px-3 py-2 sm:px-5 sm:py-3'>
                 <IconBadge tone='info' size='sm'>

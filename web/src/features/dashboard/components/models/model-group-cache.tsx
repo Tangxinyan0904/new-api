@@ -38,7 +38,7 @@ import {
 import { MODEL_STAT_TONES } from '@/features/dashboard/constants'
 import {
   buildQueryParams,
-  getDefaultDays,
+  getDashboardTimeRange,
   modelCacheHitRate,
 } from '@/features/dashboard/lib'
 import type {
@@ -47,7 +47,6 @@ import type {
 } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCompactNumber, formatNumber, formatPercent } from '@/lib/format'
-import { computeTimeRange } from '@/lib/time'
 import { useAuthStore } from '@/stores/auth-store'
 
 const groupCacheColumns = [
@@ -85,11 +84,7 @@ export function ModelGroupCacheCard({
   const cache = useQuery({
     queryKey: ['dashboard', 'model-group-cache', userID, isAdmin, filters],
     queryFn: ({ signal }) => {
-      const range = computeTimeRange(
-        getDefaultDays(filters.time_granularity),
-        filters.start_timestamp,
-        filters.end_timestamp
-      )
+      const range = getDashboardTimeRange(filters)
       return getModelGroupCache(
         buildQueryParams(range, filters),
         isAdmin,
@@ -182,7 +177,7 @@ export function ModelGroupCacheCard({
       }))
   return (
     <section
-      className='overflow-hidden rounded-lg border'
+      className='analytics-card analytics-cache overflow-hidden rounded-lg border'
       aria-labelledby={headingId}
     >
       <div className='flex flex-wrap items-center justify-between gap-2 border-b px-2.5 py-1 sm:px-5 sm:py-1.5'>
@@ -199,7 +194,7 @@ export function ModelGroupCacheCard({
           />
           <Dialog
             title={t('Model cache hit rates by group')}
-            contentClassName='sm:max-w-4xl'
+            contentClassName='analytics-dialog sm:max-w-4xl'
             description={t(
               'Cached input tokens divided by total input tokens for each group and model in the selected time range.'
             )}

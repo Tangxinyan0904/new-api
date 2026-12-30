@@ -56,7 +56,7 @@ export function StatStrip(props: StatStripProps) {
   return (
     <div
       className={cn(
-        'divide-border/60 grid min-w-0 divide-x',
+        'analytics-stats divide-border/60 grid min-w-0 divide-x',
         props.columnsClassName
       )}
     >

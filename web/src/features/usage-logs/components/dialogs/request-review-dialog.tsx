@@ -68,7 +68,7 @@ export function ReviewRequestButton(props: LogReviewProps) {
     <>
       <Button
         type='button'
-        className='h-6 min-h-0 shrink-0 gap-1 px-2 py-0 text-xs'
+        className='usage-review-button h-6 min-h-0 shrink-0 gap-1 px-2 py-0 text-xs'
         size='sm'
         variant={flagged ? 'destructive' : 'outline'}
         aria-label={flagged ? t('View flagged request') : t('View request')}
@@ -119,7 +119,7 @@ function ReviewDialog(props: { id: string; onClose: () => void }) {
       description={
         <span className='font-mono text-xs break-all'>{props.id}</span>
       }
-      contentClassName='sm:max-w-3xl'
+      contentClassName='review-dialog sm:max-w-3xl'
       bodyClassName='min-w-0'
     >
       {review.isPending && <LoadingState />}

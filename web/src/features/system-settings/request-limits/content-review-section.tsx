@@ -206,7 +206,7 @@ function ReviewSettingsForm({ saved }: { saved: ReviewSettings }) {
           isSaving={save.isPending}
           isSaveDisabled={!form.formState.isDirty}
         />
-        <SettingsControlGroup>
+        <SettingsControlGroup className='review-panel'>
           <SettingsSwitchField
             controlId='keep-requests'
             checked={enabled}
@@ -332,7 +332,7 @@ function ReviewSettingsForm({ saved }: { saved: ReviewSettings }) {
           </p>
         </SettingsControlGroup>
         {enabled && (
-          <SettingsControlGroup>
+          <SettingsControlGroup className='review-panel'>
             <SettingsSwitchField
               controlId='auto-review'
               checked={ai}

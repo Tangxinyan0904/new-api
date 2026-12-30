@@ -85,7 +85,7 @@ export function ReviewModelPicker(props: {
     return <ErrorState onRetry={() => void catalog.refetch()} />
   }
   return (
-    <div className='min-w-0 space-y-2'>
+    <div className='review-model-picker min-w-0 space-y-2'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <Label htmlFor='review-models'>{t('Select models')}</Label>
         <GroupSelector

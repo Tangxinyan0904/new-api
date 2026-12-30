@@ -98,7 +98,7 @@ export function ReviewStoragePanel() {
     active ||
     clear.isPending
   return (
-    <SettingsControlGroup>
+    <SettingsControlGroup className='review-panel review-storage'>
       <div className='flex flex-wrap items-center justify-between gap-3 py-1'>
         <div className='flex min-w-0 items-center gap-3'>
           <span className='bg-primary/10 text-primary flex size-10 shrink-0 items-center justify-center rounded-xl'>
@@ -172,6 +172,7 @@ export function ReviewStoragePanel() {
         </p>
       )}
       <ConfirmDialog
+        className='review-dialog'
         open={confirm}
         onOpenChange={(open) => {
           if (!clear.isPending) setConfirm(open)
