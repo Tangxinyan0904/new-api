@@ -59,6 +59,8 @@ import {
   updateReviewSettings,
   type ReviewSettings,
 } from './content-review-api'
+import { ReviewModelPicker } from './review-model-picker'
+import { ReviewStoragePanel } from './review-storage'
 import { ReviewUserSelect } from './review-user-select'
 
 const settingsQuery = ['content-review-settings'] as const
@@ -86,6 +88,7 @@ export function ContentReviewSection() {
           </AlertDescription>
         </Alert>
       )}
+      {!settings.data.storage_unavailable && <ReviewStoragePanel />}
       <ReviewSettingsForm saved={settings.data} />
     </SettingsSection>
   )
@@ -102,6 +105,8 @@ function ReviewSettingsForm({ saved }: { saved: ReviewSettings }) {
     .object({
       enabled: z.boolean(),
       scope: z.enum(['user', 'all']),
+      model_scope: z.enum(['all', 'selected']),
+      selected_models: z.array(z.string()),
       user_id: z.number().int().nonnegative(),
       retention_days: z
         .number({ error: range })
@@ -124,6 +129,13 @@ function ReviewSettingsForm({ saved }: { saved: ReviewSettings }) {
           message: t('Select a user to review.'),
         })
       }
+      if (v.model_scope === 'selected' && !v.selected_models.length) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['selected_models'],
+          message: t('Select at least one model.'),
+        })
+      }
       if (!v.ai_enabled) return
       for (const field of ['base_url', 'model'] as const) {
         if (!v[field]) {
@@ -140,17 +152,28 @@ function ReviewSettingsForm({ saved }: { saved: ReviewSettings }) {
     resolver: zodResolver(schema),
     defaultValues: defaults,
   })
-  const [enabled, scope, ai, baseURL, clearKey] = form.watch([
+  const [enabled, scope, ai, baseURL, clearKey, modelScope] = form.watch([
     'enabled',
     'scope',
     'ai_enabled',
     'base_url',
     'clear_key',
+    'model_scope',
   ])
   const savedKey = saved.has_api_key && baseURL.trim() === saved.base_url
   const save = useMutation({
     // Keep the credential out of mutation variables and query keys.
-    mutationFn: () => updateReviewSettings(schema.parse(form.getValues())),
+    mutationFn: () => {
+      const values = schema.parse(form.getValues())
+      if (!values.enabled) {
+        values.model_scope = saved.model_scope
+        values.selected_models = saved.selected_models
+      }
+      if (values.model_scope === 'all') {
+        values.selected_models = []
+      }
+      return updateReviewSettings(values)
+    },
     gcTime: 0,
     onSuccess: (response) => {
       client.setQueryData(settingsQuery, response)
@@ -253,6 +276,47 @@ function ReviewSettingsForm({ saved }: { saved: ReviewSettings }) {
                       <ReviewUserSelect
                         value={field.value}
                         onChange={field.onChange}
+                      />
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
+              <FormField
+                control={form.control}
+                name='model_scope'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Model scope')}</FormLabel>
+                    <FormControl>
+                      <RadioGroup
+                        className='flex flex-wrap gap-x-6 gap-y-2 py-1.5'
+                        value={field.value}
+                        onValueChange={field.onChange}
+                      >
+                        <Label>
+                          <RadioGroupItem value='all' />
+                          {t('All models')}
+                        </Label>
+                        <Label>
+                          <RadioGroupItem value='selected' />
+                          {t('Specific models')}
+                        </Label>
+                      </RadioGroup>
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+              {modelScope === 'selected' && (
+                <FormField
+                  control={form.control}
+                  name='selected_models'
+                  render={({ field, fieldState }) => (
+                    <FormItem className='lg:col-span-2'>
+                      <ReviewModelPicker
+                        value={field.value}
+                        onChange={field.onChange}
+                        invalid={fieldState.invalid}
                       />
                       <FormMessage />
                     </FormItem>

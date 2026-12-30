@@ -211,17 +211,7 @@ func GetLogsStat(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	//tokenNum := model.SumUsedToken(logType, startTimestamp, endTimestamp, modelName, username, "")
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data": gin.H{
-			"quota": stat.Quota,
-			"rpm":   stat.Rpm,
-			"tpm":   stat.Tpm,
-		},
-	})
-	return
+	respondUsageLogStats(c, stat, 0)
 }
 
 func GetLogsSelfStat(c *gin.Context) {
@@ -243,5 +233,22 @@ func GetLogsSelfStat(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, stat)
+	respondUsageLogStats(c, stat, c.GetInt("id"))
+}
+
+// Concurrency is a live snapshot of the current view, independent of the
+// historical filters. Missing cluster data must not hide the usage totals.
+func respondUsageLogStats(c *gin.Context, stat model.Stat, userID int) {
+	var concurrency *int64
+	if activity, err := service.ClusterRelayActivity(); err == nil {
+		count := activity.Total
+		if userID != 0 {
+			count = activity.Users[userID]
+		}
+		concurrency = &count
+	}
+	common.ApiSuccess(c, struct {
+		model.Stat
+		Concurrency *int64 `json:"concurrency"`
+	}{stat, concurrency})
 }

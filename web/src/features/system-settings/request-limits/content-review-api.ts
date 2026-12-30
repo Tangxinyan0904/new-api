@@ -19,9 +19,42 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
+import type { SystemTask } from '../types'
+
+export type ReviewCleanupTask = SystemTask<
+  { through: number },
+  { progress: number; processed: number; total: number },
+  { deleted_count: number }
+>
+
+export interface ReviewStorage {
+  records: number
+  stored_bytes: number
+  task?: ReviewCleanupTask
+}
+
+export async function getReviewStorage({ signal }: { signal: AbortSignal }) {
+  const { data } = await api.get<Response<ReviewStorage>>(
+    '/api/content-review/storage',
+    { signal, skipBusinessError: true }
+  )
+  return requireServerSuccess(data).data
+}
+
+export async function clearReviewStorage() {
+  const { data } = await api.post<Response<ReviewCleanupTask>>(
+    '/api/content-review/storage/clear',
+    { confirmed: true },
+    { skipBusinessError: true }
+  )
+  return requireServerSuccess(data).data
+}
+
 export interface ReviewSettings {
   enabled: boolean
   scope: 'all' | 'user'
+  model_scope: 'all' | 'selected'
+  selected_models: string[]
   user_id: number
   retention_days: number
   ai_enabled: boolean

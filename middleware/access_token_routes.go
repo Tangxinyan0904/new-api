@@ -180,6 +180,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"PUT /api/option/affiliate":        accessTokenScopeRule("option:write"),
 
 	// Request archives and provider credentials require a root browser session.
+	"GET /api/content-review/storage":                          accessTokenSessionRule,
+	"POST /api/content-review/storage/clear":                   accessTokenSessionRule,
 	"GET /api/content-review/settings":                         accessTokenSessionRule,
 	"PUT /api/content-review/settings":                         accessTokenSessionRule,
 	"POST /api/content-review/models":                          accessTokenSessionRule,
@@ -322,6 +324,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/data/self":                        accessTokenScopeRule("usage:read"),
 	"GET /api/data/activity":                    accessTokenScopeRule("log:read"),
 	"GET /api/data/self/activity":               accessTokenScopeRule("usage:read"),
+	"GET /api/data/model-cache":                 accessTokenScopeRule("log:read"),
+	"GET /api/data/self/model-cache":            accessTokenScopeRule("usage:read"),
 	"GET /api/data/flow":                        accessTokenScopeRule("log:read"),
 	"GET /api/data/flow/self":                   accessTokenScopeRule("usage:read"),
 

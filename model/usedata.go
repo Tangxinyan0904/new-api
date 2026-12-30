@@ -212,3 +212,29 @@ func GetAllQuotaDates(startTime int64, endTime int64, username string) (quotaDat
 	err = DB.Table("quota_data").Select("model_name, sum(count) as count, sum(quota) as quota, sum(token_used) as token_used, sum(cache_read_tokens) as cache_read_tokens, sum(cache_creation_tokens) as cache_creation_tokens, sum(input_tokens) as input_tokens, created_at").Where("created_at >= ? and created_at <= ?", startTime, endTime).Group("model_name, created_at").Find(&quotaDatas).Error
 	return quotaDatas, err
 }
+
+// ModelGroupCache aggregates the hourly dashboard rows, never the raw logs.
+// Skip historical samples that predate the input counter on both sides of
+// the fraction. Their cache reads cannot be attributed to a known denominator.
+type ModelGroupCache struct {
+	UseGroup        string `json:"use_group"`
+	ModelName       string `json:"model_name"`
+	CacheReadTokens int64  `json:"cache_read_tokens"`
+	InputTokens     int64  `json:"input_tokens"`
+}
+
+func GetModelGroupCache(ctx context.Context, start, end int64, userID int, username string) ([]ModelGroupCache, error) {
+	query := flowQuotaBaseQuery(start, end).WithContext(ctx)
+	if userID > 0 {
+		query = query.Where("user_id = ?", userID)
+	} else if username != "" {
+		query = query.Where("username = ?", username)
+	}
+	items := make([]ModelGroupCache, 0)
+	err := query.Select(`use_group, model_name,
+		SUM(CASE WHEN input_tokens > 0 THEN input_tokens ELSE 0 END) AS input_tokens,
+		SUM(CASE WHEN input_tokens > 0 AND cache_read_tokens > 0 THEN cache_read_tokens ELSE 0 END) AS cache_read_tokens`).
+		Group("use_group, model_name").
+		Order("input_tokens DESC, use_group, model_name").Find(&items).Error
+	return items, err
+}

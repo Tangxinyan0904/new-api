@@ -45,6 +45,13 @@ export interface ModelTokenUsage {
   inputTokens: number
 }
 
+export interface ModelGroupCache {
+  use_group: string
+  model_name: string
+  cache_read_tokens: number
+  input_tokens: number
+}
+
 /** Requests in flight right now and finished in the last minute. */
 export interface RelayActivity {
   concurrency: number

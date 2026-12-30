@@ -21,18 +21,20 @@ const (
 // Review settings are separate from the general option map. A manual change of
 // destination must never forward the previous provider's key or pending jobs.
 type ContentReviewSetting struct {
-	ID            int    `json:"-" gorm:"primaryKey"`
-	Enabled       bool   `json:"enabled"`
-	Scope         string `json:"scope" gorm:"size:16"`
-	UserID        int    `json:"user_id"`
-	RetentionDays int    `json:"retention_days"`
-	AIEnabled     bool   `json:"ai_enabled"`
-	BaseURL       string `json:"base_url" gorm:"type:text"`
-	Model         string `json:"model" gorm:"type:text"`
-	Instructions  string `json:"instructions" gorm:"type:text"`
-	KeyCiphertext string `json:"-" gorm:"type:text"`
-	ArchiveID     string `json:"-" gorm:"size:64"`
-	Revision      string `json:"-" gorm:"size:64"`
+	ID             int      `json:"-" gorm:"primaryKey"`
+	Enabled        bool     `json:"enabled"`
+	Scope          string   `json:"scope" gorm:"size:16"`
+	UserID         int      `json:"user_id"`
+	ModelScope     string   `json:"model_scope" gorm:"size:16"`
+	SelectedModels []string `json:"selected_models" gorm:"type:text;serializer:json"`
+	RetentionDays  int      `json:"retention_days"`
+	AIEnabled      bool     `json:"ai_enabled"`
+	BaseURL        string   `json:"base_url" gorm:"type:text"`
+	Model          string   `json:"model" gorm:"type:text"`
+	Instructions   string   `json:"instructions" gorm:"type:text"`
+	KeyCiphertext  string   `json:"-" gorm:"type:text"`
+	ArchiveID      string   `json:"-" gorm:"size:64"`
+	Revision       string   `json:"-" gorm:"size:64"`
 }
 
 func ReadContentReviewSetting() (ContentReviewSetting, error) {
@@ -42,11 +44,29 @@ func ReadContentReviewSetting() (ContentReviewSetting, error) {
 		cfg.Scope = "all"
 		cfg.RetentionDays = 1
 	}
+	// Existing installations retained requests for every model.
+	if cfg.ModelScope == "" {
+		cfg.ModelScope = "all"
+	}
+	if cfg.SelectedModels == nil {
+		cfg.SelectedModels = []string{}
+	}
 	return cfg, result.Error
 }
 
 func (cfg ContentReviewSetting) Includes(userID int) bool {
 	return cfg.Enabled && userID > 0 && (cfg.Scope == "all" || (cfg.Scope == "user" && userID == cfg.UserID))
+}
+
+func (cfg ContentReviewSetting) IncludesModel(name string) bool {
+	if cfg.ModelScope == "all" {
+		return true
+	}
+	if cfg.ModelScope != "selected" || name == "" {
+		return false
+	}
+	_, ok := slices.BinarySearch(cfg.SelectedModels, name)
+	return ok
 }
 
 func (cfg ContentReviewSetting) Cutoff(now time.Time) int64 {
@@ -60,12 +80,16 @@ type ContentReview struct {
 	UserID    int    `json:"user_id"`
 	CreatedAt int64  `json:"created_at" gorm:"index;autoCreateTime:false"`
 	Size      int64  `json:"size"`
-	MediaType string `json:"media_type" gorm:"type:text"`
-	Status    string `json:"status" gorm:"size:16;index:idx_review_due,priority:1"`
-	Revision  string `json:"-" gorm:"size:64;index:idx_review_due,priority:2"`
-	DueAt     int64  `json:"-" gorm:"index:idx_review_due,priority:3"`
-	Attempts  int    `json:"-"`
-	Result    string `json:"-" gorm:"type:text"`
+	// StoredAt (microseconds) is the archive publication time, distinct
+	// from the request timestamp. A cleanup does not chase new arrivals.
+	StoredAt    int64  `json:"-" gorm:"index:idx_review_storage,priority:1;default:0"`
+	StoredBytes int64  `json:"-" gorm:"index:idx_review_storage,priority:2;default:0"`
+	MediaType   string `json:"media_type" gorm:"type:text"`
+	Status      string `json:"status" gorm:"size:16;index:idx_review_due,priority:1"`
+	Revision    string `json:"-" gorm:"size:64;index:idx_review_due,priority:2"`
+	DueAt       int64  `json:"-" gorm:"index:idx_review_due,priority:3"`
+	Attempts    int    `json:"-"`
+	Result      string `json:"-" gorm:"type:text"`
 }
 
 func GetContentReview(id string, since int64) (*ContentReview, error) {

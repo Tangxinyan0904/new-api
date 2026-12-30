@@ -377,6 +377,7 @@ export interface LogOtherData {
  * Log statistics data
  */
 export interface LogStatistics {
+  concurrency?: number | null
   quota: number
   rpm: number
   tpm: number

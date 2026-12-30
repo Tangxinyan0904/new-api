@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -103,9 +104,13 @@ func (a *reviewArchive) open(encoded, binding string) (string, error) {
 }
 
 func (a *reviewArchive) path(r *model.ContentReview) string {
+	return filepath.Join(a.dir, relativeReviewPath(r))
+}
+
+func relativeReviewPath(r *model.ContentReview) string {
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(r.RequestID)))
 	day := time.Unix(r.CreatedAt, 0).UTC().Format("20060102")
-	return filepath.Join(a.dir, day, digest[:2], digest+".bin")
+	return filepath.Join(day, digest[:2], digest+".bin")
 }
 
 func reviewBinding(r *model.ContentReview) []byte {
@@ -142,6 +147,8 @@ func (a *reviewArchive) save(r *model.ContentReview, body []byte) error {
 	}
 	_, writeErr := f.Write(encrypted)
 	if err = errors.Join(writeErr, f.Close()); err == nil {
+		r.StoredAt = time.Now().UnixMicro()
+		r.StoredBytes = int64(len(encrypted))
 		err = model.DB.Create(r).Error
 	}
 	if err != nil {
@@ -175,35 +182,67 @@ func (a *reviewArchive) read(r *model.ContentReview) ([]byte, error) {
 	return body.Bytes(), nil
 }
 
-func (a *reviewArchive) purge(since int64) (int, error) {
+const reviewPurgeBatch = 400
+
+type reviewRetentionCutoff struct {
+	expiredBefore int64
+	storedThrough int64
+}
+
+// Expiration and a manual clear share the same file ownership checks. Never
+// remove the archive root, the encryption key, or unindexed files.
+func (a *reviewArchive) purge(ctx context.Context, cutoff reviewRetentionCutoff) (int, error) {
+	condition, order, before := "created_at <= ?", "created_at", cutoff.expiredBefore
+	if cutoff.storedThrough > 0 {
+		condition, order, before = "stored_at <= ?", "stored_at", cutoff.storedThrough
+	}
 	var expired []model.ContentReview
-	err := model.DB.Select("request_id", "created_at").Where("created_at <= ?", since).Order("created_at").Limit(400).Find(&expired).Error
+	err := model.DB.WithContext(ctx).Select("request_id", "created_at").Where(condition, before).Order(order).Limit(reviewPurgeBatch).Find(&expired).Error
 	if err != nil || len(expired) == 0 {
 		return 0, err
+	}
+	root, err := os.OpenRoot(a.dir)
+	if err != nil {
+		return 0, err
+	}
+	defer root.Close()
+	key, err := root.ReadFile(".archive-key")
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(key)) != a.id {
+		return 0, errors.New("content review volume unavailable")
 	}
 	dirs := map[string]bool{}
 	ids := make([]string, 0, len(expired))
 	var firstErr error
+	today := time.Now().UTC().Format("20060102")
 	for i := range expired {
-		path := a.path(&expired[i])
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		name := relativeReviewPath(&expired[i])
+		if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
-		dirs[filepath.Dir(path)] = true
+		dir := filepath.Dir(name)
+		// A writer may already have created today's directory for its next file.
+		if filepath.Dir(dir) < today {
+			dirs[dir] = true
+		}
 		ids = append(ids, expired[i].RequestID)
 	}
+	var removed int64
 	if len(ids) > 0 {
-		if err = model.DB.Where("request_id IN ? AND created_at <= ?", ids, since).Delete(&model.ContentReview{}).Error; err != nil {
-			return 0, err
+		result := model.DB.WithContext(ctx).Where("request_id IN ?", ids).Where(condition, before).Delete(&model.ContentReview{})
+		if result.Error != nil {
+			return 0, result.Error
 		}
+		removed = result.RowsAffected
 	}
-	// Only empty directories can be removed.
 	for dir := range dirs {
-		_ = os.Remove(dir)
-		_ = os.Remove(filepath.Dir(dir))
+		_ = root.Remove(dir)
+		_ = root.Remove(filepath.Dir(dir))
 	}
-	return len(ids), firstErr
+	return int(removed), firstErr
 }

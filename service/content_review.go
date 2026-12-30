@@ -9,16 +9,23 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/sync/semaphore"
 )
+
+// ReviewModelKey preserves the requested model before channel selection and retries.
+const ReviewModelKey = "content_review_model"
+const ReviewCaptureKey = "content_review_attached"
 
 const reviewOriginHeader = "X-New-Api-Review-Origin"
 
@@ -56,7 +63,7 @@ func newReviewService() *reviewService {
 		aiBuffer: semaphore.NewWeighted(reviewBufferBudget),
 		wake:     make(chan struct{}, 1),
 	}
-	s.policy.Store(&reviewPolicy{ContentReviewSetting: model.ContentReviewSetting{Scope: "all", RetentionDays: 1}})
+	s.policy.Store(&reviewPolicy{ContentReviewSetting: model.ContentReviewSetting{Scope: "all", ModelScope: "all", SelectedModels: []string{}, RetentionDays: 1}})
 	return s
 }
 
@@ -128,6 +135,30 @@ func SaveContentReviewSetting(cfg model.ContentReviewSetting, credentials Review
 	if err != nil {
 		return err
 	}
+	switch cfg.ModelScope {
+	case "":
+		// An older console must not silently widen a previously selected scope.
+		cfg.ModelScope, cfg.SelectedModels = current.ModelScope, current.SelectedModels
+	case "all":
+		cfg.SelectedModels = []string{}
+	case "selected":
+		if len(cfg.SelectedModels) == 0 {
+			return common.NewMessage("Select at least one model.")
+		}
+		names := slices.Clone(cfg.SelectedModels)
+		for _, name := range names {
+			if name == "" || strings.TrimSpace(name) != name {
+				return common.NewMessage("Invalid parameters")
+			}
+		}
+		slices.Sort(names)
+		cfg.SelectedModels = slices.Compact(names)
+		if raw, err := common.Marshal(cfg.SelectedModels); err != nil || len(raw) > 60000 {
+			return common.NewMessage("The selected model list is too long.")
+		}
+	default:
+		return common.NewMessage("Invalid parameters")
+	}
 	a, err := openReviewArchive(reviewDirectory(), current.ArchiveID)
 	if err != nil {
 		if cfg.Enabled || current.ID == 0 || credentials.APIKey != "" {
@@ -150,7 +181,7 @@ func SaveContentReviewSetting(cfg model.ContentReviewSetting, credentials Review
 	cfg.Revision = current.Revision
 	// A retention-only change does not affect the scope of consent for queued jobs.
 	current.RetentionDays = cfg.RetentionDays
-	if cfg != current {
+	if !reflect.DeepEqual(cfg, current) {
 		cfg.Revision = common.GetUUID()
 	}
 	if err = model.DB.Save(&cfg).Error; err != nil {
@@ -174,7 +205,7 @@ func CaptureContentReview(c *gin.Context) {
 	p := s.policy.Load()
 	uid := c.GetInt("id")
 	if !p.Includes(uid) || p.archive == nil || c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead ||
-		c.Request.Body == nil || c.GetString(common.RequestIdKey) == "" || c.GetBool("content_review_attached") {
+		c.Request.Body == nil || c.GetString(common.RequestIdKey) == "" || c.GetBool(ReviewCaptureKey) {
 		c.Next()
 		return
 	}
@@ -203,7 +234,7 @@ func CaptureContentReview(c *gin.Context) {
 		c.Next()
 		return
 	}
-	c.Set("content_review_attached", true)
+	c.Set(ReviewCaptureKey, true)
 	typ, params, _ := mime.ParseMediaType(c.GetHeader("Content-Type"))
 	if typ == "multipart/form-data" {
 		typ = mime.FormatMediaType(typ, map[string]string{"boundary": params["boundary"]})
@@ -213,6 +244,22 @@ func CaptureContentReview(c *gin.Context) {
 		RequestID: c.GetString(common.RequestIdKey), UserID: uid, MediaType: typ, Size: storage.Size(),
 	}
 	defer func() {
+		// The distributor has resolved JSON, multipart and path-based models.
+		// Match the requested name, never an upstream mapping or the AI reviewer.
+		name := c.GetString(ReviewModelKey)
+		if name == "" {
+			name = common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
+		}
+		if name == "" {
+			name = c.GetString("resolved_task_model")
+		}
+		current := s.policy.Load()
+		if !p.IncludesModel(name) || !current.Includes(uid) || !current.IncludesModel(name) {
+			if job.reader != nil {
+				_ = job.reader.Close()
+			}
+			return
+		}
 		job.record.CreatedAt = time.Now().Unix()
 		// Backpressure applies only after the relay has completed. Never drop
 		// a body just because other uploads have occupied the writer queue.
@@ -358,11 +405,11 @@ func StartContentReview() func(context.Context) error {
 					delay := time.Minute
 					p := s.policy.Load()
 					if p.archive != nil {
-						count, err := p.archive.purge(p.Cutoff(time.Now()))
+						count, err := p.archive.purge(ctx, reviewRetentionCutoff{expiredBefore: p.Cutoff(time.Now())})
 						if err != nil {
 							common.SysError(common.LogText("could not purge expired content reviews"))
 						}
-						if count == 400 {
+						if count == reviewPurgeBatch {
 							delay = 100 * time.Millisecond
 						}
 					}

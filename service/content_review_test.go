@@ -57,6 +57,14 @@ func captureForReview(t *testing.T, id string, user int, typ string, body []byte
 		actual, err := storage.Bytes()
 		require.NoError(t, err)
 		require.Equal(t, body, actual)
+		if typ == "application/json" {
+			var request struct {
+				Model string `json:"model"`
+			}
+			require.NoError(t, common.Unmarshal(actual, &request))
+			c.Set(ReviewModelKey, request.Model)
+			c.Set("original_model", "upstream-remap")
+		}
 		common.CleanupBodyStorage(c)
 		c.Set(common.KeyRequestBody, []byte(`{"prompt":"rewritten"}`))
 		c.Status(http.StatusCreated)
@@ -115,7 +123,7 @@ func TestReviewScopeBodyAndExpiry(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, disk, 0600))
 	_, err = other.read(r)
 	require.Error(t, err)
-	count, err := s.policy.Load().archive.purge(r.CreatedAt)
+	count, err := s.policy.Load().archive.purge(t.Context(), reviewRetentionCutoff{expiredBefore: r.CreatedAt})
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 	assert.NoFileExists(t, file)
@@ -336,7 +344,7 @@ func TestReviewGracefulShutdownAndExpiry(t *testing.T) {
 	_, _, _, err = ReadContentReview("expires")
 	require.Error(t, err)
 	assert.FileExists(t, archive.path(old))
-	count, err := archive.purge(expiredAt)
+	count, err := archive.purge(t.Context(), reviewRetentionCutoff{expiredBefore: expiredAt})
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 	assert.NoFileExists(t, archive.path(old))
@@ -380,4 +388,112 @@ func TestReviewFormHidesCredentialsWithoutChangingUploads(t *testing.T) {
 	status, _, err := p.review(t.Context(), client.Parts[:1])
 	require.NoError(t, err)
 	assert.Equal(t, model.ReviewSkipped, status)
+}
+
+func TestReviewStorageMeasuresEncryptedFilesAndClearsOnlySnapshot(t *testing.T) {
+	s := setupReview(t)
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.SystemTask{}, &model.SystemTaskLock{}))
+	cfg := model.ContentReviewSetting{Enabled: true, Scope: "all", RetentionDays: 3, BaseURL: "https://review.example/v1"}
+	require.NoError(t, SaveContentReviewSetting(cfg, ReviewCredentials{APIKey: "test-only"}))
+	body := []byte(`{"prompt":"` + strings.Repeat("example text", 300) + `"}`)
+	captureForReview(t, "old-a", 91, "application/json", body, "")
+	captureForReview(t, "old-b", 92, "application/json", body, "")
+	archive := s.policy.Load().archive
+	old, err := model.GetContentReview("old-a", 1)
+	require.NoError(t, err)
+	before, err := os.Stat(archive.path(old))
+	require.NoError(t, err)
+	assert.Equal(t, before.Size(), old.StoredBytes)
+	assert.Less(t, old.StoredBytes, old.Size)
+	// The old schema has the original length but no archive size.
+	require.NoError(t, db.Model(&model.ContentReview{}).Where("request_id = ?", "old-b").
+		Updates(map[string]any{"stored_at": 0, "stored_bytes": 0}).Error)
+	require.NoError(t, db.Create(&model.Log{RequestId: "old-a", UserId: 91, Type: model.LogTypeConsume, Content: "keep this"}).Error)
+	stats, err := ContentReviewStorage(t.Context())
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, stats.Records)
+	assert.Equal(t, 2*before.Size(), stats.StoredBytes)
+	unrelated := archive.dir + "/untouched.txt"
+	require.NoError(t, os.WriteFile(unrelated, []byte("unrelated"), 0600))
+	cfg.Enabled = false
+	require.NoError(t, SaveContentReviewSetting(cfg, ReviewCredentials{}))
+	task, err := StartReviewCleanup()
+	require.NoError(t, err)
+	again, err := StartReviewCleanup()
+	require.NoError(t, err)
+	require.Equal(t, task.TaskID, again.TaskID)
+	stats, err = ContentReviewStorage(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, stats.Task)
+	assert.Equal(t, model.SystemTaskStatusPending, stats.Task.Status)
+	var snapshot reviewCleanup
+	require.NoError(t, task.DecodePayload(&snapshot))
+	cfg.Enabled = true
+	require.NoError(t, SaveContentReviewSetting(cfg, ReviewCredentials{}))
+	captureForReview(t, "new", 91, "application/json", body, "")
+	// Even another archive written within the same second must survive.
+	require.NoError(t, db.Model(&model.ContentReview{}).Where("request_id = ?", "new").Update("stored_at", snapshot.Through+1).Error)
+	const runner = "test-review-cleanup"
+	job, acquired, err := model.ClaimSystemTask(task.ID, task.Type, runner, systemTaskLockUntil())
+	require.NoError(t, err)
+	require.True(t, acquired)
+	reviewCleanupHandler{}.Run(t.Context(), job, runner)
+	stats, err = ContentReviewStorage(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, stats.Task)
+	assert.Equal(t, model.SystemTaskStatusSucceeded, stats.Task.Status)
+	assert.EqualValues(t, 1, stats.Records)
+	assert.Equal(t, before.Size(), stats.StoredBytes)
+	assert.NoFileExists(t, archive.path(old))
+	assert.FileExists(t, unrelated)
+	assert.FileExists(t, archive.dir+"/.archive-key")
+	assert.True(t, ContentReviewSettings().HasKey)
+	_, _, _, err = ReadContentReview("old-a")
+	require.Error(t, err)
+	_, raw, _, err := ReadContentReview("new")
+	require.NoError(t, err)
+	assert.Equal(t, body, raw)
+	var log model.Log
+	require.NoError(t, db.Where("request_id = ?", "old-a").First(&log).Error)
+	assert.Equal(t, "keep this", log.Content)
+}
+
+func TestReviewScopeByRequestedModel(t *testing.T) {
+	s := setupReview(t)
+	cfg := model.ContentReviewSetting{Enabled: true, Scope: "all", ModelScope: "selected", RetentionDays: 1, AIEnabled: true, BaseURL: "https://review.example/v1", Model: "review-vision"}
+	require.Error(t, SaveContentReviewSetting(cfg, ReviewCredentials{}))
+	cfg.SelectedModels = []string{"gemini-a", "claude-b", "gemini-a"}
+	require.NoError(t, SaveContentReviewSetting(cfg, ReviewCredentials{}))
+	require.NoError(t, s.reload())
+	assert.Equal(t, []string{"claude-b", "gemini-a"}, ContentReviewSettings().SelectedModels)
+	before := ContentReviewSettings().Revision
+	captureForReview(t, "alice", 91, "application/json", []byte(`{"model":"claude-b","input":"A"}`), "")
+	captureForReview(t, "bob", 92, "application/json", []byte(`{"model":"gemini-a","input":"B"}`), "")
+	captureForReview(t, "different", 91, "application/json", []byte(`{"model":"gemini-alpha","input":"C"}`), "")
+	captureForReview(t, "review-model", 91, "application/json", []byte(`{"model":"review-vision","input":"D"}`), "")
+	captureForReview(t, "unknown", 91, "application/json", []byte(`{"input":"unknown"}`), "")
+	var ids []string
+	require.NoError(t, model.DB.Model(&model.ContentReview{}).Where("status = ?", model.ReviewQueued).Order("request_id").Pluck("request_id", &ids).Error)
+	assert.Equal(t, []string{"alice", "bob"}, ids)
+	cfg.SelectedModels = []string{"claude-b"}
+	require.NoError(t, SaveContentReviewSetting(cfg, ReviewCredentials{}))
+	assert.NotEqual(t, before, ContentReviewSettings().Revision)
+	prev, _, _, err := ReadContentReview("bob")
+	require.NoError(t, err)
+	assert.Equal(t, model.ReviewSkipped, prev.Status)
+	cfg.Scope = "user"
+	cfg.UserID = 91
+	require.NoError(t, SaveContentReviewSetting(cfg, ReviewCredentials{}))
+	captureForReview(t, "right-user", 91, "application/json", []byte(`{"model":"claude-b","input":"E"}`), "")
+	captureForReview(t, "wrong-user", 92, "application/json", []byte(`{"model":"claude-b","input":"F"}`), "")
+	captureForReview(t, "wrong-model", 91, "application/json", []byte(`{"model":"gemini-a","input":"G"}`), "")
+	require.NoError(t, model.DB.Model(&model.ContentReview{}).Order("request_id").Pluck("request_id", &ids).Error)
+	assert.Equal(t, []string{"alice", "bob", "right-user"}, ids)
+	cfg.ModelScope = "all"
+	require.NoError(t, SaveContentReviewSetting(cfg, ReviewCredentials{}))
+	assert.Empty(t, ContentReviewSettings().SelectedModels)
+	captureForReview(t, "after-reset", 91, "application/json", []byte(`{"model":"another","input":"H"}`), "")
+	_, _, _, err = ReadContentReview("after-reset")
+	require.NoError(t, err)
 }

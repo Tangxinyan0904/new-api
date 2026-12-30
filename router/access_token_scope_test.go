@@ -322,7 +322,7 @@ func TestReviewRoutesRequireRootSession(t *testing.T) {
 	token := model.UserAccessToken{Name: "console", TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
 	require.NoError(t, token.SetScopes([]string{"option:read", "option:write", "log:read"}))
 	require.NoError(t, model.CreateUserAccessToken(accounts[2].Id, &token, service.AccessTokenMaxPerUser))
-	for _, route := range []string{"GET /settings", "PUT /settings", "POST /models", "GET /requests/test", "GET /requests/test/body", "GET /requests/test/files/0"} {
+	for _, route := range []string{"GET /settings", "PUT /settings", "POST /models", "GET /storage", "POST /storage/clear", "GET /requests/test", "GET /requests/test/body", "GET /requests/test/files/0"} {
 		method, path, _ := strings.Cut(route, " ")
 		for _, tc := range []struct {
 			key    string
@@ -352,6 +352,13 @@ func TestReviewRoutesRequireRootSession(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "retention_days")
 	assert.NotContains(t, rec.Body.String(), "key_ciphertext")
 	assert.NotContains(t, rec.Body.String(), "archive_id")
+
+	req = httptest.NewRequest(http.MethodPost, "/api/content-review/storage/clear", strings.NewReader(`{"confirmed":false}`))
+	req.Header.Set("Authorization", "Bearer "+sessions[common.RoleRootUser])
+	rec = httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	assert.Contains(t, rec.Body.String(), "Invalid parameters")
+	assert.NotContains(t, rec.Body.String(), "task_id")
 }
 
 func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {

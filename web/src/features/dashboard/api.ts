@@ -21,6 +21,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
   FlowQuotaDataItem,
+  ModelGroupCache,
   QuotaDataItem,
   RelayActivity,
   UptimeGroupResult,
@@ -45,6 +46,21 @@ export async function getRelayActivity(
     data: RelayActivity
   }>(endpoint)
   return requireServerSuccess(res.data).data
+}
+
+export async function getModelGroupCache(
+  params: { start_timestamp: number; end_timestamp: number; username?: string },
+  isAdmin: boolean,
+  signal?: AbortSignal
+) {
+  const endpoint = isAdmin
+    ? '/api/data/model-cache'
+    : '/api/data/self/model-cache'
+  const { data } = await api.get<{ success: boolean; data: ModelGroupCache[] }>(
+    endpoint,
+    { params, signal, skipBusinessError: true }
+  )
+  return requireServerSuccess(data).data
 }
 
 // Get user quota data within a time range

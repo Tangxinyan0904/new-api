@@ -91,6 +91,12 @@ const LazyModelTokenUsageCard = lazy(() =>
   }))
 )
 
+const LazyModelGroupCacheCard = lazy(() =>
+  import('./components/models/model-group-cache').then((m) => ({
+    default: m.ModelGroupCacheCard,
+  }))
+)
+
 const LazyModelCharts = lazy(() =>
   import('./components/models/model-charts').then((m) => ({
     default: m.ModelCharts,
@@ -365,6 +371,14 @@ export function Dashboard() {
                   <LazyModelTokenUsageCard
                     data={modelData}
                     loading={dataLoading}
+                  />
+                </Suspense>
+              </FadeIn>
+              <FadeIn delay={0.04}>
+                <Suspense fallback={<LogStatCardsFallback />}>
+                  <LazyModelGroupCacheCard
+                    filters={modelFilters}
+                    isAdmin={isAdmin}
                   />
                 </Suspense>
               </FadeIn>

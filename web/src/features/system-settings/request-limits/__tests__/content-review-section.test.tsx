@@ -17,7 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -27,9 +33,25 @@ import { SettingsPageProvider } from '../../components/settings-page-context'
 import type { ReviewSettings } from '../content-review-api'
 import { ContentReviewSection } from '../content-review-section'
 
+vi.mock('@/features/pricing/hooks/use-pricing-data', () => ({
+  usePricingData: () => ({
+    models: [
+      { model_name: 'gpt-a', enable_groups: ['fast'] },
+      { model_name: 'gpt-b', enable_groups: ['pro'] },
+      { model_name: 'claude-a', enable_groups: ['fast', 'pro'] },
+      { model_name: 'gemini-z', enable_groups: ['fast'] },
+      { model_name: 'deepseek-v3', enable_groups: ['basic'] },
+    ],
+    isLoading: false,
+    error: null,
+  }),
+}))
+
 const saved: ReviewSettings = {
   enabled: false,
   scope: 'all',
+  model_scope: 'all',
+  selected_models: [],
   user_id: 0,
   retention_days: 1,
   ai_enabled: false,
@@ -44,6 +66,9 @@ function renderSettings(initial = saved) {
   const get = vi
     .spyOn(api, 'get')
     .mockResolvedValueOnce({ data: { success: true, data: initial } })
+    .mockResolvedValueOnce({
+      data: { success: true, data: { records: 2, stored_bytes: 1234000 } },
+    })
     .mockResolvedValue({
       data: {
         success: true,
@@ -140,6 +165,8 @@ it('requires an account for single-user retention and saves the chosen vision mo
       {
         enabled: true,
         scope: 'user',
+        model_scope: 'all',
+        selected_models: [],
         user_id: 91,
         retention_days: 7,
         ai_enabled: true,
@@ -194,4 +221,82 @@ it('supports manual model entry and drops an unsaved key when the destination ch
     )
   )
   expect(post).not.toHaveBeenCalled()
+})
+
+it('requires confirmation and refreshes archive usage without submitting the settings form', async () => {
+  const { user, get, post, put } = renderSettings()
+  expect(await screen.findByText('1.2 MB')).toBeVisible()
+  expect(screen.getByText('2 retained requests')).toBeVisible()
+  const button = screen.getByRole('button', { name: 'Clear retained requests' })
+  await user.click(button)
+  await user.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', {
+      name: 'Cancel',
+    })
+  )
+  expect(post).not.toHaveBeenCalled()
+  const task = { task_id: 'cleanup-test', status: 'pending' }
+  post.mockResolvedValueOnce({ data: { success: true, data: task } })
+  get.mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: {
+        records: 0,
+        stored_bytes: 0,
+        task: { ...task, status: 'succeeded' },
+      },
+    },
+  })
+  await user.click(button)
+  const alert = screen.getByRole('alertdialog')
+  expect(
+    within(alert).getByText(/usage logs, settings and new requests/i)
+  ).toBeVisible()
+  await user.click(
+    within(alert).getByRole('button', { name: 'Clear retained requests' })
+  )
+  expect(await screen.findByText('0 retained requests')).toBeVisible()
+  expect(button).toBeDisabled()
+  expect(post).toHaveBeenCalledExactlyOnceWith(
+    '/api/content-review/storage/clear',
+    { confirmed: true },
+    expect.anything()
+  )
+  expect(put).not.toHaveBeenCalled()
+})
+
+it('filters the catalog while preserving selections across categories and refuses an empty scope', async () => {
+  const { user, put } = renderSettings({ ...saved, enabled: true })
+  await user.click(
+    await screen.findByRole('radio', { name: 'Specific models' })
+  )
+  const save = screen.getByRole('button', { name: 'Save Changes' })
+  await user.click(save)
+  expect(await screen.findByText('Select at least one model.')).toBeVisible()
+  expect(put).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('radio', { name: /GPT 2/ }))
+  const input = screen.getByPlaceholderText('Search models...')
+  await user.click(input)
+  expect(await screen.findByRole('option', { name: 'gpt-b' })).toBeVisible()
+  expect(
+    screen.queryByRole('option', { name: 'claude-a' })
+  ).not.toBeInTheDocument()
+  await user.click(screen.getByRole('option', { name: 'gpt-a' }))
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('radio', { name: /Claude 1/ }))
+  await user.click(input)
+  await user.click(await screen.findByRole('option', { name: 'claude-a' }))
+  await user.keyboard('{Escape}')
+  await user.click(save)
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/content-review/settings',
+      expect.objectContaining({
+        model_scope: 'selected',
+        selected_models: ['gpt-a', 'claude-a'],
+        scope: 'all',
+      }),
+      expect.anything()
+    )
+  )
 })

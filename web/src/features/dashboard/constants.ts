@@ -37,6 +37,14 @@ export const TIME_RANGE_BY_GRANULARITY = {
   week: 29,
 } as const
 
+export const MODEL_STAT_TONES = [
+  'info',
+  'success',
+  'chart-4',
+  'chart-2',
+  'warning',
+] as const
+
 export const TIME_GRANULARITY_OPTIONS = [
   { label: 'Hour', value: 'hour' },
   { label: 'Day', value: 'day' },

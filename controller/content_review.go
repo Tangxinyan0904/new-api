@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
@@ -40,9 +41,28 @@ func SaveContentReviewSettings(c *gin.Context) {
 		model.ContentReviewSetting
 		service.ReviewCredentials
 	}
-	if common.DecodeJson(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10), &input) != nil {
+	if common.DecodeJson(http.MaxBytesReader(c.Writer, c.Request.Body, 128<<10), &input) != nil {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
+	}
+	if input.ModelScope == "selected" && len(input.SelectedModels) > 0 {
+		// Use the same visible catalog as the model square. Keep existing
+		// selections editable even if a model temporarily goes offline.
+		groups := service.GetUserUsableGroups(common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+		catalog := filterPricingByUsableGroups(model.GetPricing(), groups)
+		allowed := make(map[string]bool, len(catalog))
+		for _, item := range catalog {
+			allowed[item.ModelName] = true
+		}
+		for _, name := range service.ContentReviewSettings().SelectedModels {
+			allowed[name] = true
+		}
+		for _, name := range input.SelectedModels {
+			if !allowed[name] {
+				common.ApiErrorT(c, "Choose models from the model catalog.")
+				return
+			}
+		}
 	}
 	if err := service.SaveContentReviewSetting(input.ContentReviewSetting, input.ReviewCredentials); err != nil {
 		common.ApiError(c, err)
@@ -66,6 +86,31 @@ func GetContentReviewModels(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, ids)
+}
+
+func GetContentReviewStorage(c *gin.Context) {
+	stats, err := service.ContentReviewStorage(c.Request.Context())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, stats)
+}
+
+func ClearContentReviewStorage(c *gin.Context) {
+	var input struct {
+		Confirmed bool `json:"confirmed"`
+	}
+	if common.DecodeJson(http.MaxBytesReader(c.Writer, c.Request.Body, 1024), &input) != nil || !input.Confirmed {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	task, err := service.StartReviewCleanup()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, task.ToResponse())
 }
 
 func GetRequestReview(c *gin.Context) {

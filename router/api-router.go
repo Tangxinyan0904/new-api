@@ -276,6 +276,8 @@ func SetApiRouter(router *gin.Engine) {
 			reviewRoute.GET("/settings", controller.GetContentReviewSettings)
 			reviewRoute.PUT("/settings", controller.SaveContentReviewSettings)
 			reviewRoute.POST("/models", controller.GetContentReviewModels)
+			reviewRoute.GET("/storage", controller.GetContentReviewStorage)
+			reviewRoute.POST("/storage/clear", controller.ClearContentReviewStorage)
 			reviewRoute.GET("/requests/:request_id", controller.GetRequestReview)
 			reviewRoute.GET("/requests/:request_id/body", controller.GetRequestReview)
 			reviewRoute.GET("/requests/:request_id/files/:part", controller.GetRequestReview)
@@ -473,6 +475,8 @@ func SetApiRouter(router *gin.Engine) {
 		dataRoute.GET("/self", middleware.UserAuth(), controller.GetUserQuotaDates)
 		dataRoute.GET("/activity", middleware.AdminAuth(), controller.GetAllRelayActivity)
 		dataRoute.GET("/self/activity", middleware.UserAuth(), controller.GetSelfRelayActivity)
+		dataRoute.GET("/model-cache", middleware.AdminAuth(), controller.GetAllModelGroupCache)
+		dataRoute.GET("/self/model-cache", middleware.UserAuth(), controller.GetSelfModelGroupCache)
 		dataRoute.GET("/flow", middleware.AdminAuth(), controller.GetAllFlowQuotaDates)
 		dataRoute.GET("/flow/self", middleware.UserAuth(), controller.GetUserFlowQuotaDates)
 

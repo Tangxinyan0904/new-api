@@ -252,6 +252,10 @@ func TestUsageLogRequestIPVisibility(t *testing.T) {
 }
 
 func verifyLogStatsUserScope(t *testing.T) {
+	require.NoError(t, model.DB.AutoMigrate(&model.SystemInstance{}))
+	t.Cleanup(service.BeginRelayRequest(41, 11))
+	t.Cleanup(service.BeginRelayRequest(42, 12))
+	require.NoError(t, model.DB.Create(&model.SystemInstance{NodeName: "review-peer", LastSeenAt: time.Now().Unix(), Info: `{"relay_activity":{"total":4,"users":{"41":2,"42":2}}}`}).Error)
 	const username = "usage%"
 	now := time.Now().Unix()
 	logs := []model.Log{
@@ -269,14 +273,14 @@ func verifyLogStatsUserScope(t *testing.T) {
 	historical := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-600, now-120)
 	own := callLogHandler(t, selfStat, 41, common.RoleCommonUser, historical)[0]
 	require.Equal(t, true, own["success"])
-	assert.Equal(t, map[string]any{"quota": 11.0, "rpm": 1.0, "tpm": 7.0}, own["data"])
+	assert.Equal(t, map[string]any{"quota": 11.0, "rpm": 1.0, "tpm": 7.0, "concurrency": 3.0}, own["data"])
 
 	missingID := callLogHandler(t, selfStat, 0, common.RoleCommonUser, "")[0]
 	assert.Equal(t, false, missingID["success"])
 
 	admin := callLogHandler(t, GetLogsStat, 3, common.RoleAdminUser, "username=usage%25")[0]
 	require.Equal(t, true, admin["success"])
-	assert.Equal(t, map[string]any{"quota": 30.0, "rpm": 2.0, "tpm": 17.0}, admin["data"])
+	assert.Equal(t, map[string]any{"quota": 30.0, "rpm": 2.0, "tpm": 17.0, "concurrency": 6.0}, admin["data"])
 }
 
 // Return the same transport error a driver reports during an outage, including
@@ -411,6 +415,39 @@ func TestAcquireLogExportLock(t *testing.T) {
 			releaseAgain()
 		})
 	}
+}
+
+func TestModelGroupCacheDatabaseMatrix(t *testing.T) {
+	forEachLogDatabase(t, func(t *testing.T, db *gorm.DB) {
+		require.NoError(t, db.AutoMigrate(&model.QuotaData{}))
+		now := time.Now().Unix()
+		data := []model.QuotaData{
+			{UserID: 1, Username: "alice", ModelName: "gpt", UseGroup: "fast", TokenID: 1, CreatedAt: now - 60, InputTokens: 100, CacheReadTokens: 100},
+			{UserID: 1, Username: "alice", ModelName: "gpt", UseGroup: "fast", TokenID: 2, CreatedAt: now, InputTokens: 900, CacheReadTokens: 100},
+			{UserID: 1, Username: "alice", ModelName: "gpt", UseGroup: "fast", TokenID: 3, CreatedAt: now, InputTokens: 0, CacheReadTokens: 500},
+			{UserID: 1, Username: "alice", ModelName: "gpt", UseGroup: "basic", CreatedAt: now, InputTokens: 700, CacheReadTokens: 200},
+			{UserID: 1, Username: "alice", ModelName: "gpt", UseGroup: "basic", CreatedAt: now - 7200, InputTokens: 4000, CacheReadTokens: 3000},
+			{UserID: 2, Username: "bob", ModelName: "gpt", UseGroup: "fast", CreatedAt: now, InputTokens: 1100, CacheReadTokens: 1100},
+			{UserID: 2, Username: "bob", ModelName: "claude", UseGroup: "basic", CreatedAt: now, InputTokens: 500, CacheReadTokens: 0},
+			{UserID: 2, Username: "bob", ModelName: "unknown", UseGroup: "", CreatedAt: now, InputTokens: 900},
+		}
+		require.NoError(t, db.Create(&data).Error)
+		query := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-3600, now+1)
+		own := callLogHandler(t, GetSelfModelGroupCache, 1, common.RoleCommonUser, query+"&username=bob")[0]
+		require.Equal(t, true, own["success"])
+		assert.Equal(t, []any{
+			map[string]any{"use_group": "fast", "model_name": "gpt", "input_tokens": 1000.0, "cache_read_tokens": 200.0},
+			map[string]any{"use_group": "basic", "model_name": "gpt", "input_tokens": 700.0, "cache_read_tokens": 200.0},
+		}, own["data"])
+		admin := callLogHandler(t, GetAllModelGroupCache, 3, common.RoleAdminUser, query+"&username=alice")[0]
+		assert.Equal(t, own["data"], admin["data"])
+		all := callLogHandler(t, GetAllModelGroupCache, 3, common.RoleAdminUser, query)[0]
+		require.Equal(t, true, all["success"])
+		items := all["data"].([]any)
+		require.Len(t, items, 3)
+		assert.Equal(t, map[string]any{"use_group": "fast", "model_name": "gpt", "input_tokens": 2100.0, "cache_read_tokens": 1300.0}, items[0])
+		assert.Equal(t, map[string]any{"use_group": "basic", "model_name": "claude", "input_tokens": 500.0, "cache_read_tokens": 0.0}, items[2])
+	})
 }
 
 func TestContentReviewLogDatabaseMatrix(t *testing.T) {
