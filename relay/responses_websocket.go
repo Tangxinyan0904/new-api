@@ -260,6 +260,7 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState, create responsesWSCreateRequest) (apiErr *types.NewAPIError) {
 	policy := service.RequestPolicy(c)
 	modelName := create.Request.Model
+	recordReply := service.ReviewSocketRecorder(c, modelName)
 	started := time.Now()
 	var info *relaycommon.RelayInfo
 	billingPrepared := false
@@ -283,6 +284,16 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		// so neither policy record belongs here.
 		if info != nil && billingPrepared {
 			apiErr = RefundFailedRequestBilling(c, info, apiErr)
+		}
+		// The terminal event is held until the middleware returns. Keep the
+		// client-facing version selected after the reply check, never an
+		// unfiltered upstream event or a different stream on this socket.
+		if recordReply != nil {
+			if apiErr == nil && state.terminal != nil && state.terminal.kind == websocket.TextMessage {
+				recordReply(state.terminal.body)
+			} else {
+				recordReply(nil)
+			}
 		}
 		// The request plugins' report hooks get the response once it settled.
 		requestplugin.Report(c, types.RelayFormatOpenAIResponses, info, ingressRecord, cmp.Or(apiErr, stopErr))
@@ -422,6 +433,8 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	socket := requestplugin.ResponsesSocket(c, info, func(message []byte) {
 		if err := s.writeClient(websocket.TextMessage, message); err != nil {
 			s.shutdown(websocket.CloseInternalServerErr, "")
+		} else if recordReply != nil {
+			recordReply(message)
 		}
 	})
 	// terminalOf is the event that ends the response for the client: the
@@ -578,6 +591,8 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 					stopErr = socket.Stopped()
 				} else if err := s.writeClient(incoming.kind, incoming.body); err != nil {
 					s.shutdown(websocket.CloseInternalServerErr, "")
+				} else if recordReply != nil && incoming.kind == websocket.TextMessage {
+					recordReply(incoming.body)
 				}
 			}
 			if accepted && pendingControl != nil {

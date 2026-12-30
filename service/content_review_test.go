@@ -2,16 +2,19 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -31,7 +34,7 @@ func setupReview(t *testing.T) *reviewService {
 	pool, err := db.DB()
 	require.NoError(t, err)
 	pool.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.ContentReview{}, &model.ContentReviewSetting{}, &model.Log{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.ContentReview{}, &model.ContentReviewBlock{}, &model.ContentReviewSetting{}, &model.Log{}, &model.SystemTask{}))
 	require.NoError(t, db.Create(&model.User{Id: 91, Username: "selected", AffCode: "selected"}).Error)
 	model.DB, model.LOG_DB = db, db
 	reviews = newReviewService()
@@ -68,6 +71,9 @@ func captureForReview(t *testing.T, id string, user int, typ string, body []byte
 		common.CleanupBodyStorage(c)
 		c.Set(common.KeyRequestBody, []byte(`{"prompt":"rewritten"}`))
 		c.Status(http.StatusCreated)
+		c.Header("Content-Type", "application/json")
+		_, err = c.Writer.WriteString(`{"choices":[{"message":{"content":"client-visible answer","reasoning_content":"public explanation"}}]}`)
+		require.NoError(t, err)
 	})
 	req := httptest.NewRequest("POST", "/v1/chat/completions?key=not-retained", bytes.NewReader(body))
 	req.Header.Set("Content-Type", typ)
@@ -101,6 +107,8 @@ func TestReviewScopeBodyAndExpiry(t *testing.T) {
 	disk, err := os.ReadFile(file)
 	require.NoError(t, err)
 	assert.NotContains(t, string(disk), "keep this input")
+	assert.NotContains(t, string(disk), "client-visible answer")
+	assert.NotContains(t, string(disk), "public explanation")
 	other, err := openReviewArchive(reviewDirectory(), s.policy.Load().ArchiveID)
 	require.NoError(t, err)
 	again, err := other.read(r)
@@ -119,7 +127,9 @@ func TestReviewScopeBodyAndExpiry(t *testing.T) {
 	t.Setenv("CONTENT_REVIEW_DIR", dir)
 	require.NoError(t, s.reload())
 	assert.False(t, ContentReviewSettings().StorageUnavailable)
-	disk[len(disk)-1] ^= 1
+	// Corrupt the request section. The last byte is now in the
+	// independently authenticated response (covered in the stream test).
+	disk[reviewHeaderSize] ^= 1
 	require.NoError(t, os.WriteFile(file, disk, 0600))
 	_, err = other.read(r)
 	require.Error(t, err)
@@ -129,6 +139,25 @@ func TestReviewScopeBodyAndExpiry(t *testing.T) {
 	assert.NoFileExists(t, file)
 	_, _, _, err = ReadContentReview("selected")
 	require.Error(t, err)
+}
+
+func TestReviewKeepsToolsAndHistoricalReasoningOutOfAIInput(t *testing.T) {
+	content, err := ParseReviewContent("application/json", []byte(`{"input":[
+   {"type":"message","role":"developer","content":"policy"},
+   {"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]},
+   {"type":"custom_tool_call","input":"private tool arguments"},
+   {"type":"custom_tool_call_output","output":"private tool result"},
+   {"type":"reasoning","encrypted_content":"ciphertext","summary":[]},
+   {"type":"message","role":"assistant","content":[{"type":"output_text","text":"old answer"}]}
+ ]}`))
+	require.NoError(t, err)
+	require.Len(t, content.Parts, 1)
+	assert.Equal(t, "hello", content.Parts[0].Text)
+
+	content, err = ParseReviewContent("application/json", []byte(`{"type":"response.create","response":{"input":[{"role":"user","content":"question"},{"role":"assistant","content":"past answer"}]}}`))
+	require.NoError(t, err)
+	require.Len(t, content.Parts, 1)
+	assert.Equal(t, "question", content.Parts[0].Text)
 }
 
 func TestReviewMultipartAndUserMessages(t *testing.T) {
@@ -223,7 +252,7 @@ func TestReviewAIUsesUserContentAfterRelay(t *testing.T) {
 	assert.Contains(t, string(forwarded), "vision-z")
 	assert.Contains(t, string(forwarded), "test policy")
 	assert.Contains(t, string(forwarded), "data:image/png;base64,")
-	for _, private := range []string{"gateway-credential", "private-system", "private-output", "customer-model", "not-retained"} {
+	for _, private := range []string{"gateway-credential", "private-system", "private-output", "customer-model", "not-retained", "client-visible answer", "public explanation"} {
 		assert.NotContains(t, string(forwarded), private)
 	}
 	require.NotEmpty(t, marker)
@@ -340,10 +369,12 @@ func TestReviewGracefulShutdownAndExpiry(t *testing.T) {
 	expiredAt := cfg.Cutoff(time.Now())
 	archive := reviews.policy.Load().archive
 	old := &model.ContentReview{RequestID: "expires", CreatedAt: expiredAt, Status: model.ReviewStored, UserID: 91}
-	require.NoError(t, archive.save(old, body))
+	require.NoError(t, archive.save(old, body, nil))
 	_, _, _, err = ReadContentReview("expires")
 	require.Error(t, err)
 	assert.FileExists(t, archive.path(old))
+	_, _, err = ReadContentReviewResponse("expires")
+	require.Error(t, err)
 	count, err := archive.purge(t.Context(), reviewRetentionCutoff{expiredBefore: expiredAt})
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
@@ -393,7 +424,7 @@ func TestReviewFormHidesCredentialsWithoutChangingUploads(t *testing.T) {
 func TestReviewStorageMeasuresEncryptedFilesAndClearsOnlySnapshot(t *testing.T) {
 	s := setupReview(t)
 	db := model.DB
-	require.NoError(t, db.AutoMigrate(&model.SystemTask{}, &model.SystemTaskLock{}))
+	require.NoError(t, db.AutoMigrate(&model.SystemTaskLock{}))
 	cfg := model.ContentReviewSetting{Enabled: true, Scope: "all", RetentionDays: 3, BaseURL: "https://review.example/v1"}
 	require.NoError(t, SaveContentReviewSetting(cfg, ReviewCredentials{APIKey: "test-only"}))
 	body := []byte(`{"prompt":"` + strings.Repeat("example text", 300) + `"}`)
@@ -496,4 +527,397 @@ func TestReviewScopeByRequestedModel(t *testing.T) {
 	captureForReview(t, "after-reset", 91, "application/json", []byte(`{"model":"another","input":"H"}`), "")
 	_, _, _, err = ReadContentReview("after-reset")
 	require.NoError(t, err)
+}
+
+// Requests and their client-facing replies are separate artifacts. Reading
+// the request for AI review must never include a response or its headers.
+func TestReviewStreamingResponse(t *testing.T) {
+	s := setupReview(t)
+	require.NoError(t, SaveContentReviewSetting(model.ContentReviewSetting{Enabled: true, Scope: "all", RetentionDays: 1, ModelScope: "selected", SelectedModels: []string{"original"}}, ReviewCredentials{}))
+	stream := strings.Join([]string{
+		`: keep-alive`,
+		`event: response.reasoning_summary_text.delta` + "\r\n" + `data: {"type":"response.reasoning_summary_text.delta","delta":"公开摘要"}`,
+		`data: {"type":"response.output_text.delta","delta":"你好"}`,
+		`data: {"type":"response.output_text.delta","delta":"，世界"}`,
+		`data: {"type":"response.output_text.done","text":"你好，世界"}`,
+		`data: {"type":"response.completed","response":{"output":[{"type":"reasoning","encrypted_content":"opaque","summary":[{"type":"summary_text","text":"公开摘要"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"你好，世界"}]}],"metadata":{"api_key":"private-field"}}}`,
+		`data: [DONE]`,
+	}, "\r\n\r\n") + "\r\n\r\n"
+	request := `{"model":"original","input":"hello"}`
+	engine := gin.New()
+	client := httptest.NewRecorder()
+	engine.POST("/v1/responses", func(c *gin.Context) {
+		c.Set("id", 91)
+		c.Set(common.RequestIdKey, "stream")
+		defer common.CleanupBodyStorage(c)
+		c.Next()
+	}, CaptureContentReview, func(c *gin.Context) {
+		c.Set(ReviewModelKey, "original")
+		c.Set("original_model", "remapped")
+		c.Header("Content-Type", "text/event-stream; charset=utf-8")
+		c.Header("Set-Cookie", "private-header")
+		n := strings.Index(stream, "你好") + 1
+		_, err := c.Writer.Write([]byte(stream[:n]))
+		require.NoError(t, err)
+		c.Writer.Flush()
+		assert.True(t, client.Flushed)
+		assert.Equal(t, stream[:n], client.Body.String())
+		_, err = c.Writer.WriteString(stream[n:])
+		require.NoError(t, err)
+	})
+	req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(request))
+	req.Header.Set("Content-Type", "application/json")
+	engine.ServeHTTP(client, req)
+	require.Equal(t, stream, client.Body.String())
+	r, raw, _, err := ReadContentReview("stream")
+	require.NoError(t, err)
+	assert.Equal(t, request, string(raw))
+	_, response, err := ReadContentReviewResponse("stream")
+	require.NoError(t, err)
+	require.NotNil(t, response)
+	assert.Equal(t, "text/event-stream", response.MediaType)
+	assert.Equal(t, 200, response.Status)
+	assert.False(t, response.Partial)
+	assert.Equal(t, strings.ReplaceAll(stream, "private-field", "[redacted]"), string(response.Body))
+	view := response.Preview()
+	assert.Equal(t, "你好，世界", view.Text)
+	assert.Equal(t, "公开摘要", view.Summary)
+	assert.Empty(t, view.Reasoning)
+	assert.NotContains(t, view.Preview, "private-header")
+	disk, err := os.ReadFile(s.policy.Load().archive.path(r))
+	require.NoError(t, err)
+	assert.EqualValues(t, len(disk), r.StoredBytes)
+	assert.NotContains(t, string(disk), "你好")
+	disk[len(disk)-1] ^= 1
+	require.NoError(t, os.WriteFile(s.policy.Load().archive.path(r), disk, 0600))
+	_, _, err = ReadContentReviewResponse("stream")
+	require.Error(t, err)
+	_, raw, _, err = ReadContentReview("stream")
+	require.NoError(t, err)
+	assert.Equal(t, request, string(raw))
+}
+
+func TestReviewReplyPreview(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, text, reasoning, summary string
+		encrypted                            bool
+	}{
+		{"chat", `{"choices":[{"message":{"role":"assistant","reasoning_content":"thinking","content":"reply"}}]}`, "reply", "thinking", "", false},
+		{"chat stream", "data: " + `{"choices":[{"delta":{"reasoning":"plan"}}]}` + "\n\ndata: " + `{"choices":[{"delta":{"content":"yes"}}]}` + "\n\ndata: [DONE]\n\n", "yes", "plan", "", false},
+		{"responses encrypted", `{"output":[{"type":"reasoning","summary":[],"encrypted_content":"not-readable"},{"type":"message","content":[{"type":"output_text","text":"reply"}]}]}`, "reply", "", "", true},
+		{"responses deltas", "data: " + `{"type":"response.reasoning_text.delta","delta":"plan"}` + "\n\ndata: " + `{"type":"response.output_text.delta","delta":"A"}` + "\n\ndata: " + `{"type":"response.output_text.delta","delta":"B"}` + "\n\n", "AB", "plan", "", false},
+		{"claude", `{"content":[{"type":"thinking","thinking":"plan","signature":"ignore"},{"type":"text","text":"reply"}]}`, "reply", "plan", "", false},
+		{"claude stream", "data: " + `{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"plan"}}` + "\n\ndata: " + `{"type":"content_block_delta","delta":{"type":"text_delta","text":"reply"}}` + "\n\n", "reply", "plan", "", false},
+		{"gemini", `{"candidates":[{"content":{"parts":[{"thought":true,"text":"plan"},{"text":"reply","thoughtSignature":"ignore"}]}}]}`, "reply", "plan", "", false},
+		{"tools", `{"output":[{"type":"function_call","arguments":"not a message"}]}`, "", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mime := "application/json"
+			if strings.HasPrefix(tc.body, "data:") {
+				mime = "text/event-stream"
+			}
+			response := ReviewResponse{Status: 200, MediaType: mime, Body: []byte(tc.body)}
+			view := response.Preview()
+			assert.Equal(t, tc.text, view.Text)
+			assert.Equal(t, tc.reasoning, view.Reasoning)
+			assert.Equal(t, tc.summary, view.Summary)
+			assert.Equal(t, tc.encrypted, view.Encrypted)
+		})
+	}
+}
+
+func TestReviewReplyLargeBodyLegacyAndCleanup(t *testing.T) {
+	s := setupReview(t)
+	require.NoError(t, SaveContentReviewSetting(model.ContentReviewSetting{Enabled: true, Scope: "all", RetentionDays: 1}, ReviewCredentials{}))
+	archive := s.policy.Load().archive
+	legacy := &model.ContentReview{RequestID: "old-format", CreatedAt: time.Now().Unix(), UserID: 91, Status: model.ReviewStored, MediaType: "application/json"}
+	const old = `{"input":"archived"}`
+	require.NoError(t, archive.save(legacy, []byte(old), nil))
+	_, reply, err := ReadContentReviewResponse(legacy.RequestID)
+	require.NoError(t, err)
+	assert.Nil(t, reply)
+	_, _, _, err = ReadContentReviewPair(legacy.RequestID)
+	require.Error(t, err)
+	_, body, _, err := ReadContentReview(legacy.RequestID)
+	require.NoError(t, err)
+	assert.Equal(t, old, string(body))
+	var buf reviewReplyBuffer
+	buf.response = ReviewResponse{MediaType: "application/json", Status: 200}
+	t.Cleanup(buf.close)
+	large := []byte(`{"choices":[{"message":{"content":"` + strings.Repeat("protected private reply", 50000) + `"}}],"token":"private-token"}`)
+	buf.appendData(archive, "long", large)
+	require.NotNil(t, buf.file)
+	tempPath := buf.file.Name()
+	encrypted, err := os.ReadFile(tempPath)
+	require.NoError(t, err)
+	assert.False(t, bytes.Contains(encrypted, []byte("protected private reply")))
+	reply = buf.finish(archive, "long")
+	assert.False(t, reply.Partial)
+	buf.close()
+	assert.NoFileExists(t, tempPath)
+	r := &model.ContentReview{RequestID: "long", CreatedAt: time.Now().Unix(), UserID: 91, Status: model.ReviewStored, MediaType: "application/json"}
+	require.NoError(t, archive.save(r, []byte(old), reply))
+	_, reply, err = ReadContentReviewResponse("long")
+	require.NoError(t, err)
+	require.NotNil(t, reply)
+	assert.Equal(t, bytes.ReplaceAll(large, []byte("private-token"), []byte("[redacted]")), reply.Body)
+	assert.True(t, reply.Preview().HasMore)
+	stats, err := ContentReviewStorage(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, legacy.StoredBytes+r.StoredBytes, stats.StoredBytes)
+	_, err = archive.purge(t.Context(), reviewRetentionCutoff{storedThrough: r.StoredAt})
+	require.NoError(t, err)
+	assert.NoFileExists(t, archive.path(r))
+	_, _, err = ReadContentReviewResponse("long")
+	require.Error(t, err)
+}
+
+func TestReviewReplyEventsAndPartialWrites(t *testing.T) {
+	setupReview(t)
+	require.NoError(t, SaveContentReviewSetting(model.ContentReviewSetting{Enabled: true, Scope: "all", RetentionDays: 1}, ReviewCredentials{}))
+	session := gin.New()
+	session.POST("/v1/responses", func(c *gin.Context) {
+		c.Set("id", 91)
+		c.Set(common.RequestIdKey, "socket")
+		defer common.CleanupBodyStorage(c)
+		c.Next()
+	}, CaptureContentReview, func(c *gin.Context) {
+		record := ReviewSocketRecorder(c, "demo")
+		require.NotNil(t, record)
+		record([]byte("{\"type\":\"response.output_text.delta\",\n\"api_key\":\"remove\",\"delta\":\"visible\"}"))
+		record(nil)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"demo","input":"hello"}`))
+	req.Header.Set("Content-Type", "application/json")
+	session.ServeHTTP(httptest.NewRecorder(), req)
+	_, reply, err := ReadContentReviewResponse("socket")
+	require.NoError(t, err)
+	require.NotNil(t, reply)
+	assert.Contains(t, string(reply.Body), "[redacted]")
+	assert.NotContains(t, string(reply.Body), "remove")
+	assert.True(t, reply.Partial)
+	assert.Equal(t, "visible", reply.Preview().Text)
+}
+
+// The same conversation may be interleaved with unrelated calls, or
+// received out of order. A retained reply must belong only to its own ID.
+func TestReviewSharedHistoryAndExpiry(t *testing.T) {
+	s := setupReview(t)
+	require.NoError(t, SaveContentReviewSetting(model.ContentReviewSetting{Enabled: true, Scope: "all", RetentionDays: 2}, ReviewCredentials{}))
+	a := s.policy.Load().archive
+	base := time.Now().Unix() - 600
+	history := strings.Repeat("本文是跨字节的历史记录。", 16000)
+	inputs := map[string]string{}
+	for i, id := range []string{"one", "other", "five", "three"} {
+		uid := 91
+		if id == "other" {
+			uid = 92
+		}
+		input := ` { "model":"example", "temperature":0.000,"tag":"` + id + `", "input" : [{"type":"message","role":"user","content":"` + history + `"},{"role":"user","content":"` + id + `"}], "extra":9007199254740993 } `
+		inputs[id] = input
+		r := &model.ContentReview{RequestID: id, UserID: uid, CreatedAt: base + int64(i), MediaType: "application/json", Status: model.ReviewStored}
+		require.NoError(t, a.save(r, []byte(input), &ReviewResponse{Status: 200, MediaType: "text/plain", Body: []byte("answer-" + id)}))
+	}
+	stats, err := ContentReviewStorage(t.Context())
+	require.NoError(t, err)
+	assert.EqualValues(t, 4, stats.Records)
+	assert.Positive(t, stats.SavedBytes)
+	var blocks []model.ContentReviewBlock
+	require.NoError(t, model.DB.Find(&blocks).Error)
+	require.NotEmpty(t, blocks)
+	var one, three int
+	for _, b := range blocks {
+		if b.RefCount == 1 {
+			one++
+		} else if b.RefCount == 3 {
+			three++
+		} else {
+			t.Fatalf("unexpected shared reference count %d", b.RefCount)
+		}
+	}
+	assert.Positive(t, one)
+	assert.Equal(t, one, three)
+	var disk int64
+	require.NoError(t, filepath.WalkDir(a.dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() && entry.Name() != ".archive-key" {
+			data, e := os.ReadFile(path)
+			if e != nil {
+				return e
+			}
+			disk += int64(len(data))
+			assert.False(t, bytes.Contains(data, []byte("本文是跨字节")))
+		}
+		return nil
+	}))
+	assert.Equal(t, disk, stats.StoredBytes)
+	n, err := a.purge(t.Context(), reviewRetentionCutoff{expiredBefore: base + 1})
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	_, _, _, err = ReadContentReview("one")
+	require.Error(t, err)
+	require.NoError(t, s.reload())
+	for _, id := range []string{"three", "five"} {
+		_, data, _, e := ReadContentReview(id)
+		require.NoError(t, e)
+		assert.Equal(t, inputs[id], string(data))
+		_, reply, e := ReadContentReviewResponse(id)
+		require.NoError(t, e)
+		assert.Equal(t, "answer-"+id, string(reply.Body))
+	}
+	after, err := ContentReviewStorage(t.Context())
+	require.NoError(t, err)
+	assert.Less(t, after.StoredBytes, stats.StoredBytes)
+	assert.Greater(t, after.SavedBytes, int64(0))
+	n, err = a.purge(t.Context(), reviewRetentionCutoff{expiredBefore: base + 3})
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	after, err = ContentReviewStorage(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, after.Records)
+	assert.Zero(t, after.StoredBytes)
+	assert.Zero(t, after.SavedBytes)
+	var count int64
+	require.NoError(t, model.DB.Model(&model.ContentReviewBlock{}).Count(&count).Error)
+	assert.Zero(t, count)
+	require.NoError(t, filepath.WalkDir(a.dir, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			assert.Equal(t, ".archive-key", entry.Name())
+		}
+		return err
+	}))
+}
+
+func TestReviewResponseLargePreviewAndInterruptedEvents(t *testing.T) {
+	text := strings.Repeat("你好，世界。", 22000)
+	r := ReviewResponse{MediaType: "application/json", Body: []byte(`{"choices":[{"message":{"content":"` + text + `"}}]}`)}
+	before := bytes.Clone(r.Body)
+	v := r.Preview()
+	assert.True(t, v.HasMore)
+	assert.Less(t, len(v.Text), len(text))
+	assert.True(t, utf8.ValidString(v.Text))
+	assert.True(t, strings.HasPrefix(text, v.Text))
+	assert.Equal(t, before, r.Body)
+	r = ReviewResponse{MediaType: "text/event-stream", Body: []byte("data: " + `{"type":"response.output_item.done","item":{"type":"message","content":[{"type":"output_text","text":"first"}]}}` + "\n\ndata: " + `{"type":"response.output_text.delta","delta":"first"}` + "\n\ndata: " + `{"type":"response.output_text.delta","delta":" second"}` + "\n\ndata: " + `{"type":"response.incomplete","response":{}}` + "\n\n")}
+	v = r.Preview()
+	assert.Equal(t, "first second", v.Text)
+	assert.True(t, v.Partial)
+}
+
+func TestReviewGrowingHistoryAndIndependentResponses(t *testing.T) {
+	s := setupReview(t)
+	require.NoError(t, SaveContentReviewSetting(model.ContentReviewSetting{Enabled: true, Scope: "all", RetentionDays: 1}, ReviewCredentials{}))
+	a := s.policy.Load().archive
+	first := `{"role":"user","content":"` + strings.Repeat("测试甲", 2600) + `"}`
+	second := `{"role":"user","content":"` + strings.Repeat("测试乙", 4500) + `"}`
+	past := &model.ContentReview{UserID: 91, RequestID: "early", MediaType: "application/json", CreatedAt: time.Now().Unix()}
+	next := &model.ContentReview{UserID: 91, RequestID: "later", MediaType: "application/json", CreatedAt: time.Now().Unix()}
+	require.NoError(t, a.save(past, []byte(`{"messages":[`+first+`]}`), &ReviewResponse{MediaType: "text/plain", Body: []byte("a")}))
+	large := []byte(`{"model":"new","messages":[` + first + "," + second + `]}`)
+	require.NoError(t, a.save(next, large, &ReviewResponse{MediaType: "text/plain", Body: []byte("b")}))
+	require.NotEmpty(t, past.History)
+	require.NotEmpty(t, next.History)
+	assert.Equal(t, past.History[0], next.History[0])
+	require.NoError(t, model.DB.Model(next).UpdateColumn("stored_at", past.StoredAt+1).Error)
+	n, err := a.purge(t.Context(), reviewRetentionCutoff{storedThrough: past.StoredAt})
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	_, body, _, err := ReadContentReview("later")
+	require.NoError(t, err)
+	assert.Equal(t, large, body)
+	path, err := reviewBlockPath(past.History[0])
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(a.dir, path), []byte("corrupt"), 0600))
+	_, _, _, err = ReadContentReview("later")
+	require.Error(t, err)
+	_, reply, err := ReadContentReviewResponse("later")
+	require.NoError(t, err)
+	require.NotNil(t, reply)
+	assert.Equal(t, "b", string(reply.Body))
+}
+
+// Appending a small turn to a large history should not store the whole
+// final partial megabyte again. The original spelling must still round-trip.
+func TestReviewLongConversationAppend(t *testing.T) {
+	s := setupReview(t)
+	require.NoError(t, SaveContentReviewSetting(model.ContentReviewSetting{Enabled: true, Scope: "all", RetentionDays: 1}, ReviewCredentials{}))
+	a := s.policy.Load().archive
+	first := `{"role":"user","content":"` + strings.Repeat("分段记录", 160*1024) + `"}`
+	more := `,{"role":"assistant","content":"` + strings.Repeat("回复", 3000) + `"}`
+	var earlier []string
+	for _, turn := range []struct{ id, extra string }{{"old-prefix", ""}, {"new-turn", more}} {
+		input := []byte(`{"type":"response.create","response":{"input":[` + first + turn.extra + `]}}`)
+		r := &model.ContentReview{RequestID: turn.id, UserID: 91, CreatedAt: time.Now().Unix(), MediaType: "application/json"}
+		require.NoError(t, a.save(r, input, &ReviewResponse{MediaType: "text/plain", Body: []byte(turn.id)}))
+		got, body, reply, err := ReadContentReviewPair(turn.id)
+		require.NoError(t, err)
+		require.NotNil(t, reply)
+		assert.Equal(t, turn.id, string(reply.Body))
+		assert.True(t, bytes.Equal(input, body))
+		require.NotEmpty(t, got.History)
+		if earlier != nil {
+			assert.Subset(t, got.History, earlier, "previously shared history was rewritten")
+		}
+		earlier = got.History
+	}
+}
+
+func TestReviewFallsBackWhenHistoryIsUnavailable(t *testing.T) {
+	s := setupReview(t)
+	require.NoError(t, SaveContentReviewSetting(model.ContentReviewSetting{Enabled: true, Scope: "all", RetentionDays: 1}, ReviewCredentials{}))
+	a := s.policy.Load().archive
+	require.NoError(t, os.WriteFile(filepath.Join(a.dir, "history"), []byte("unavailable"), 0600))
+	body := []byte(`{"contents":[{"role":"user","parts":[{"text":"` + strings.Repeat("long message", 3200) + `"}]}]}`)
+	rec := &model.ContentReview{RequestID: "fallback", UserID: 91, MediaType: "application/json", CreatedAt: time.Now().Unix()}
+	require.NoError(t, a.save(rec, body, &ReviewResponse{MediaType: "text/plain", Body: []byte("complete")}))
+	r, restored, _, err := ReadContentReview("fallback")
+	require.NoError(t, err)
+	assert.Empty(t, r.History)
+	assert.Equal(t, body, restored)
+	_, reply, err := ReadContentReviewResponse("fallback")
+	require.NoError(t, err)
+	require.NotNil(t, reply)
+	assert.Equal(t, "complete", string(reply.Body))
+}
+
+func TestReviewClientClosesAfterReceivingReply(t *testing.T) {
+	setupReview(t)
+	require.NoError(t, SaveContentReviewSetting(model.ContentReviewSetting{Enabled: true, Scope: "all", RetentionDays: 1}, ReviewCredentials{}))
+	for _, tc := range []struct {
+		id, mime, body string
+		partial        bool
+	}{
+		{"json-finished", "application/json", `{"choices":[{"message":{"content":"done"}}]}`, false},
+		{"stream-finished", "text/event-stream", "data: " + `{"type":"response.completed","response":{"output":[]}}` + "\n\n", false},
+		{"stream-unfinished", "text/event-stream", "data: " + `{"type":"response.output_text.delta","delta":"unfinished"}` + "\n\n", true},
+		{"done-sentinel", "text/event-stream", "data: [DONE]\n\n", false},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			engine := gin.New()
+			engine.POST("/v1/responses", func(c *gin.Context) {
+				c.Set("id", 91)
+				c.Set(common.RequestIdKey, tc.id)
+				defer common.CleanupBodyStorage(c)
+				c.Next()
+			}, CaptureContentReview, func(c *gin.Context) {
+				c.Header("Content-Type", tc.mime)
+				_, err := c.Writer.WriteString(tc.body)
+				require.NoError(t, err)
+				cancel() // The peer closes while the gateway finishes accounting.
+			})
+			req := httptest.NewRequestWithContext(ctx, "POST", "/v1/responses", strings.NewReader(`{"input":"test"}`))
+			req.Header.Set("Content-Type", "application/json")
+			engine.ServeHTTP(httptest.NewRecorder(), req)
+			_, body, reply, err := ReadContentReviewPair(tc.id)
+			require.NoError(t, err)
+			assert.Equal(t, `{"input":"test"}`, string(body))
+			require.NotNil(t, reply)
+			assert.Equal(t, tc.body, string(reply.Body))
+			assert.Equal(t, tc.partial, reply.Partial)
+		})
+	}
 }

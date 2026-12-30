@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/sync/semaphore"
@@ -43,6 +42,11 @@ type capturedRequest struct {
 	body   []byte
 	reader io.ReadCloser
 	policy *reviewPolicy
+	reply  *reviewReplyBuffer
+}
+
+func (job *capturedRequest) queuedBytes() int64 {
+	return min(job.record.Size+job.reply.size(), reviewBufferBudget)
 }
 
 type reviewService struct {
@@ -235,6 +239,8 @@ func CaptureContentReview(c *gin.Context) {
 		return
 	}
 	c.Set(ReviewCaptureKey, true)
+	writer := &reviewResponseWriter{ResponseWriter: c.Writer, ctx: c, policy: p, id: c.GetString(common.RequestIdKey), buffer: &reviewReplyBuffer{}}
+	c.Writer = writer
 	typ, params, _ := mime.ParseMediaType(c.GetHeader("Content-Type"))
 	if typ == "multipart/form-data" {
 		typ = mime.FormatMediaType(typ, map[string]string{"boundary": params["boundary"]})
@@ -246,15 +252,12 @@ func CaptureContentReview(c *gin.Context) {
 	defer func() {
 		// The distributor has resolved JSON, multipart and path-based models.
 		// Match the requested name, never an upstream mapping or the AI reviewer.
-		name := c.GetString(ReviewModelKey)
-		if name == "" {
-			name = common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
-		}
-		if name == "" {
-			name = c.GetString("resolved_task_model")
-		}
+		job.reply = writer.detach()
+		c.Writer = writer.ResponseWriter
+		name := reviewModelName(c)
 		current := s.policy.Load()
 		if !p.IncludesModel(name) || !current.Includes(uid) || !current.IncludesModel(name) {
+			job.reply.close()
 			if job.reader != nil {
 				_ = job.reader.Close()
 			}
@@ -263,7 +266,7 @@ func CaptureContentReview(c *gin.Context) {
 		job.record.CreatedAt = time.Now().Unix()
 		// Backpressure applies only after the relay has completed. Never drop
 		// a body just because other uploads have occupied the writer queue.
-		_ = s.buffer.Acquire(context.Background(), min(job.record.Size, reviewBufferBudget))
+		_ = s.buffer.Acquire(context.Background(), job.queuedBytes())
 		s.queueMu.RLock()
 		running := s.running
 		if running {
@@ -298,7 +301,8 @@ func (a *reviewArchive) isOwnReview(marker string, storage common.BodyStorage) b
 }
 
 func (s *reviewService) save(job capturedRequest) {
-	defer s.buffer.Release(min(job.record.Size, reviewBufferBudget))
+	defer s.buffer.Release(job.queuedBytes())
+	defer job.reply.close()
 	if job.reader != nil {
 		defer job.reader.Close()
 	}
@@ -327,7 +331,8 @@ func (s *reviewService) save(job capturedRequest) {
 		err = errors.New("unavailable archive")
 	}
 	if err == nil {
-		err = job.policy.archive.save(r, body)
+		reply := job.reply.finish(job.policy.archive, r.RequestID)
+		err = job.policy.archive.save(r, body, reply)
 	}
 	if err != nil {
 		common.SysError(common.LogText("content review storage failed for request %s", r.RequestID))
@@ -341,13 +346,45 @@ func (s *reviewService) save(job capturedRequest) {
 	}
 }
 
-// ReadContentReview rechecks expiry even when the cleaner is behind.
-func ReadContentReview(id string) (*model.ContentReview, []byte, string, error) {
+// Recheck expiry for every view and download even when the cleaner is behind.
+func retainedReview(id string) (*reviewPolicy, *model.ContentReview, error) {
 	policy := reviews.policy.Load()
 	if policy.archive == nil || len(id) == 0 || len(id) > 64 {
-		return nil, nil, "", errors.New("unavailable")
+		return nil, nil, errors.New("unavailable")
 	}
 	r, err := model.GetContentReview(id, policy.Cutoff(time.Now()))
+	if err != nil {
+		return nil, nil, err
+	}
+	return policy, r, nil
+}
+
+func ReadContentReviewResponse(id string) (*model.ContentReview, *ReviewResponse, error) {
+	policy, r, err := retainedReview(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	reply, err := policy.archive.readResponse(r)
+	return r, reply, err
+}
+
+// Read the two sections from one authorized, unexpired manifest. A legacy
+// request has no paired response and remains available via its body route.
+func ReadContentReviewPair(id string) (*model.ContentReview, []byte, *ReviewResponse, error) {
+	policy, r, err := retainedReview(id)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	reply, err := policy.archive.readResponse(r)
+	if err != nil || reply == nil {
+		return nil, nil, nil, errors.New("review response unavailable")
+	}
+	body, err := policy.archive.read(r)
+	return r, body, reply, err
+}
+
+func ReadContentReview(id string) (*model.ContentReview, []byte, string, error) {
+	policy, r, err := retainedReview(id)
 	if err != nil {
 		return nil, nil, "", err
 	}

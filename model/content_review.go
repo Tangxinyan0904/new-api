@@ -82,14 +82,17 @@ type ContentReview struct {
 	Size      int64  `json:"size"`
 	// StoredAt (microseconds) is the archive publication time, distinct
 	// from the request timestamp. A cleanup does not chase new arrivals.
-	StoredAt    int64  `json:"-" gorm:"index:idx_review_storage,priority:1;default:0"`
-	StoredBytes int64  `json:"-" gorm:"index:idx_review_storage,priority:2;default:0"`
-	MediaType   string `json:"media_type" gorm:"type:text"`
-	Status      string `json:"status" gorm:"size:16;index:idx_review_due,priority:1"`
-	Revision    string `json:"-" gorm:"size:64;index:idx_review_due,priority:2"`
-	DueAt       int64  `json:"-" gorm:"index:idx_review_due,priority:3"`
-	Attempts    int    `json:"-"`
-	Result      string `json:"-" gorm:"type:text"`
+	StoredAt    int64 `json:"-" gorm:"index:idx_review_storage,priority:1;default:0"`
+	StoredBytes int64 `json:"-" gorm:"index:idx_review_storage,priority:2;default:0"`
+	// Ordered, user-bound references. A nil manifest denotes an ordinary
+	// self-contained request, including files written by older versions.
+	History   []string `json:"-" gorm:"type:text;serializer:json"`
+	MediaType string   `json:"media_type" gorm:"type:text"`
+	Status    string   `json:"status" gorm:"size:16;index:idx_review_due,priority:1"`
+	Revision  string   `json:"-" gorm:"size:64;index:idx_review_due,priority:2"`
+	DueAt     int64    `json:"-" gorm:"index:idx_review_due,priority:3"`
+	Attempts  int      `json:"-"`
+	Result    string   `json:"-" gorm:"type:text"`
 }
 
 func GetContentReview(id string, since int64) (*ContentReview, error) {

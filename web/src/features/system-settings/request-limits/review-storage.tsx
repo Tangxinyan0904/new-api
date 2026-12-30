@@ -126,12 +126,22 @@ export function ReviewStoragePanel() {
                   <span className='text-muted-foreground text-xs'>
                     {t('{{records}} retained requests', { records })}
                   </span>
+                  {Boolean(storage.data.saved_bytes) && (
+                    <span className='text-primary text-xs font-medium'>
+                      {t('Saved {{size}} by sharing history', {
+                        size: formatBytes(
+                          storage.data.saved_bytes ?? 0,
+                          locale
+                        ),
+                      })}
+                    </span>
+                  )}
                 </>
               )}
             </div>
             <p className='text-muted-foreground text-xs leading-5'>
               {t(
-                'Compressed and encrypted request bodies, including images and attachments.'
+                'Compressed and encrypted requests, attachments and responses. Shared history is counted once.'
               )}
             </p>
           </div>
@@ -179,7 +189,7 @@ export function ReviewStoragePanel() {
         }}
         title={t('Clear all retained requests?')}
         desc={t(
-          'Permanently delete the stored request bodies, attachments and review results for all users. Usage logs, settings and new requests will be kept.'
+          'Permanently delete retained requests, attachments, responses and review results for all users. Usage logs, settings and new requests will be kept.'
         )}
         confirmText={t('Clear retained requests')}
         destructive

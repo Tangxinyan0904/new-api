@@ -180,14 +180,17 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"PUT /api/option/affiliate":        accessTokenScopeRule("option:write"),
 
 	// Request archives and provider credentials require a root browser session.
-	"GET /api/content-review/storage":                          accessTokenSessionRule,
-	"POST /api/content-review/storage/clear":                   accessTokenSessionRule,
-	"GET /api/content-review/settings":                         accessTokenSessionRule,
-	"PUT /api/content-review/settings":                         accessTokenSessionRule,
-	"POST /api/content-review/models":                          accessTokenSessionRule,
-	"GET /api/content-review/requests/:request_id":             accessTokenSessionRule,
-	"GET /api/content-review/requests/:request_id/body":        accessTokenSessionRule,
-	"GET /api/content-review/requests/:request_id/files/:part": accessTokenSessionRule,
+	"GET /api/content-review/storage":                            accessTokenSessionRule,
+	"POST /api/content-review/storage/clear":                     accessTokenSessionRule,
+	"GET /api/content-review/settings":                           accessTokenSessionRule,
+	"PUT /api/content-review/settings":                           accessTokenSessionRule,
+	"POST /api/content-review/models":                            accessTokenSessionRule,
+	"GET /api/content-review/requests/:request_id":               accessTokenSessionRule,
+	"GET /api/content-review/requests/:request_id/body":          accessTokenSessionRule,
+	"GET /api/content-review/requests/:request_id/files/:part":   accessTokenSessionRule,
+	"GET /api/content-review/requests/:request_id/archive":       accessTokenSessionRule,
+	"GET /api/content-review/requests/:request_id/response":      accessTokenSessionRule,
+	"GET /api/content-review/requests/:request_id/response/body": accessTokenSessionRule,
 
 	// router/api-router.go: /api/rate-limit
 	"PUT /api/rate-limit":                                    accessTokenScopeRule("option:write"),

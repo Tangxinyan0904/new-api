@@ -67,7 +67,10 @@ function renderSettings(initial = saved) {
     .spyOn(api, 'get')
     .mockResolvedValueOnce({ data: { success: true, data: initial } })
     .mockResolvedValueOnce({
-      data: { success: true, data: { records: 2, stored_bytes: 1234000 } },
+      data: {
+        success: true,
+        data: { records: 2, stored_bytes: 1234000, saved_bytes: 2048 },
+      },
     })
     .mockResolvedValue({
       data: {
@@ -227,6 +230,7 @@ it('requires confirmation and refreshes archive usage without submitting the set
   const { user, get, post, put } = renderSettings()
   expect(await screen.findByText('1.2 MB')).toBeVisible()
   expect(screen.getByText('2 retained requests')).toBeVisible()
+  expect(screen.getByText(/Saved .*KB by sharing history/)).toBeVisible()
   const button = screen.getByRole('button', { name: 'Clear retained requests' })
   await user.click(button)
   await user.click(
@@ -256,6 +260,7 @@ it('requires confirmation and refreshes archive usage without submitting the set
     within(alert).getByRole('button', { name: 'Clear retained requests' })
   )
   expect(await screen.findByText('0 retained requests')).toBeVisible()
+  expect(screen.queryByText(/by sharing history/)).not.toBeInTheDocument()
   expect(button).toBeDisabled()
   expect(post).toHaveBeenCalledExactlyOnceWith(
     '/api/content-review/storage/clear',

@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"archive/zip"
+	"io"
 	"mime"
 	"net/http"
 	"strconv"
@@ -113,16 +115,42 @@ func ClearContentReviewStorage(c *gin.Context) {
 	common.ApiSuccess(c, task.ToResponse())
 }
 
+func logReviewAccess(c *gin.Context, r *model.ContentReview) {
+	model.RecordOperationAuditLog(c.GetInt("id"), c.GetInt("role"), "Viewed a retained request", c.ClientIP(), "generic",
+		model.AuditFields{"method": c.Request.Method, "route": c.FullPath(), "request_id": r.RequestID, "user_id": r.UserID},
+		&model.AuditAdminInfo{AdminID: c.GetInt("id"), AdminUsername: c.GetString("username"), AdminRole: c.GetInt("role"), AuthMethod: "session"},
+		&model.AuditRequestInfo{Method: c.Request.Method, Route: c.FullPath(), Path: c.FullPath(), Status: http.StatusOK, Success: true}, c)
+}
+
+func GetReviewResponse(c *gin.Context) {
+	r, reply, err := service.ReadContentReviewResponse(c.Param("request_id"))
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("This request is unavailable or has expired."))
+		return
+	}
+	logReviewAccess(c, r)
+	if strings.HasSuffix(c.FullPath(), "/body") {
+		if reply == nil {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		serveReviewAttachment(c, "response.bin", reply.Body)
+		return
+	}
+	if reply == nil {
+		common.ApiSuccess(c, nil)
+		return
+	}
+	common.ApiSuccess(c, reply.Preview())
+}
+
 func GetRequestReview(c *gin.Context) {
 	r, body, reason, err := service.ReadContentReview(c.Param("request_id"))
 	if err != nil {
 		common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("This request is unavailable or has expired."))
 		return
 	}
-	model.RecordOperationAuditLog(c.GetInt("id"), c.GetInt("role"), "Viewed a retained request", c.ClientIP(), "generic",
-		model.AuditFields{"method": c.Request.Method, "route": c.FullPath(), "request_id": r.RequestID, "user_id": r.UserID},
-		&model.AuditAdminInfo{AdminID: c.GetInt("id"), AdminUsername: c.GetString("username"), AdminRole: c.GetInt("role"), AuthMethod: "session"},
-		&model.AuditRequestInfo{Method: c.Request.Method, Route: c.FullPath(), Path: c.FullPath(), Status: http.StatusOK, Success: true}, c)
+	logReviewAccess(c, r)
 	if strings.HasSuffix(c.FullPath(), "/body") {
 		serveReviewAttachment(c, "request.bin", body)
 		return
@@ -165,10 +193,68 @@ func GetRequestReview(c *gin.Context) {
 	})
 }
 
-func serveReviewAttachment(c *gin.Context, name string, data []byte) {
+func DownloadReviewArchive(c *gin.Context) {
+	r, request, reply, err := service.ReadContentReviewPair(c.Param("request_id"))
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("This request is unavailable or has expired."))
+		return
+	}
+	logReviewAccess(c, r)
+	reviewAttachmentHeaders(c, "review.zip")
+	if err := writeReviewArchive(c.Writer, r, request, reply); err != nil {
+		// A failed download must not append an API error to a partial ZIP.
+		c.Abort()
+	}
+}
+
+// Use fixed entry names and stream the ZIP directly to the client. No
+// plaintext archive or uploaded filename ever enters the filesystem.
+func writeReviewArchive(dst io.Writer, r *model.ContentReview, request []byte, reply *service.ReviewResponse) error {
+	meta, err := common.Marshal(gin.H{
+		"request_id": r.RequestID, "request_media_type": r.MediaType,
+		"request_bytes": len(request), "response_bytes": len(reply.Body), "response": reply,
+	})
+	if err != nil {
+		return err
+	}
+	archive := zip.NewWriter(dst)
+	for _, file := range []struct {
+		name, mediaType string
+		body            []byte
+	}{
+		{"metadata", "application/json", meta},
+		{"request", r.MediaType, request},
+		{"response", reply.MediaType, reply.Body},
+	} {
+		suffix := ".bin"
+		switch {
+		case file.mediaType == "application/json" || strings.HasSuffix(file.mediaType, "+json"):
+			suffix = ".json"
+		case file.mediaType == "text/event-stream":
+			suffix = ".sse"
+		case file.mediaType == "text/plain":
+			suffix = ".txt"
+		}
+		entry, err := archive.Create(file.name + suffix)
+		if err != nil {
+			return err
+		}
+		if _, err := entry.Write(file.body); err != nil {
+			return err
+		}
+	}
+	return archive.Close()
+}
+
+func reviewAttachmentHeaders(c *gin.Context, name string) {
+	c.Header("Content-Type", "application/octet-stream")
 	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+}
+
+func serveReviewAttachment(c *gin.Context, name string, data []byte) {
+	reviewAttachmentHeaders(c, name)
 	c.Data(http.StatusOK, "application/octet-stream", data)
 }
 

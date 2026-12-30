@@ -213,7 +213,7 @@ function ReviewSettingsForm({ saved }: { saved: ReviewSettings }) {
             onCheckedChange={(v) => set('enabled', v)}
             label={t('Retain API requests')}
             description={t(
-              'Save full request bodies, including images and files. Only root administrators can view them in Usage Logs.'
+              'Keep requests, attachments and model responses together. Only root administrators can view or download them in Usage Logs.'
             )}
           />
           {enabled && (
@@ -327,7 +327,7 @@ function ReviewSettingsForm({ saved }: { saved: ReviewSettings }) {
           )}
           <p className='text-muted-foreground pb-1 text-xs leading-5'>
             {t(
-              'Large uploads use disk space. Expired copies are deleted automatically. Turning retention off stops new captures.'
+              'Repeated history is shared only within the same account. Each request keeps its own response up to 128 MiB. Expired records are removed automatically.'
             )}
           </p>
         </SettingsControlGroup>
@@ -339,7 +339,7 @@ function ReviewSettingsForm({ saved }: { saved: ReviewSettings }) {
               onCheckedChange={(v) => set('ai_enabled', v)}
               label={t('Automatic AI review after requests')}
               description={t(
-                'After the request ends, send user text and images to the chosen model. Only flag violations and record reasons. No automatic bans.'
+                'Only user text and images go to the review model. Responses are excluded. Violations are flagged with reasons, without automatic bans.'
               )}
             />
             {ai && (

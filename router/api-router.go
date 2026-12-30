@@ -280,6 +280,9 @@ func SetApiRouter(router *gin.Engine) {
 			reviewRoute.POST("/storage/clear", controller.ClearContentReviewStorage)
 			reviewRoute.GET("/requests/:request_id", controller.GetRequestReview)
 			reviewRoute.GET("/requests/:request_id/body", controller.GetRequestReview)
+			reviewRoute.GET("/requests/:request_id/archive", controller.DownloadReviewArchive)
+			reviewRoute.GET("/requests/:request_id/response", controller.GetReviewResponse)
+			reviewRoute.GET("/requests/:request_id/response/body", controller.GetReviewResponse)
 			reviewRoute.GET("/requests/:request_id/files/:part", controller.GetRequestReview)
 		}
 		rateLimitRoute := apiRouter.Group("/rate-limit")

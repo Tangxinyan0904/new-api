@@ -238,7 +238,13 @@ func (c *ReviewContent) collect(value any, field string, depth int) {
 		}
 		typ, _ := v["type"].(string)
 		switch typ {
-		case "tool_result", "tool_use", "function_call", "function_call_output", "reasoning", "output_text", "thinking":
+		case "response.create":
+			if response, ok := v["response"].(map[string]any); ok {
+				c.collect(response["input"], "input", depth+1)
+				return
+			}
+		case "tool_result", "tool_use", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output",
+			"server_tool_use", "computer_call", "computer_call_output", "reasoning", "output_text", "thinking", "redacted_thinking":
 			return
 		case "input_file", "file", "document", "input_audio":
 			// These blocks can be downloaded in the console, but are never
