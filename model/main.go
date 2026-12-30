@@ -361,6 +361,7 @@ func migrateDB() error {
 		&PaymentOrderWindow{},
 		&ContentReviewSetting{},
 		&ContentReview{},
+		&ContentReviewBlock{},
 		&WheelAccount{},
 		&WheelDraw{},
 		&WheelGrant{},

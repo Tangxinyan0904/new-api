@@ -117,3 +117,155 @@ it('loads retained content on demand, shows the reason and keeps the raw body se
     expect(client.getQueryData(['request-review', 'review-1'])).toBeUndefined()
   )
 })
+
+function showReview(response: unknown) {
+  const user = userEvent.setup()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const data = {
+    record: {
+      request_id: 'req',
+      status: 'stored',
+      size: 100,
+      media_type: 'application/json',
+    },
+    preview: '{"input":"test"}',
+    parts: [{ kind: 'text', index: 0, text: 'original input' }],
+    reason: '',
+    has_more: false,
+  }
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+    if (
+      url === '/api/content-review/requests/req/response/body' ||
+      url === '/api/content-review/requests/req/archive'
+    ) {
+      return {
+        data: new Blob(['data: example\n\n'], {
+          type: 'application/octet-stream',
+        }),
+      }
+    }
+    if (url === '/api/content-review/requests/req/response') {
+      if (response instanceof Error) throw response
+      return { data: { success: true, data: response } }
+    }
+    return { data: { success: true, data } }
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <ReviewRequestButton id='req' status='stored' />
+    </QueryClientProvider>
+  )
+  return { user, client, get }
+}
+
+it('shows response fields on demand, downloads the separate stream and forgets it on close', async () => {
+  const { user, client, get } = showReview({
+    status: 200,
+    media_type: 'text/event-stream',
+    size: 821,
+    partial: false,
+    encrypted: false,
+    text: 'Example response',
+    reasoning: 'Returned reasoning',
+    summary: 'Brief summary',
+    preview: 'data: example',
+    has_more: false,
+  })
+  const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  let filename = ''
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement
+  ) {
+    filename = this.download
+  })
+  await user.click(screen.getByRole('button', { name: 'View request' }))
+  expect(await screen.findByText('original input')).toBeVisible()
+  expect(get).toHaveBeenCalledTimes(1)
+  await user.click(screen.getByRole('tab', { name: 'Model response' }))
+  expect(await screen.findByText('Example response')).toBeVisible()
+  expect(screen.getByText('Returned reasoning')).toBeVisible()
+  expect(screen.getByText('Brief summary')).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'Model response' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  expect(screen.queryByText('data: example')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Raw response' }))
+  expect(await screen.findByText('data: example')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Download response' }))
+  await waitFor(() => expect(filename).toBe('req-response.sse'))
+  expect(create).toHaveBeenCalledOnce()
+  expect(revoke).toHaveBeenCalledWith('blob:local')
+  expect(get).toHaveBeenLastCalledWith(
+    '/api/content-review/requests/req/response/body',
+    expect.anything()
+  )
+  await user.click(
+    screen.getByRole('button', { name: 'Download request and response' })
+  )
+  await waitFor(() => expect(filename).toBe('req.zip'))
+  expect(get).toHaveBeenLastCalledWith(
+    '/api/content-review/requests/req/archive',
+    expect.anything()
+  )
+  await user.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  await waitFor(() =>
+    expect(
+      client.getQueryData(['request-review-response', 'req'])
+    ).toBeUndefined()
+  )
+})
+
+it('shows an unavailable state for an older request and still offers its request body', async () => {
+  const { user } = showReview(null)
+  await user.click(screen.getByRole('button', { name: 'View request' }))
+  await user.click(await screen.findByRole('tab', { name: 'Model response' }))
+  expect(
+    await screen.findByText('No response was retained for this request.')
+  ).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Download response' })
+  ).not.toBeInTheDocument()
+  await user.click(screen.getByRole('tab', { name: 'Request body' }))
+  expect(
+    await screen.findByRole('button', { name: 'Download request body' })
+  ).toBeVisible()
+})
+
+it('distinguishes encrypted reasoning from returned text and warns about a cut stream', async () => {
+  const { user } = showReview({
+    status: 200,
+    media_type: 'text/event-stream',
+    size: 8,
+    partial: true,
+    encrypted: true,
+    text: 'visible',
+    reasoning: '',
+    summary: '',
+    preview: '',
+    has_more: false,
+  })
+  await user.click(screen.getByRole('button', { name: 'View request' }))
+  await user.click(await screen.findByRole('tab', { name: 'Model response' }))
+  expect(await screen.findByText('visible')).toBeVisible()
+  expect(screen.getByText(/only encrypted reasoning/i)).toBeVisible()
+  expect(screen.getByText(/incomplete/i)).toBeVisible()
+})
+
+it('shows retry when the response expires after the original request was opened', async () => {
+  const { user } = showReview(new Error('expired'))
+  await user.click(screen.getByRole('button', { name: 'View request' }))
+  await user.click(await screen.findByRole('tab', { name: 'Model response' }))
+  expect(
+    await screen.findByText('This response is unavailable or has expired.')
+  ).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Download response' })
+  ).not.toBeInTheDocument()
+})

@@ -13,6 +13,7 @@ import (
 
 type ReviewStorage struct {
 	Records     int64                     `json:"records"`
+	SavedBytes  int64                     `json:"saved_bytes"`
 	StoredBytes int64                     `json:"stored_bytes"`
 	Task        *model.SystemTaskResponse `json:"task,omitempty" gorm:"-"`
 }
@@ -63,6 +64,16 @@ func ContentReviewStorage(ctx context.Context) (ReviewStorage, error) {
 		info := task.ToResponse()
 		stats.Task = &info
 	}
+	if err != nil {
+		return stats, err
+	}
+	var shared struct{ StoredBytes, SavedBytes int64 }
+	err = db.Model(&model.ContentReviewBlock{}).
+		Select(`COALESCE(SUM(stored_bytes), 0) AS stored_bytes,
+    COALESCE(SUM(CASE WHEN ref_count > 1 THEN (ref_count - 1) * stored_bytes ELSE 0 END), 0) AS saved_bytes`).
+		Scan(&shared).Error
+	stats.StoredBytes += shared.StoredBytes
+	stats.SavedBytes = shared.SavedBytes
 	if err != nil || stats.Records == 0 {
 		return stats, err
 	}

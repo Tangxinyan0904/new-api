@@ -30,6 +30,7 @@ export type ReviewCleanupTask = SystemTask<
 export interface ReviewStorage {
   records: number
   stored_bytes: number
+  saved_bytes?: number
   task?: ReviewCleanupTask
 }
 

@@ -34,6 +34,8 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type { UsageLog } from '../../data/schema'
 import { downloadLogFile } from '../../lib/export'
+import { getReviewBlob } from '../../lib/review'
+import { ReviewResponsePanel } from './review-response-panel'
 
 type ReviewStatus = NonNullable<UsageLog['review_status']>
 type Part = {
@@ -162,8 +164,9 @@ function ReviewDialog(props: { id: string; onClose: () => void }) {
             )}
           </div>
           <Tabs defaultValue='content' className='min-w-0'>
-            <TabsList className='w-full'>
+            <TabsList className='grid w-full grid-cols-3 group-data-horizontal/tabs:h-auto [&_[role=tab]]:min-w-0 [&_[role=tab]]:text-center [&_[role=tab]]:text-xs [&_[role=tab]]:whitespace-normal sm:[&_[role=tab]]:text-sm'>
               <TabsTrigger value='content'>{t('Request content')}</TabsTrigger>
+              <TabsTrigger value='response'>{t('Model response')}</TabsTrigger>
               <TabsTrigger value='body'>{t('Request body')}</TabsTrigger>
             </TabsList>
             <TabsContent
@@ -195,6 +198,9 @@ function ReviewDialog(props: { id: string; onClose: () => void }) {
                 )
               )}
             </TabsContent>
+            <TabsContent value='response'>
+              <ReviewResponsePanel id={props.id} path={path} />
+            </TabsContent>
             <TabsContent value='body'>
               <ReviewBody data={data} path={`${path}/body`} />
             </TabsContent>
@@ -203,14 +209,6 @@ function ReviewDialog(props: { id: string; onClose: () => void }) {
       )}
     </Dialog>
   )
-}
-
-async function getBlob(path: string, signal?: AbortSignal) {
-  const response = await api.get<Blob>(path, { responseType: 'blob', signal })
-  if (response.data.type.split(';')[0] !== 'application/octet-stream') {
-    throw new Error('Could not read the saved request.')
-  }
-  return response.data
 }
 
 function ReviewFile({
@@ -232,7 +230,7 @@ function ReviewFile({
     enabled: image && showImage,
     refetchOnWindowFocus: false,
     retry: false,
-    queryFn: ({ signal }) => getBlob(path, signal),
+    queryFn: ({ signal }) => getReviewBlob(path, signal),
   })
   useEffect(() => {
     if (!file.data || !image) return
@@ -245,7 +243,10 @@ function ReviewFile({
   const download = useMutation({
     gcTime: 0,
     mutationFn: async () =>
-      downloadLogFile(part.name || 'file', file.data ?? (await getBlob(path))),
+      downloadLogFile(
+        part.name || 'file',
+        file.data ?? (await getReviewBlob(path))
+      ),
   })
   if (part.url) {
     return (
@@ -318,7 +319,7 @@ function ReviewBody({ data, path }: { data: ReviewData; path: string }) {
   const read = useMutation({
     gcTime: 0,
     mutationFn: async (action: 'view' | 'download') => {
-      const blob = await getBlob(path)
+      const blob = await getReviewBlob(path)
       if (action === 'download') {
         const suffix = data.record.media_type.includes('json')
           ? '.json'

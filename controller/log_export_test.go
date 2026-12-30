@@ -1,9 +1,12 @@
 package controller
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -453,7 +456,7 @@ func TestModelGroupCacheDatabaseMatrix(t *testing.T) {
 func TestContentReviewLogDatabaseMatrix(t *testing.T) {
 	forEachLogDatabase(t, func(t *testing.T, db *gorm.DB) {
 		now := time.Now().Unix()
-		require.NoError(t, db.AutoMigrate(&model.ContentReview{}, &model.ContentReviewSetting{}))
+		require.NoError(t, db.AutoMigrate(&model.ContentReview{}, &model.ContentReviewBlock{}, &model.ContentReviewSetting{}))
 		seedExportLogs(t, db, model.LOG_DB, now)
 		records := []model.ContentReview{
 			{RequestID: "a-1", UserID: 1, CreatedAt: now - 300, Status: model.ReviewFlagged, Result: "private"},
@@ -552,4 +555,34 @@ func TestContentReviewAccessRequiresRootSession(t *testing.T) {
 		}
 		assert.Empty(t, logs)
 	}
+}
+
+func TestContentReviewArchiveDownload(t *testing.T) {
+	r := &model.ContentReview{RequestID: "review-download", MediaType: "application/json"}
+	request := []byte(`{ "input": "original" }`)
+	reply := &service.ReviewResponse{MediaType: "text/event-stream", Status: 200, Partial: true, Body: []byte("data: {\"reply\":\"回复\"}\r\n\r\n")}
+	var dst bytes.Buffer
+	require.NoError(t, writeReviewArchive(&dst, r, request, reply))
+	reader, err := zip.NewReader(bytes.NewReader(dst.Bytes()), int64(dst.Len()))
+	require.NoError(t, err)
+	require.Len(t, reader.File, 3)
+	files := map[string][]byte{}
+	for _, file := range reader.File {
+		stream, err := file.Open()
+		require.NoError(t, err)
+		files[file.Name], err = io.ReadAll(stream)
+		require.NoError(t, err)
+		require.NoError(t, stream.Close())
+	}
+	assert.Equal(t, request, files["request.json"])
+	assert.Equal(t, reply.Body, files["response.sse"])
+	var meta struct {
+		ID    string                 `json:"request_id"`
+		Reply service.ReviewResponse `json:"response"`
+	}
+	require.NoError(t, common.Unmarshal(files["metadata.json"], &meta))
+	assert.Equal(t, r.RequestID, meta.ID)
+	assert.True(t, meta.Reply.Partial)
+	assert.Equal(t, reply.Status, meta.Reply.Status)
+	assert.NotContains(t, string(files["metadata.json"]), "回复")
 }
