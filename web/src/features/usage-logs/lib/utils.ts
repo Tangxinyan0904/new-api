@@ -261,6 +261,9 @@ export async function fetchLogsByCategory(
       columnFilters,
       isAdmin,
     })
+    if (isAdmin && config.isRoot && searchParams.review === 'flagged') {
+      params.review_status = 'flagged'
+    }
     return isAdmin ? await getAllLogs(params) : await getUserLogs(params)
   }
 

@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { ContentReviewSection } from '../request-limits/content-review-section'
 import { GeoIPSection } from '../request-limits/geoip-section'
 import { OrderLimitSection } from '../request-limits/order-limit-section'
 import { OtherLimitsSection } from '../request-limits/other-limits-section'
@@ -54,6 +55,11 @@ const SECURITY_SECTIONS = [
     ),
   },
 
+  {
+    id: 'content-review',
+    titleKey: 'Content review',
+    build: () => <ContentReviewSection />,
+  },
   {
     id: 'order-limits',
     titleKey: 'Order Limits',

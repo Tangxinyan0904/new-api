@@ -1,0 +1,149 @@
+package controller
+
+import (
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+)
+
+// The review surface is for an authenticated root console session only.
+// An administrative log permission or a scoped access token is insufficient.
+func ContentReviewAccess(c *gin.Context) {
+	if !canViewRequestReviews(c) {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+		c.Abort()
+		return
+	}
+	c.Next()
+}
+
+func canViewRequestReviews(c *gin.Context) bool {
+	_, ok := middleware.GetSessionAuthIdentity(c)
+	return ok && c.GetInt("role") == common.RoleRootUser && !c.GetBool("use_access_token")
+}
+
+func GetContentReviewSettings(c *gin.Context) {
+	common.ApiSuccess(c, service.ContentReviewSettings())
+}
+
+func SaveContentReviewSettings(c *gin.Context) {
+	var input struct {
+		model.ContentReviewSetting
+		service.ReviewCredentials
+	}
+	if common.DecodeJson(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10), &input) != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if err := service.SaveContentReviewSetting(input.ContentReviewSetting, input.ReviewCredentials); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	GetContentReviewSettings(c)
+}
+
+func GetContentReviewModels(c *gin.Context) {
+	var input struct {
+		BaseURL string `json:"base_url"`
+		service.ReviewCredentials
+	}
+	if common.DecodeJson(http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10), &input) != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	ids, err := service.ListContentReviewModels(c.Request.Context(), input.BaseURL, input.ReviewCredentials)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, ids)
+}
+
+func GetRequestReview(c *gin.Context) {
+	r, body, reason, err := service.ReadContentReview(c.Param("request_id"))
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("This request is unavailable or has expired."))
+		return
+	}
+	model.RecordOperationAuditLog(c.GetInt("id"), c.GetInt("role"), "Viewed a retained request", c.ClientIP(), "generic",
+		model.AuditFields{"method": c.Request.Method, "route": c.FullPath(), "request_id": r.RequestID, "user_id": r.UserID},
+		&model.AuditAdminInfo{AdminID: c.GetInt("id"), AdminUsername: c.GetString("username"), AdminRole: c.GetInt("role"), AuthMethod: "session"},
+		&model.AuditRequestInfo{Method: c.Request.Method, Route: c.FullPath(), Path: c.FullPath(), Status: http.StatusOK, Success: true}, c)
+	if strings.HasSuffix(c.FullPath(), "/body") {
+		serveReviewAttachment(c, "request.bin", body)
+		return
+	}
+	content, err := service.ParseReviewContent(r.MediaType, body)
+	if err != nil {
+		common.ApiErrorT(c, "Could not read the saved request.")
+		return
+	}
+	if index, exists := c.Params.Get("part"); exists {
+		i, err := strconv.Atoi(index)
+		if err != nil || i < 0 || i >= len(content.Parts) || content.Parts[i].Data == nil {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		part := content.Parts[i]
+		serveReviewAttachment(c, part.Name, part.Data)
+		return
+	}
+	// Keep large binaries and inline image data out of the initial dialog.
+	// The complete retained body stays available for an explicit read.
+	var preview string
+	var shown int
+	if !strings.HasPrefix(r.MediaType, "multipart/") && utf8.Valid(body) {
+		end := min(len(body), 128<<10)
+		for end < len(body) && end > 0 && !utf8.RuneStart(body[end]) {
+			end--
+		}
+		shown = end
+		preview = string(body[:end])
+		if end == len(body) && (strings.Contains(r.MediaType, "json") || r.MediaType == "") {
+			if pretty, err := common.IndentJson(body); err == nil {
+				preview = string(pretty)
+			}
+		}
+	}
+	common.ApiSuccess(c, gin.H{
+		"record": r, "reason": reason, "parts": content.Parts, "fields": content.Fields,
+		"preview": preview, "has_more": shown < len(body),
+	})
+}
+
+func serveReviewAttachment(c *gin.Context, name string, data []byte) {
+	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+	c.Data(http.StatusOK, "application/octet-stream", data)
+}
+
+func adminUsageLogPage(c *gin.Context, page *common.PageInfo) ([]*model.Log, int64, error) {
+	filter := logFilterFromQuery(c, true)
+	root := canViewRequestReviews(c)
+	cfg := service.ContentReviewSettings()
+	since := cfg.Cutoff(time.Now())
+	if c.Query("review_status") == model.ReviewFlagged {
+		if !root {
+			return nil, 0, common.NewMessage("Unauthorized, insufficient privileges")
+		}
+		if cfg.ID == 0 {
+			return []*model.Log{}, 0, nil
+		}
+		filter.FlaggedSince = since
+	}
+	logs, total, err := model.GetAllLogs(filter, page.GetStartIdx(), page.GetPageSize())
+	if err == nil && root && cfg.ID != 0 {
+		err = model.AttachContentReviewStatus(logs, since, cfg.Revision)
+	}
+	return logs, total, err
+}

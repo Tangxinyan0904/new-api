@@ -412,3 +412,107 @@ func TestAcquireLogExportLock(t *testing.T) {
 		})
 	}
 }
+
+func TestContentReviewLogDatabaseMatrix(t *testing.T) {
+	forEachLogDatabase(t, func(t *testing.T, db *gorm.DB) {
+		now := time.Now().Unix()
+		require.NoError(t, db.AutoMigrate(&model.ContentReview{}, &model.ContentReviewSetting{}))
+		seedExportLogs(t, db, model.LOG_DB, now)
+		records := []model.ContentReview{
+			{RequestID: "a-1", UserID: 1, CreatedAt: now - 300, Status: model.ReviewFlagged, Result: "private"},
+			{RequestID: "a-2", UserID: 1, CreatedAt: now - 60, Status: model.ReviewPassed},
+			{RequestID: "b-1", UserID: 2, CreatedAt: now - 200, Status: model.ReviewFlagged},
+			{RequestID: "a-old", UserID: 1, CreatedAt: now - 86400, Status: model.ReviewFlagged},
+		}
+		require.NoError(t, db.Create(&records).Error)
+		check := func(t *testing.T) {
+			rows, total, err := model.GetAllLogs(model.LogFilter{FlaggedSince: now - 86400}, 0, 1)
+			require.NoError(t, err)
+			require.EqualValues(t, 2, total)
+			require.Len(t, rows, 1)
+			assert.Equal(t, "b-1", rows[0].RequestId)
+			require.NoError(t, model.AttachContentReviewStatus(rows, now-86400, ""))
+			assert.Equal(t, model.ReviewFlagged, rows[0].ReviewStatus)
+			page, total, err := model.GetAllLogs(model.LogFilter{FlaggedSince: now - 86400}, 1, 1)
+			require.NoError(t, err)
+			require.EqualValues(t, 2, total)
+			require.Len(t, page, 1)
+			assert.Equal(t, "a-1", page[0].RequestId)
+			rows, total, err = model.GetAllLogs(model.LogFilter{FlaggedSince: now - 86400, Username: "alice", Type: model.LogTypeConsume}, 0, 10)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, total)
+			require.Len(t, rows, 1)
+			assert.Equal(t, "a-1", rows[0].RequestId)
+			rows, total, err = model.GetAllLogs(model.LogFilter{Username: "alice"}, 0, 10)
+			require.NoError(t, err)
+			require.EqualValues(t, 3, total)
+			require.Len(t, rows, 3)
+			assert.Empty(t, rows[0].ReviewStatus)
+			require.NoError(t, model.AttachContentReviewStatus(rows, now-86400, ""))
+			assert.Equal(t, model.ReviewPassed, rows[0].ReviewStatus)
+			assert.Equal(t, model.ReviewFlagged, rows[1].ReviewStatus)
+			assert.Empty(t, rows[2].ReviewStatus)
+			raw, err := common.Marshal(rows)
+			require.NoError(t, err)
+			assert.NotContains(t, string(raw), "private")
+		}
+		t.Run("separate", check)
+		if !common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+			old := model.LOG_DB
+			t.Cleanup(func() { model.LOG_DB = old })
+			require.NoError(t, db.AutoMigrate(&model.Log{}))
+			var logs []model.Log
+			require.NoError(t, old.Find(&logs).Error)
+			require.NoError(t, db.Create(&logs).Error)
+			model.LOG_DB = db
+			t.Run("shared", check)
+		}
+		require.NoError(t, db.Create(&model.ContentReview{RequestID: "job", UserID: 1, CreatedAt: now, Status: model.ReviewQueued, DueAt: now}).Error)
+		job, err := model.ClaimContentReview(now, now-86400, "")
+		require.NoError(t, err)
+		require.NotNil(t, job)
+		second, err := model.ClaimContentReview(now, now-86400, "")
+		require.NoError(t, err)
+		assert.Nil(t, second)
+		newLease, err := model.ClaimContentReview(now+181, now-86400, "")
+		require.NoError(t, err)
+		require.NotNil(t, newLease)
+		require.NoError(t, job.Finish(model.ReviewPassed, "", 0))
+		require.NoError(t, newLease.Finish(model.ReviewFlagged, "private", 0))
+		saved, err := model.GetContentReview("job", now-86400)
+		require.NoError(t, err)
+		assert.Equal(t, model.ReviewFlagged, saved.Status)
+	})
+}
+
+func TestContentReviewAccessRequiresRootSession(t *testing.T) {
+	// This filter runs on the ordinary admin log route. It must enforce
+	// root session access even if no requests have been archived yet.
+	for _, tc := range []struct {
+		role                    int
+		pat, session, permitted bool
+	}{
+		{common.RoleAdminUser, false, true, false},
+		{common.RoleRootUser, true, true, false},
+		{common.RoleRootUser, false, false, false},
+		{common.RoleRootUser, false, true, true},
+	} {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/log/?review_status=flagged", nil)
+		ctx.Set("id", 1)
+		ctx.Set("role", tc.role)
+		ctx.Set("use_access_token", tc.pat)
+		if tc.session {
+			ctx.Set("session_id", "review-session")
+		}
+		ctx.Set("session_version", int64(1))
+		ctx.Set("auth_version", int64(1))
+		logs, _, err := adminUsageLogPage(ctx, common.GetPageQuery(ctx))
+		if tc.permitted {
+			require.NoError(t, err)
+		} else {
+			require.Error(t, err)
+		}
+		assert.Empty(t, logs)
+	}
+}

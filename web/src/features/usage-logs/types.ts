@@ -520,6 +520,7 @@ export interface TaskArtifactsResponse {
 // ============================================================================
 
 export interface GetLogsParams {
+  review_status?: 'flagged'
   p?: number
   page_size?: number
   type?: number
@@ -598,6 +599,7 @@ export interface GetTaskLogsParams {
  * Configuration for fetching logs by category
  */
 export interface FetchLogsConfig {
+  isRoot?: boolean
   logCategory: LogCategory
   isAdmin: boolean
   page: number

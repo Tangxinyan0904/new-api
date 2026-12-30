@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQueryClient, useIsFetching, useQuery } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
-import { Eye, EyeOff } from 'lucide-react'
+import { Eye, EyeOff, ShieldAlert } from 'lucide-react'
 import { useState, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -130,7 +130,8 @@ export function CommonLogsFilterBar<TData>(
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
-  const { isAdminView: isAdmin, viewAccess } = useLogsViewScope()
+  const { isAdminView: isAdmin, isRootView, viewAccess } = useLogsViewScope()
+  const flaggedOnly = isRootView && searchParams.review === 'flagged'
   const { sensitiveVisible, setSensitiveVisible } = useUsageLogsContext()
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
   const { data: adminGroups } = useQuery({
@@ -235,6 +236,7 @@ export function CommonLogsFilterBar<TData>(
         params: { section: 'common' },
         search: {
           ...filterParams,
+          ...(flaggedOnly ? { review: 'flagged' as const } : {}),
           type: [logType],
           page: 1,
         },
@@ -242,7 +244,14 @@ export function CommonLogsFilterBar<TData>(
       queryClient.invalidateQueries({ queryKey: ['logs'] })
       queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
     },
-    [activeDraft.timePinned, filters, logType, navigate, queryClient]
+    [
+      activeDraft.timePinned,
+      filters,
+      flaggedOnly,
+      logType,
+      navigate,
+      queryClient,
+    ]
   )
 
   const handleReset = useCallback(() => {
@@ -285,7 +294,11 @@ export function CommonLogsFilterBar<TData>(
 
   const hasTypeFilter = logType !== LOG_TYPE_ALL_VALUE
   const hasAdditionalFilters =
-    !!filters.model || !!filters.group || hasTypeFilter || hasExpandedFilters
+    flaggedOnly ||
+    !!filters.model ||
+    !!filters.group ||
+    hasTypeFilter ||
+    hasExpandedFilters
 
   const expandedFilterCount = [
     filters.token,
@@ -311,7 +324,28 @@ export function CommonLogsFilterBar<TData>(
     'Only used to find historical logs. New records are available in Audit Logs.'
   )
 
-  const statsBar = <CommonLogsStats />
+  const statsBar = flaggedOnly ? null : <CommonLogsStats />
+  const reviewFilter = isRootView && (
+    <Button
+      size='sm'
+      variant={flaggedOnly ? 'destructive' : 'outline'}
+      aria-pressed={flaggedOnly}
+      onClick={() =>
+        navigate({
+          to: '/usage-logs/$section',
+          params: { section: 'common' },
+          search: {
+            ...searchParams,
+            review: flaggedOnly ? undefined : 'flagged',
+            page: 1,
+          },
+        })
+      }
+    >
+      <ShieldAlert className='size-4' />
+      {t('Flagged only')}
+    </Button>
+  )
   const sensitiveToggle = (
     <Tooltip>
       <TooltipTrigger
@@ -504,8 +538,13 @@ export function CommonLogsFilterBar<TData>(
       table={props.table}
       compactMobile
       stats={statsBar}
-      actionStart={sensitiveToggle}
-      actionEnd={<ExportLogsDialog />}
+      actionStart={
+        <>
+          {sensitiveToggle}
+          {reviewFilter}
+        </>
+      }
+      actionEnd={flaggedOnly ? null : <ExportLogsDialog />}
       primaryFilters={
         <>
           {dateRangeFilter}

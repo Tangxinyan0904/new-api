@@ -271,6 +271,15 @@ func SetApiRouter(router *gin.Engine) {
 			optionRoute.POST("/waffo-pancake/subscription-product", controller.CreateWaffoPancakeSubscriptionProduct)
 			optionRoute.GET("/waffo-pancake/subscription-product-options", controller.ListWaffoPancakeSubscriptionProductOptions)
 		}
+		reviewRoute := apiRouter.Group("/content-review", middleware.RootAuth(), middleware.DisableCache(), controller.ContentReviewAccess)
+		{
+			reviewRoute.GET("/settings", controller.GetContentReviewSettings)
+			reviewRoute.PUT("/settings", controller.SaveContentReviewSettings)
+			reviewRoute.POST("/models", controller.GetContentReviewModels)
+			reviewRoute.GET("/requests/:request_id", controller.GetRequestReview)
+			reviewRoute.GET("/requests/:request_id/body", controller.GetRequestReview)
+			reviewRoute.GET("/requests/:request_id/files/:part", controller.GetRequestReview)
+		}
 		rateLimitRoute := apiRouter.Group("/rate-limit")
 		rateLimitRoute.Use(middleware.RootAuth())
 		{

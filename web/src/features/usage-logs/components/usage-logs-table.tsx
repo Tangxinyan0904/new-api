@@ -178,6 +178,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     ],
     queryFn: async () => {
       const result = await fetchLogsByCategory({
+        isRoot,
         logCategory,
         isAdmin,
         page: pagination.pageIndex + 1,
