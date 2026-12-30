@@ -359,6 +359,8 @@ func migrateDB() error {
 		&InvoiceFile{},
 		&InvoiceAdjustment{},
 		&PaymentOrderWindow{},
+		&ContentReviewSetting{},
+		&ContentReview{},
 		&WheelAccount{},
 		&WheelDraw{},
 		&WheelGrant{},

@@ -23,6 +23,7 @@ import {
   EMPTY_DASHBOARD_FILTERS,
   TIME_GRANULARITY_STORAGE_KEY,
   TIME_RANGE_PRESETS,
+  TODAY_RANGE,
   TIME_RANGE_BY_GRANULARITY,
 } from '@/features/dashboard/constants'
 import type {
@@ -31,7 +32,12 @@ import type {
   DashboardFilters,
   ModelAnalyticsChartTab,
 } from '@/features/dashboard/types'
-import { getRollingDateRange, type TimeGranularity } from '@/lib/time'
+import {
+  computeTimeRange,
+  getRollingDateRange,
+  getStartOfDay,
+  type TimeGranularity,
+} from '@/lib/time'
 
 function isTimeGranularity(value: unknown): value is TimeGranularity {
   return value === 'hour' || value === 'day' || value === 'week'
@@ -135,19 +141,33 @@ export function saveChartPreferences(
   )
 }
 
-export function getDefaultDays(granularity?: TimeGranularity): number {
-  if (!granularity) return getSavedChartPreferences().defaultTimeRangeDays
-  return TIME_RANGE_BY_GRANULARITY[getSavedGranularity(granularity)]
+export function buildDashboardRange(days: number, now = new Date()) {
+  const { start, end } =
+    days === TODAY_RANGE
+      ? { start: getStartOfDay(now), end: now }
+      : getRollingDateRange(days, now)
+  return { presetDays: days, start_timestamp: start, end_timestamp: end }
+}
+
+export function getDashboardTimeRange(filters?: DashboardFilters) {
+  const dates =
+    filters?.start_timestamp || filters?.end_timestamp
+      ? filters
+      : buildDefaultDashboardFilters()
+  // Preserve the existing fallback for a custom range with one blank date.
+  return computeTimeRange(
+    TIME_RANGE_BY_GRANULARITY[getSavedGranularity(filters?.time_granularity)],
+    dates.start_timestamp,
+    dates.end_timestamp
+  )
 }
 
 export function buildDefaultDashboardFilters(
   preferences: DashboardChartPreferences = getSavedChartPreferences()
 ): DashboardFilters {
-  const { start, end } = getRollingDateRange(preferences.defaultTimeRangeDays)
   return {
     ...EMPTY_DASHBOARD_FILTERS,
-    start_timestamp: start,
-    end_timestamp: end,
+    ...buildDashboardRange(preferences.defaultTimeRangeDays),
     time_granularity: preferences.defaultTimeGranularity,
   }
 }

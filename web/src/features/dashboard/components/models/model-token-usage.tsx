@@ -26,11 +26,11 @@ import {
 } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
-import type { IconBadgeTone } from '@/components/ui/icon-badge'
 import {
   StatStrip,
   type StatStripItem,
 } from '@/features/dashboard/components/ui/stat-strip'
+import { MODEL_STAT_TONES } from '@/features/dashboard/constants'
 import {
   aggregateModelTokenUsage,
   formatStatNumber,
@@ -39,17 +39,6 @@ import {
 import type { ModelTokenUsage, QuotaDataItem } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatPercent } from '@/lib/format'
-
-const TOP_MODEL_COUNT = 5
-
-/** The same tones, in order, as the stat cards above. */
-const MODEL_TONES: IconBadgeTone[] = [
-  'info',
-  'success',
-  'chart-4',
-  'chart-2',
-  'warning',
-]
 
 interface ModelTokenUsageCardProps {
   data: QuotaDataItem[]
@@ -98,6 +87,7 @@ function AllModelTokenUsageDialog(props: {
   return (
     <Dialog
       title={t('Model token usage')}
+      contentClassName='analytics-dialog'
       description={t('Every model used in the selected time range.')}
       trigger={
         <Button variant='ghost' size='sm' disabled={props.disabled}>
@@ -125,7 +115,7 @@ export function ModelTokenUsageCard(props: ModelTokenUsageCardProps) {
   )
 
   const items: StatStripItem[] = props.loading
-    ? MODEL_TONES.map((tone, index) => ({
+    ? MODEL_STAT_TONES.map((tone, index) => ({
         key: `loading-${index}`,
         title: '',
         value: '',
@@ -134,7 +124,7 @@ export function ModelTokenUsageCard(props: ModelTokenUsageCardProps) {
         iconTone: tone,
         loading: true,
       }))
-    : usage.slice(0, TOP_MODEL_COUNT).map((model, index) => {
+    : usage.slice(0, MODEL_STAT_TONES.length).map((model, index) => {
         const tokens = formatStatNumber(model.tokens, locale)
         return {
           key: model.model,
@@ -148,14 +138,14 @@ export function ModelTokenUsageCard(props: ModelTokenUsageCardProps) {
             rate: formatPercent(modelCacheHitRate(model)),
           }),
           icon: Boxes,
-          iconTone: MODEL_TONES[index],
+          iconTone: MODEL_STAT_TONES[index],
         }
       })
 
   return (
     <section
       aria-labelledby={headingId}
-      className='overflow-hidden rounded-lg border'
+      className='analytics-card overflow-hidden rounded-lg border'
     >
       <div className='flex items-center justify-between gap-2 border-b px-2.5 py-1 sm:px-5 sm:py-1.5'>
         <h2 id={headingId} className='text-sm font-semibold'>

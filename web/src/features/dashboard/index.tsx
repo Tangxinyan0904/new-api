@@ -38,11 +38,10 @@ import { ModelsChartPreferences } from './components/models/models-chart-prefere
 import { ModelsFilter } from './components/models/models-filter-dialog'
 import { OverviewDashboard } from './components/overview/overview-dashboard'
 import { DEFAULT_TIME_GRANULARITY } from './constants'
+import { useCurrentDashboardFilters } from './hooks/use-current-dashboard-filters'
 import {
   buildDefaultDashboardFilters,
-  getDefaultDays,
   getSavedChartPreferences,
-  getSavedGranularity,
   saveChartPreferences,
 } from './lib'
 import {
@@ -88,6 +87,12 @@ const LazyLogStatCards = lazy(() =>
 const LazyModelTokenUsageCard = lazy(() =>
   import('./components/models/model-token-usage').then((m) => ({
     default: m.ModelTokenUsageCard,
+  }))
+)
+
+const LazyModelGroupCacheCard = lazy(() =>
+  import('./components/models/model-group-cache').then((m) => ({
+    default: m.ModelGroupCacheCard,
   }))
 )
 
@@ -207,18 +212,16 @@ export function Dashboard() {
   const [dataLoading, setDataLoading] = useState(false)
   const [chartPreferences, setChartPreferences] =
     useState<DashboardChartPreferences>(() => getSavedChartPreferences())
-  const [modelFilters, setModelFilters] = useState<DashboardFilters>(() =>
-    buildDefaultDashboardFilters(getSavedChartPreferences())
+  const [appliedFilters, setModelFilters] = useState<DashboardFilters>(() =>
+    buildDefaultDashboardFilters(chartPreferences)
   )
+  const modelFilters = useCurrentDashboardFilters(appliedFilters)
   const [userChartsFilters, setUserChartsFilters] = useState<UserChartsFilters>(
-    () => {
-      const granularity = getSavedGranularity()
-      return {
-        timeGranularity: granularity,
-        selectedRange: getDefaultDays(granularity),
-        topUserLimit: 10,
-      }
-    }
+    () => ({
+      timeGranularity: chartPreferences.defaultTimeGranularity,
+      selectedRange: chartPreferences.defaultTimeRangeDays,
+      topUserLimit: 10,
+    })
   )
   const [flowSensitiveVisible, setFlowSensitiveVisible] = useState(true)
 
@@ -326,7 +329,7 @@ export function Dashboard() {
   }
 
   return (
-    <SectionPageLayout>
+    <SectionPageLayout className='analytics-page'>
       <SectionPageLayout.Title>{t(meta.titleKey)}</SectionPageLayout.Title>
       <SectionPageLayout.Content>
         <div className='space-y-3 sm:space-y-4'>
@@ -365,6 +368,14 @@ export function Dashboard() {
                   <LazyModelTokenUsageCard
                     data={modelData}
                     loading={dataLoading}
+                  />
+                </Suspense>
+              </FadeIn>
+              <FadeIn delay={0.04}>
+                <Suspense fallback={<LogStatCardsFallback />}>
+                  <LazyModelGroupCacheCard
+                    filters={modelFilters}
+                    isAdmin={isAdmin}
                   />
                 </Suspense>
               </FadeIn>

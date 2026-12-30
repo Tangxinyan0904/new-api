@@ -16,11 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { api } from '@/lib/api'
 
 import type { QuotaDataItem } from '../../../types'
+import { ModelGroupCacheCard } from '../model-group-cache'
 import { ModelTokenUsageCard } from '../model-token-usage'
 
 /**
@@ -38,6 +42,7 @@ const data: QuotaDataItem[] = Array.from({ length: 7 }, (_, index) => ({
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
 })
 
 describe('ModelTokenUsageCard', () => {
@@ -90,4 +95,75 @@ describe('ModelTokenUsageCard', () => {
     expect(screen.queryByText('model-1')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'View all' })).toBeDisabled()
   })
+})
+
+it('keeps identical model names in different groups separate and filters the full cache table locally', async () => {
+  const user = userEvent.setup()
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: [
+        {
+          use_group: 'Basic',
+          model_name: 'model-1',
+          cache_read_tokens: 211,
+          input_tokens: 1000,
+        },
+        {
+          use_group: 'Premium',
+          model_name: 'model-1',
+          cache_read_tokens: 720,
+          input_tokens: 800,
+        },
+        {
+          use_group: 'Basic',
+          model_name: 'model-2',
+          cache_read_tokens: 0,
+          input_tokens: 100,
+        },
+        {
+          use_group: 'Basic',
+          model_name: 'legacy',
+          cache_read_tokens: 0,
+          input_tokens: 0,
+        },
+      ],
+    },
+  })
+  const client = new QueryClient()
+  render(
+    <QueryClientProvider client={client}>
+      <ModelGroupCacheCard
+        isAdmin
+        filters={{
+          username: 'alice',
+          start_timestamp: new Date(1717200000000),
+          end_timestamp: new Date(1717286400000),
+        }}
+      />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('21.1%')).toBeVisible()
+  expect(screen.getByText('90%')).toBeVisible()
+  expect(screen.getByText('0%')).toBeVisible()
+  expect(screen.getByText('—')).toBeVisible()
+  expect(get).toHaveBeenCalledWith(
+    '/api/data/model-cache',
+    expect.objectContaining({
+      params: expect.objectContaining({
+        username: 'alice',
+        start_timestamp: 1717200000,
+        end_timestamp: 1717286400,
+      }),
+    })
+  )
+  await user.click(screen.getByRole('combobox'))
+  await user.click(await screen.findByRole('option', { name: /Basic/ }))
+  expect(screen.queryByText('90%')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'View all' }))
+  const table = within(await screen.findByRole('dialog'))
+  expect(table.getByText('1,000')).toBeVisible()
+  expect(table.getByText('211')).toBeVisible()
+  expect(table.queryByText('Premium')).not.toBeInTheDocument()
+  expect(get).toHaveBeenCalledTimes(1)
 })

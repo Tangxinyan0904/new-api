@@ -111,7 +111,9 @@ export function aggregateModelTokenUsage(
  * Cached share of a model's input tokens, as a percentage (0-100), counted
  * like the usage log cache hit column. null when no input was recorded.
  */
-export function modelCacheHitRate(usage: ModelTokenUsage): number | null {
+export function modelCacheHitRate<
+  T extends Pick<ModelTokenUsage, 'inputTokens' | 'cacheTokens'>,
+>(usage: T): number | null {
   if (usage.inputTokens <= 0) return null
   return Math.min(100, (usage.cacheTokens / usage.inputTokens) * 100)
 }

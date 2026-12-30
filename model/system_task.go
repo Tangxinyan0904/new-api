@@ -20,6 +20,7 @@ const (
 	SystemTaskStatusFailed    SystemTaskStatus = "failed"
 
 	SystemTaskTypeLogCleanup      = "log_cleanup"
+	SystemTaskTypeReviewCleanup   = "content_review_cleanup"
 	SystemTaskTypeChannelTest     = "channel_test"
 	SystemTaskTypeModelUpdate     = "model_update"
 	SystemTaskTypeMidjourneyPoll  = "midjourney_poll"

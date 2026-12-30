@@ -198,7 +198,7 @@ body[data-theme-style='anime'] [data-slot='sidebar-wrapper'] {
     color: var(--journal-ink);
   }
 
-  :is(.api-keys-page, .image-studio-page, .wallet-page)
+  :is(.api-keys-page, .image-studio-page, .wallet-page, .analytics-page)
     [data-slot='section-page-header']::before {
     content: '';
     position: absolute;
@@ -250,7 +250,7 @@ body[data-theme-style='anime'] [data-slot='sidebar-wrapper'] {
     [data-slot='section-page-content'] {
       padding-inline: var(--journal-gutter);
     }
-    :is(.api-keys-page, .image-studio-page, .wallet-page)
+    :is(.api-keys-page, .image-studio-page, .wallet-page, .analytics-page)
       [data-slot='section-page-header']::before {
       inset-inline: 22% 19%;
       mask-image:

@@ -297,6 +297,70 @@ func TestGroupPickerStatusUsesOnlySelectablePublicGroupsAndDisplayedMetrics(t *t
 	assert.Empty(t, result.Data.Items)
 }
 
+func TestReviewRoutesRequireRootSession(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.UserSession{}, &model.UserAccessToken{}, &model.AuditLog{}))
+	engine := gin.New()
+	SetApiRouter(engine)
+	accounts := []model.User{
+		{Username: "review-member", AffCode: "member", Role: common.RoleCommonUser},
+		{Username: "review-admin", AffCode: "admin", Role: common.RoleAdminUser},
+		{Username: "review-root", AffCode: "root", Role: common.RoleRootUser},
+	}
+	sessions := map[int]string{}
+	for i := range accounts {
+		u := &accounts[i]
+		u.Status, u.Group, u.AuthVersion = common.UserStatusEnabled, "default", 1
+		require.NoError(t, model.DB.Create(u).Error)
+		login, err := service.CreateLoginSession(u.Id, "password", "127.0.0.1", "review-qa")
+		require.NoError(t, err)
+		sessions[u.Role] = login.AccessToken
+	}
+	suffix, err := common.GenerateRandomCharsKey(43)
+	require.NoError(t, err)
+	raw := model.AccessTokenPrefix + suffix
+	token := model.UserAccessToken{Name: "console", TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+	require.NoError(t, token.SetScopes([]string{"option:read", "option:write", "log:read"}))
+	require.NoError(t, model.CreateUserAccessToken(accounts[2].Id, &token, service.AccessTokenMaxPerUser))
+	for _, route := range []string{"GET /settings", "PUT /settings", "POST /models", "GET /storage", "POST /storage/clear", "GET /requests/test", "GET /requests/test/body", "GET /requests/test/files/0"} {
+		method, path, _ := strings.Cut(route, " ")
+		for _, tc := range []struct {
+			key    string
+			status int
+		}{
+			{"", http.StatusUnauthorized},
+			{sessions[common.RoleCommonUser], http.StatusForbidden},
+			{sessions[common.RoleAdminUser], http.StatusForbidden},
+			{raw, http.StatusForbidden},
+		} {
+			req := httptest.NewRequest(method, "/api/content-review"+path, nil)
+			if tc.key != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.key)
+			}
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, req)
+			assert.Equal(t, tc.status, rec.Code, route)
+			assert.NotContains(t, rec.Body.String(), "retention_days")
+		}
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/content-review/settings", nil)
+	req.Header.Set("Authorization", "Bearer "+sessions[common.RoleRootUser])
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Header().Get("Cache-Control"), "no-store")
+	assert.Contains(t, rec.Body.String(), "retention_days")
+	assert.NotContains(t, rec.Body.String(), "key_ciphertext")
+	assert.NotContains(t, rec.Body.String(), "archive_id")
+
+	req = httptest.NewRequest(http.MethodPost, "/api/content-review/storage/clear", strings.NewReader(`{"confirmed":false}`))
+	req.Header.Set("Authorization", "Bearer "+sessions[common.RoleRootUser])
+	rec = httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	assert.Contains(t, rec.Body.String(), "Invalid parameters")
+	assert.NotContains(t, rec.Body.String(), "task_id")
+}
+
 func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.PerfMetric{}))

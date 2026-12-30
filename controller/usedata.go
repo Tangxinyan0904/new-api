@@ -10,7 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func parseFlowQuotaTimeRange(c *gin.Context) (int64, int64, bool) {
+func parseDashboardTimeRange(c *gin.Context) (int64, int64, bool) {
 	startTimestamp, err := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	if err != nil || startTimestamp <= 0 {
 		common.ApiErrorMsg(c, "invalid start_timestamp")
@@ -83,7 +83,7 @@ func GetUserQuotaDates(c *gin.Context) {
 }
 
 func GetAllFlowQuotaDates(c *gin.Context) {
-	startTimestamp, endTimestamp, ok := parseFlowQuotaTimeRange(c)
+	startTimestamp, endTimestamp, ok := parseDashboardTimeRange(c)
 	if !ok {
 		return
 	}
@@ -103,7 +103,7 @@ func GetAllFlowQuotaDates(c *gin.Context) {
 
 func GetUserFlowQuotaDates(c *gin.Context) {
 	userId := c.GetInt("id")
-	startTimestamp, endTimestamp, ok := parseFlowQuotaTimeRange(c)
+	startTimestamp, endTimestamp, ok := parseDashboardTimeRange(c)
 	if !ok {
 		return
 	}
@@ -122,4 +122,37 @@ func GetUserFlowQuotaDates(c *gin.Context) {
 		"data":    dates,
 	})
 	return
+}
+
+func GetAllModelGroupCache(c *gin.Context) {
+	respondModelGroupCache(c, 0, c.Query("username"))
+}
+
+func GetSelfModelGroupCache(c *gin.Context) {
+	id := c.GetInt("id")
+	if id <= 0 {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+		return
+	}
+	respondModelGroupCache(c, id, "")
+}
+
+func respondModelGroupCache(c *gin.Context, userID int, username string) {
+	start, end, ok := parseDashboardTimeRange(c)
+	if !ok {
+		return
+	}
+	if userID > 0 {
+		var err error
+		if start, err = limitLogTimeRange(start, end); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	rows, err := model.GetModelGroupCache(c.Request.Context(), start, end, userID, username)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, rows)
 }

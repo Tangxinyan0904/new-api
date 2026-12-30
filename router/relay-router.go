@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -67,12 +68,12 @@ func SetRelayRouter(router *gin.Engine) {
 	{
 		playgroundRouter.GET("/image-studio/capabilities", middleware.DisableCache(), middleware.GlobalAPIRateLimit(), controller.ImageStudioCapabilities)
 		playgroundRouter.GET("/video-studio/capabilities", middleware.DisableCache(), middleware.GlobalAPIRateLimit(), controller.VideoStudioCapabilities)
-		playgroundRouter.POST("/chat/completions", middleware.UserAuth(), middleware.Distribute(), controller.Playground)
+		playgroundRouter.POST("/chat/completions", middleware.UserAuth(), service.CaptureContentReview, middleware.Distribute(), controller.Playground)
 		for _, path := range []string{"/images/generations", "/images/edits"} {
-			playgroundRouter.POST(path, middleware.ImageStudioAuth(), middleware.StudioImageFiles, middleware.PrepareImageStudio(types.RelayFormatOpenAIImage), middleware.ModelRequestRateLimit(),
+			playgroundRouter.POST(path, middleware.ImageStudioAuth(), service.CaptureContentReview, middleware.StudioImageFiles, middleware.PrepareImageStudio(types.RelayFormatOpenAIImage), middleware.ModelRequestRateLimit(),
 				middleware.RouteTaskPluginEndpoint(), middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(), relayOpenAIImageEndpoint)
 		}
-		playgroundRouter.POST("/models/*path", middleware.ImageStudioAuth(), middleware.PrepareImageStudio(types.RelayFormatGemini), middleware.ModelRequestRateLimit(),
+		playgroundRouter.POST("/models/*path", middleware.ImageStudioAuth(), service.CaptureContentReview, middleware.PrepareImageStudio(types.RelayFormatGemini), middleware.ModelRequestRateLimit(),
 			middleware.Distribute(), func(c *gin.Context) { controller.Relay(c, types.RelayFormatGemini) })
 	}
 	relayV1Router := router.Group("/v1")

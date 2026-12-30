@@ -45,6 +45,13 @@ export interface ModelTokenUsage {
   inputTokens: number
 }
 
+export interface ModelGroupCache {
+  use_group: string
+  model_name: string
+  cache_read_tokens: number
+  input_tokens: number
+}
+
 /** Requests in flight right now and finished in the last minute. */
 export interface RelayActivity {
   concurrency: number
@@ -203,6 +210,7 @@ export interface UptimeGroupResult {
 // ============================================================================
 
 export interface DashboardFilters {
+  presetDays?: number
   start_timestamp?: Date
   end_timestamp?: Date
   time_granularity?: TimeGranularity

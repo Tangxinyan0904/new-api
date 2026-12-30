@@ -77,6 +77,7 @@ type Log struct {
 	RequestId         string `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
 	UpstreamRequestId string `json:"upstream_request_id,omitempty" gorm:"type:varchar(128);index:idx_logs_upstream_request_id;default:''"`
 	Other             string `json:"other"`
+	ReviewStatus      string `json:"review_status,omitempty" gorm:"-"`
 	// Set only when an administrative view exposes an IP from private metadata.
 	ipFromAdminInfo bool
 }
@@ -479,6 +480,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 // LogFilter holds usage-log search criteria. Personal queries scope the logs
 // by user ID before applying these filters.
 type LogFilter struct {
+	FlaggedSince      int64
 	Type              int
 	StartTimestamp    int64
 	EndTimestamp      int64
@@ -527,19 +529,7 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 }
 
 func GetAllLogs(filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {
-	tx, err := filter.apply(LOG_DB)
-	if err != nil {
-		return nil, 0, err
-	}
-	err = tx.Model(&Log{}).Count(&total).Error
-	if err != nil {
-		return nil, 0, err
-	}
-	order := "logs.created_at desc, logs.id desc"
-	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		order = clickHouseLogOrder("logs.")
-	}
-	err = tx.Order(order).Limit(num).Offset(startIdx).Find(&logs).Error
+	logs, total, err = queryAdminLogPage(filter, startIdx, num)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -377,6 +377,7 @@ export interface LogOtherData {
  * Log statistics data
  */
 export interface LogStatistics {
+  concurrency?: number | null
   quota: number
   rpm: number
   tpm: number
@@ -520,6 +521,7 @@ export interface TaskArtifactsResponse {
 // ============================================================================
 
 export interface GetLogsParams {
+  review_status?: 'flagged'
   p?: number
   page_size?: number
   type?: number
@@ -598,6 +600,7 @@ export interface GetTaskLogsParams {
  * Configuration for fetching logs by category
  */
 export interface FetchLogsConfig {
+  isRoot?: boolean
   logCategory: LogCategory
   isAdmin: boolean
   page: number

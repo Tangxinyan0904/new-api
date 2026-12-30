@@ -61,6 +61,8 @@ interface MultiSelectProps {
   placeholder?: string
   className?: string
   allowCreate?: boolean
+  /** Filter the list without discarding selected chips from other categories. */
+  hideUnlistedOptions?: boolean
   /** Split a custom entry or paste. The last part stays a draft while typing. */
   splitValues?: (value: string) => string[]
   /**
@@ -173,19 +175,27 @@ export function MultiSelect(props: MultiSelectProps) {
     trimmedInput.length > 0 &&
     !inputMatchesExisting
 
-  // We expose all known option values + every currently selected value to Base
+  // By default expose all known option values + every selected value to Base
   // UI's items list. This way Base UI filters them by the search query and the
   // user can still see the chip labels mapped correctly.
   const items = React.useMemo(() => {
     const set = new Set<string>(props.options.map((option) => option.value))
-    for (const value of props.selected) {
-      set.add(value)
+    if (!props.hideUnlistedOptions) {
+      for (const value of props.selected) {
+        set.add(value)
+      }
     }
     if (canCreate) {
       set.add(trimmedInput)
     }
     return [...set]
-  }, [props.options, props.selected, canCreate, trimmedInput])
+  }, [
+    props.options,
+    props.selected,
+    props.hideUnlistedOptions,
+    canCreate,
+    trimmedInput,
+  ])
 
   const addValues = React.useCallback(
     (values: string[]) => {

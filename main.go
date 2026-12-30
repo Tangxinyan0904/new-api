@@ -152,6 +152,7 @@ func main() {
 
 	// 数据看板
 	stopDashboard := model.StartQuotaDataUpdater()
+	stopReview := service.StartContentReview()
 
 	// CHANNEL_UPDATE_FREQUENCY schedules the update of all balances, a system
 	// task registered below.
@@ -282,8 +283,13 @@ func main() {
 		_ = srv.Close()
 	}
 	// After HTTP/SSE allow 15s for producers, 5s for submitted work,
-	// 30s for batch accounting and 5s for dashboard statistics.
+	// 30s for batch accounting and 5s each for review archives and dashboard statistics.
 	err = shutdownAccounting(shutdown, 15*time.Second, 5*time.Second, 30*time.Second)
+	reviewCtx, cancelReview := context.WithTimeout(context.Background(), 5*time.Second)
+	if reviewErr := stopReview(reviewCtx); reviewErr != nil {
+		common.SysError(common.LogText("content review shutdown incomplete: %v", reviewErr))
+	}
+	cancelReview()
 	// Leave room for database cleanup within the 3m compose grace period.
 	dashboard, cancelDashboard := context.WithTimeout(context.Background(), 5*time.Second)
 	if saveErr := stopDashboard(dashboard); saveErr != nil {
