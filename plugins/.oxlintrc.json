@@ -19,5 +19,13 @@
     "no-underscore-dangle": ["warn", { "allow": ["__fileRef"] }],
     "no-undef": "error",
     "no-var": "error"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["tasks/request-filter/plugin.js", "tasks/request-redact/plugin.js", "tasks/xai/plugin.js"],
+      "rules": {
+        "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "caughtErrorsIgnorePattern": "^(e|_?error)$" }]
+      }
+    }
+  ]
 }

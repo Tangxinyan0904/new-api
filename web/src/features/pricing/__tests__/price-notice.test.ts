@@ -331,3 +331,46 @@ it('keeps disabled plugin variants out of the ordinary input prices', async () =
   )
   expect(changed.changes.models).toHaveLength(0)
 })
+
+it('keeps an old ordinary quote when the API adds a group scope', async () => {
+  const groups = { basic: 1, hidden: 1 }
+  const first = await comparePrices(catalog(groups, model))
+  const next = await comparePrices(
+    catalog(groups, {
+      ...model,
+      ordinary_pricing: true,
+      ordinary_pricing_groups: ['basic'],
+      model_ratio: 2,
+    }),
+    first.snapshot
+  )
+  expect(next.changes.models).toMatchObject([{ groups: ['basic'] }])
+})
+
+it('only compares prices for the groups served by each provider', async () => {
+  const provider = (key: string, group: string, price: number) => ({
+    plugin_key: key,
+    plugin_name: key,
+    billing_expr: `tier("base", u("seconds") * ${price})`,
+    billing_usage_schema: {
+      seconds: { type: 'number' as const, unit: 'second' as const },
+    },
+    enable_groups: [group],
+  })
+  const film = (price: number) => ({
+    ...model,
+    enable_groups: ['pro', 'vip', 'basic'],
+    ordinary_pricing: true,
+    ordinary_pricing_groups: ['basic'],
+    billing_plugin_variants: [
+      provider('one', 'pro', price),
+      provider('two', 'vip', 0.5),
+    ],
+  })
+  const groups = { pro: 1, vip: 1, basic: 1 }
+  const first = await comparePrices(catalog(groups, film(0.3)))
+  const next = await comparePrices(catalog(groups, film(0.2)), first.snapshot)
+  expect(next.changes.models).toMatchObject([
+    { groups: ['pro'], prices: [{ provider: 'one', before: 0.3, after: 0.2 }] },
+  ])
+})

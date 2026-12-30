@@ -99,7 +99,10 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 		},
 		Mode: stripe.String(string(stripe.CheckoutSessionModeSubscription)),
 	}
-	checkout, err := createStripeCheckoutSession(order, order.TradeNo, params, user.StripeCustomer, user.Email)
+	params.Context = c.Request.Context()
+	params.SetIdempotencyKey(order.TradeNo)
+	checkout, err := createStripeCheckoutSession(params, user.StripeCustomer, user.Email)
+	err = finishStripeCheckout(order, order.TradeNo, checkout, err)
 	if err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create subscription payment link user_id=%d plan_id=%d error=%q", userId, plan.Id, err.Error()))
 		paymentError(c, common.NewMessage("Failed to start payment"))

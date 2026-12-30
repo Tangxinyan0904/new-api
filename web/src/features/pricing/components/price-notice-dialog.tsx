@@ -206,7 +206,7 @@ export default function PriceNoticeDialog(props: {
           <ul className='space-y-2.5'>
             {visibleModels.map((item) => (
               <ModelPriceRow
-                key={JSON.stringify([item.name, item.ratio])}
+                key={JSON.stringify([item.name, item.ratio, item.groups])}
                 change={item}
               />
             ))}

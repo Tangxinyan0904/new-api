@@ -73,6 +73,7 @@ func TestImageStudioPriceForSelectedGroup(t *testing.T) {
 		assert.Equal(t, priced, response.Data.Model.ModelName)
 		assert.Equal(t, 0.08, response.Data.Model.ModelPrice)
 		assert.Equal(t, []string{group}, response.Data.Model.EnableGroup)
+		assert.NotContains(t, rec.Body.String(), hidden, "pricing scopes must follow the selected image group")
 	}
 	for _, inputs := range [][2]string{{group, "unknown"}, {group, "studio-price-private"}, {hidden, priced}, {"chat", priced}, {group, unpriced}} {
 		rec := get("vip", inputs[0], inputs[1], false)
@@ -198,6 +199,35 @@ func TestPriceNoticeTracksOnlyCurrentViewerPrices(t *testing.T) {
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"image":0.09}`))
 	model.InvalidatePricingCache()
 	assert.Equal(t, http.StatusOK, request(17, changed.Header().Get("ETag")).Code)
+}
+
+func TestPriceNoticeIgnoresProviderGroupOrderAndHiddenProviders(t *testing.T) {
+	view := func(groups []string, tag string) *httptest.ResponseRecorder {
+		prices := []model.Pricing{{
+			ModelName: "test", EnableGroup: groups, OrdinaryPricing: true, OrdinaryPricingGroups: groups,
+			BillingPluginVariants: []model.PricingPluginVariant{
+				{PluginKey: "film", EnableGroups: groups},
+				{PluginKey: "private-provider", EnableGroups: []string{"staff"}},
+			},
+		}}
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Set("id", 17)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/pricing?view=changes", nil)
+		c.Request.Header.Set("If-None-Match", tag)
+		visible := filterPricingByUsableGroups(prices, map[string]string{"a": "", "b": ""})
+		servePriceNotice(c, visible, map[string]float64{"a": 1, "b": 2})
+		c.Writer.WriteHeaderNow()
+		return rec
+	}
+	unordered := []string{"b", "a"}
+	first := view(unordered, "")
+	require.Equal(t, http.StatusOK, first.Code)
+	assert.NotContains(t, first.Body.String(), "private-provider")
+	assert.Equal(t, []string{"b", "a"}, unordered, "the catalog is shared with other viewers")
+	tag := first.Header().Get("ETag")
+	require.NotEmpty(t, tag)
+	assert.Equal(t, http.StatusNotModified, view([]string{"a", "b"}, tag).Code)
 }
 
 func TestGroupAndPricingAPIsShowOnlyTheViewersApplicableOriginalRatios(t *testing.T) {

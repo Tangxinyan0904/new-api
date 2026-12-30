@@ -141,7 +141,7 @@ export function BillingHistoryRecords(props: BillingHistoryRecordsProps) {
       header: t('Topup Amount'),
       className: staticDataTableClassNames.compactHeaderCellRight,
       cellClassName: cn(ROW_CELL, 'text-right font-medium tabular-nums'),
-      cell: (record) => formatTopupAmount(record.amount),
+      cell: (record) => formatTopupAmount(record),
     },
     {
       id: 'money',
@@ -196,7 +196,7 @@ export function BillingHistoryRecords(props: BillingHistoryRecordsProps) {
           <div className='flex items-center justify-between gap-2'>
             {renderTradeNo(record)}
             <span className='shrink-0 text-sm font-semibold tabular-nums'>
-              {formatTopupAmount(record.amount)}
+              {formatTopupAmount(record)}
             </span>
           </div>
           <div className='text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs'>

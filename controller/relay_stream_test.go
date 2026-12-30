@@ -16,6 +16,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -236,6 +237,9 @@ func TestStreamKeepAlivePreservesFastHTTPFailures(t *testing.T) {
 }
 
 func TestRelayKeepAliveHonorsStreamSettings(t *testing.T) {
+	// Non-streaming requests check account penalties before media validation.
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.DistillationPenalty{}))
 	settings := operation_setting.GetGeneralSetting()
 	previousEnabled := settings.PingIntervalEnabled
 	previousCount, previousMedia, previousNonStreamMedia := constant.CountToken, constant.GetMediaToken, constant.GetMediaTokenNotStream
@@ -261,8 +265,9 @@ func TestRelayKeepAliveHonorsStreamSettings(t *testing.T) {
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
 			c.Request.Header.Set("Content-Type", "application/json")
 			common.SetContextKey(c, constant.ContextKeyOriginalModel, "claude-sonnet-4-20250514")
+			common.SetContextKey(c, constant.ContextKeyUserId, 41521)
 			Relay(c, types.RelayFormatClaude)
-			require.Equal(t, http.StatusInternalServerError, recorder.Code)
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
 			require.Contains(t, recorder.Header().Get("Content-Type"), "application/json")
 			require.NotContains(t, recorder.Body.String(), ": PING")
 			var response map[string]any

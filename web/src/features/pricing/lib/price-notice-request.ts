@@ -65,10 +65,13 @@ const catalogSchema = z.object({
       enable_groups: z.array(z.string()),
       image_price_expr: z.string().optional(),
       ordinary_pricing: z.boolean().optional(),
+      ordinary_pricing_groups: z.array(z.string()).optional(),
+      price_unavailable: z.boolean().optional(),
       billing_plugin_variants: z
         .array(
           z.object({
             plugin_key: z.string(),
+            enable_groups: z.array(z.string()).optional(),
             plugin_name: z.string(),
             billing_expr: z.string(),
             billing_mode: z.enum(['ratio', 'tiered_expr']).optional(),

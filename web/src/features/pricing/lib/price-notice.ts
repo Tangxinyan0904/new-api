@@ -19,8 +19,9 @@ For commercial licensing, please contact support@quantumnous.com
 import type { PriceSnapshot } from '@/stores/price-notice-store'
 
 import { EXCLUDED_GROUPS } from '../constants'
-import type { PricingData } from '../types'
+import type { PricingData, PricingModel } from '../types'
 import { noticePrices, type NoticePrice } from './notice-prices'
+import { supportsGroup } from './plugin-pricing'
 
 export type PriceDifference = { before: number; after: number }
 export type ModelPriceChange = {
@@ -42,6 +43,59 @@ function effectivePrice(base: number, ratio: number): number {
   return Number((base * ratio).toPrecision(14))
 }
 
+// Groups sharing the same set of providers can share a snapshot. The order
+// of providers in the API response must not change the identity of a quote.
+function scopedQuotes(model: PricingModel, groups: string[]) {
+  const providers = model.billing_plugin_variants ?? []
+  if (model.price_unavailable || groups.length === 0) return []
+  if (!providers.length && model.ordinary_pricing_groups) {
+    // Keep the previous visit's model key when only visibility changed.
+    const available = groups.filter((group) =>
+      supportsGroup(model.ordinary_pricing_groups, group)
+    )
+    return available.length ? [{ id: model.model_name, model, available }] : []
+  }
+  if (
+    !model.ordinary_pricing_groups &&
+    !providers.some((p) => p.enable_groups)
+  ) {
+    return [{ id: model.model_name, model, available: groups }]
+  }
+  const quotes = new Map<
+    string,
+    { id: string; model: PricingModel; available: string[] }
+  >()
+  for (const group of groups) {
+    const ordinary =
+      model.ordinary_pricing &&
+      supportsGroup(model.ordinary_pricing_groups, group)
+    const variants = providers.filter((p) =>
+      supportsGroup(p.enable_groups, group)
+    )
+    if (!ordinary && !variants.length) continue
+    const id = JSON.stringify([
+      model.model_name,
+      !!ordinary,
+      variants.map((p) => p.plugin_key).sort(),
+    ])
+    const existing = quotes.get(id)
+    if (existing) {
+      existing.available.push(group)
+      continue
+    }
+    quotes.set(id, {
+      id,
+      model: {
+        ...model,
+        ordinary_pricing: ordinary,
+        billing_plugin_variants: variants,
+      },
+      available: [group],
+    })
+  }
+  return [...quotes.values()]
+}
+
 export async function comparePrices(
   catalog: NoticeCatalog,
   previous?: PriceSnapshot
@@ -61,19 +115,21 @@ export async function comparePrices(
   }
 
   const models: PriceSnapshot['models'] = Object.create(null)
-  for (const model of catalog.data) {
-    const name = model.model_name
-    const available = model.enable_groups.includes('all')
+  const quotes = catalog.data.flatMap((model) => {
+    const enabled = model.enable_groups.includes('all')
       ? Object.keys(groups)
       : model.enable_groups.filter((group) => Object.hasOwn(groups, group))
-    if (!available.length) continue
+    return scopedQuotes(model, enabled)
+  })
+  for (const { id, model, available } of quotes) {
+    const name = model.model_name
     const { prices, rule } = await noticePrices(model)
     const amounts = Object.fromEntries(
       prices.map((price) => [price.key, price.value])
     )
-    models[name] = { groups: available, prices: amounts, rule }
-    if (!previous || !Object.hasOwn(previous.models, name)) continue
-    const old = previous.models[name]
+    models[id] = { groups: available, prices: amounts, rule }
+    if (!previous || !Object.hasOwn(previous.models, id)) continue
+    const old = previous.models[id]
     // Do not manufacture a rise from a new model, a new route or a unit
     // switch. Show a separate rule notice when no like-for-like quote exists.
     const pricingChanged =

@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
@@ -29,19 +30,61 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 
 	filtered := make([]model.Pricing, 0, len(pricing))
 	for _, item := range pricing {
-		// The pricing cache is shared by all viewers.
-		groups := make([]string, 0, len(item.EnableGroup))
-		for _, group := range item.EnableGroup {
-			if _, ok := usableGroup[group]; ok || group == "all" {
-				groups = append(groups, group)
-			}
+		// The pricing cache is shared by all viewers. Rebuild group lists
+		// without changing the cached variants or revealing other groups.
+		item.EnableGroup = usablePricingGroups(item.EnableGroup, usableGroup)
+		if len(item.EnableGroup) == 0 {
+			continue
 		}
-		if len(groups) > 0 {
-			item.EnableGroup = groups
+		if !item.OrdinaryPricing {
+			item.OrdinaryPricingGroups = nil
+		} else if item.OrdinaryPricingGroups != nil {
+			item.OrdinaryPricingGroups = usablePricingGroups(item.OrdinaryPricingGroups, usableGroup)
+			item.OrdinaryPricing = len(item.OrdinaryPricingGroups) > 0
+		}
+		variants := item.BillingPluginVariants
+		if len(variants) == 0 {
 			filtered = append(filtered, item)
+			continue
 		}
+		item.BillingPluginVariants = nil
+		for _, variant := range variants {
+			if variant.EnableGroups != nil {
+				variant.EnableGroups = usablePricingGroups(variant.EnableGroups, usableGroup)
+				if len(variant.EnableGroups) == 0 {
+					// Preserve field units for historical logs without offering
+					// this provider's price or disclosing its channel groups.
+					if item.BillingPluginUsageSchemas == nil {
+						item.BillingPluginUsageSchemas = make(map[string]map[string]jsplugin.UsageFieldSchema)
+					}
+					item.BillingPluginUsageSchemas[variant.PluginKey] = variant.BillingUsageSchema
+					continue
+				}
+			}
+			item.BillingPluginVariants = append(item.BillingPluginVariants, variant)
+		}
+		// Clearing a task expression must not expose a saved per-request
+		// price when no remaining channel offers an ordinary quote.
+		if len(item.BillingPluginVariants) == 0 && !item.OrdinaryPricing {
+			item.BillingMode = ""
+			item.BillingExpr = ""
+			item.QuotaType = 0
+			item.ModelPrice = 0
+			item.PriceUnavailable = true
+		}
+		filtered = append(filtered, item)
 	}
 	return filtered
+}
+
+func usablePricingGroups(groups []string, usable map[string]string) []string {
+	visible := make([]string, 0, len(groups))
+	for _, group := range groups {
+		if _, ok := usable[group]; ok || group == "all" {
+			visible = append(visible, group)
+		}
+	}
+	return visible
 }
 
 func GetPricing(c *gin.Context) {
@@ -93,12 +136,19 @@ func servePriceNotice(c *gin.Context, pricing []model.Pricing, ratios map[string
 		p.VendorID = 0
 		p.SupportedEndpointTypes = nil
 		p.BillingUsageExamples = nil
-		p.BillingPluginVariants = slices.Clone(p.BillingPluginVariants)
+		// Historical schemas can contain providers unavailable to this viewer.
+		p.BillingPluginUsageSchemas = nil
 		for j := range p.BillingPluginVariants {
-			p.BillingPluginVariants[j].Icon = ""
-			p.BillingPluginVariants[j].BillingUsageExamples = nil
+			variant := &p.BillingPluginVariants[j]
+			variant.Icon = ""
+			variant.BillingUsageExamples = nil
+			slices.Sort(variant.EnableGroups)
 		}
+		slices.SortFunc(p.BillingPluginVariants, func(a, b model.PricingPluginVariant) int {
+			return strings.Compare(a.PluginKey, b.PluginKey)
+		})
 		slices.Sort(p.EnableGroup)
+		slices.Sort(p.OrdinaryPricingGroups)
 	}
 	slices.SortFunc(pricing, func(a, b model.Pricing) int { return strings.Compare(a.ModelName, b.ModelName) })
 	body, err := common.Marshal(gin.H{
@@ -133,6 +183,13 @@ func GetImageStudioPrice(c *gin.Context) {
 		if price.ModelName != name {
 			continue
 		}
+		selected := map[string]string{group: ""}
+		visible := filterPricingByUsableGroups([]model.Pricing{price}, selected)
+		if len(visible) == 0 || visible[0].PriceUnavailable {
+			break
+		}
+		price = visible[0]
+		price.BillingPluginUsageSchemas = nil
 		if price.BillingExpr == "" && len(price.BillingPluginVariants) == 0 {
 			settings, _ := common.GetContextKeyType[dto.UserSetting](c, constant.ContextKeyUserSetting)
 			if billing_setting.GetBillingMode(name) == billing_setting.BillingModeTieredExpr ||
@@ -140,7 +197,7 @@ func GetImageStudioPrice(c *gin.Context) {
 				break
 			}
 		}
-		ratios, _ := ratio_setting.GetVisibleGroupRatios(userGroup, map[string]string{group: ""})
+		ratios, _ := ratio_setting.GetVisibleGroupRatios(userGroup, selected)
 		ratio, ok := ratios[group]
 		if !ok {
 			break

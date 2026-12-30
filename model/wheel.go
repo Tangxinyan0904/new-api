@@ -122,7 +122,8 @@ func lockWheelAccount(tx *gorm.DB, userID int) (*WheelAccount, error) {
 // receipts, redemptions, cashback and wheel prizes do not qualify.
 func creditWheelProgress(tx *gorm.DB, order *TopUp, creditedQuota int, unit decimal.Decimal) error {
 	config := operation_setting.GetWheelConfig()
-	if order.Amount > 0 && operation_setting.ActivityActive(config.Enabled, config.StartsAt, config.EndsAt, order.CompleteTime) {
+	// A fractional purchase has a credit snapshot but no integer Amount.
+	if (order.Amount > 0 || order.CreditQuota != nil) && operation_setting.ActivityActive(config.Enabled, config.StartsAt, config.EndsAt, order.CompleteTime) {
 		switch order.PaymentProvider {
 		case PaymentProviderEpay, PaymentProviderStripe, PaymentProviderCreem, PaymentProviderWaffo, PaymentProviderWaffoPancake:
 			if !unit.IsPositive() || creditedQuota <= 0 || creditedQuota > common.MaxWalletQuota {

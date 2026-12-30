@@ -16,7 +16,7 @@ var (
 // TicketRefundTopUp is one completed online top-up.
 type TicketRefundTopUp struct {
 	PaymentMethod string  `json:"payment_method"`
-	Amount        int64   `json:"amount"`
+	Amount        float64 `json:"amount"`
 	Money         float64 `json:"money"`
 	CompleteTime  int64   `json:"complete_time"`
 }
@@ -37,7 +37,7 @@ type TicketRefundInfo struct {
 	// TopUpCount, TopUpAmount and TopUpMoney cover successful online top-ups:
 	// how many, the amount credited and the money paid.
 	TopUpCount  int64   `json:"top_up_count"`
-	TopUpAmount int64   `json:"top_up_amount"`
+	TopUpAmount float64 `json:"top_up_amount"`
 	TopUpMoney  float64 `json:"top_up_money"`
 	// LatestTopUp is the most recent successful online top-up, if any.
 	LatestTopUp *TicketRefundTopUp `json:"latest_top_up"`
@@ -65,11 +65,13 @@ func GetTicketRefundInfo(ticketID, userId int, todayStart, weekStart int64) (*Ti
 
 	var topUps struct {
 		Count  int64
-		Amount int64
+		Amount float64
 		Money  float64
 	}
 	if err := DB.Model(&TopUp{}).
-		Select("COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount, COALESCE(SUM(money), 0) AS money").
+		Select("COUNT(*) AS count, "+
+			"COALESCE(SUM(CASE WHEN payment_provider = ? AND checkout_money IS NOT NULL THEN money ELSE COALESCE(fractional_units, amount) END), 0) AS amount, "+
+			"COALESCE(SUM(COALESCE(checkout_money, money)), 0) AS money", PaymentProviderStripe).
 		Where("user_id = ? AND status = ?", userId, common.TopUpStatusSuccess).
 		Scan(&topUps).Error; err != nil {
 		return nil, err
@@ -83,8 +85,8 @@ func GetTicketRefundInfo(ticketID, userId int, todayStart, weekStart int64) (*Ti
 		}
 		info.LatestTopUp = &TicketRefundTopUp{
 			PaymentMethod: latest.PaymentMethod,
-			Amount:        latest.Amount,
-			Money:         latest.Money,
+			Amount:        latest.PurchasedUnits(),
+			Money:         latest.PaymentAmount(),
 			CompleteTime:  latest.CompleteTime,
 		}
 	}

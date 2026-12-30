@@ -17,10 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { StatusBadgeProps } from '@/components/status-badge'
-import { formatCurrencyFromUSD } from '@/lib/currency'
+import {
+  formatCurrencyFromUSD,
+  formatQuotaWithCurrency,
+  getCurrencyDisplay,
+} from '@/lib/currency'
 import { formatTimestampToDate } from '@/lib/format'
 
-import type { TopupStatus } from '../types'
+import type { TopupRecord, TopupStatus } from '../types'
 
 // ============================================================================
 // Billing Utility Functions
@@ -84,12 +88,15 @@ export function getPaymentMethodName(
 /**
  * Format a top-up's credited amount for the billing list
  */
-export function formatTopupAmount(amount: number): string {
-  return formatCurrencyFromUSD(amount, {
-    digitsLarge: 2,
-    digitsSmall: 2,
-    abbreviate: false,
-  })
+export function formatTopupAmount(record: TopupRecord): string {
+  const options = { digitsLarge: 2, digitsSmall: 2, abbreviate: false }
+  if (
+    record.credit_quota != null &&
+    getCurrencyDisplay().meta.kind === 'tokens'
+  ) {
+    return formatQuotaWithCurrency(record.credit_quota, options)
+  }
+  return formatCurrencyFromUSD(record.amount, options)
 }
 
 /**

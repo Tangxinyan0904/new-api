@@ -277,6 +277,19 @@ func TestWheelTransactionsDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, finished, afterOverflow)
 			common.QuotaPerUnit = 100
 
+			// Non-integer purchases leave the legacy integer amount empty.
+			// Spins still follow the wallet credit, including across callbacks.
+			fractional := TopUp{UserId: member.Id, TradeNo: uuid.NewString(), CreditQuota: new(4950), FractionalUnits: new(49.5), Money: 10, PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusPending}
+			require.NoError(t, fractional.Insert())
+			for range 2 {
+				_, err = RechargeEpay(fractional.TradeNo, "alipay", "")
+				require.NoError(t, err)
+			}
+			progress, err := GetWheelAccount(member.Id)
+			require.NoError(t, err)
+			assert.EqualValues(t, 5, progress.Spins)
+			assert.EqualValues(t, 0.5, progress.ProgressUSD)
+
 			// A failed wallet credit rolls back both the order completion and
 			// the preceding wheel-account insert and progress update.
 			orphan := TopUp{UserId: member.Id + 1000000, TradeNo: uuid.NewString(), Amount: 50, PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusPending}

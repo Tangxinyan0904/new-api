@@ -2,10 +2,8 @@ package billing_setting
 
 import "github.com/QuantumNous/new-api/constant"
 
-// deepSeekPeak is DeepSeek's peak window: Monday to Friday, 09:00-12:00 and
-// 14:00-18:00 Beijing time. The Chinese public holidays DeepSeek bills
-// off-peak are not known in advance and bill at peak here.
-const deepSeekPeak = `weekday("Asia/Shanghai") >= 1 && weekday("Asia/Shanghai") <= 5 && ((hour("Asia/Shanghai") >= 9 && hour("Asia/Shanghai") < 12) || (hour("Asia/Shanghai") >= 14 && hour("Asia/Shanghai") < 18))`
+// DeepSeek bills weekends at off-peak rates even on makeup workdays.
+const deepSeekPeak = `weekday("Asia/Shanghai") >= 1 && weekday("Asia/Shanghai") <= 5 && ((hour("Asia/Shanghai") >= 9 && hour("Asia/Shanghai") < 12) || (hour("Asia/Shanghai") >= 14 && hour("Asia/Shanghai") < 18)) && !holiday("CN")`
 
 const deepSeekFlashExpr = deepSeekPeak + ` ? tier("peak", p * 0.3 + cr * 0.006 + c * 1.2) : tier("off_peak", p * 0.15 + cr * 0.003 + c * 0.6)`
 
@@ -18,6 +16,11 @@ var builtinBillingExpr = map[string]string{
 	"nano-banana-3": `param("size") == "1K" || param("size") == "1024x1024" || param("size") == "" ? tier("1K", fixed(0.0336)) * image_count : param("size") == "2K" ? tier("2K", fixed(0.0504)) * image_count : param("size") == "4K" ? tier("4K", fixed(0.113)) * image_count : tier("8K", fixed(0.3402)) * image_count`,
 	// https://go.open-design.ai/zh/models/seedream-5-5/ (2.61 MP threshold)
 	"seedream-5.5": `param("size") == "1K" || param("size") == "1.5K" || param("size") == "1024x1024" || param("size") == "" ? tier("standard", fixed(0.02)) * image_count : tier("2K", fixed(0.035)) * image_count`,
+	// QwenCloud Singapore (International), USD per processed audio second
+	// for Flash and per recognized speech second for Filetrans.
+	// https://docs.qwencloud.com/developer-guides/getting-started/model-prices
+	"qwen-audio-3.0-asr-flash":           `tier("base", u("seconds") * 0.000035)`,
+	"qwen-audio-3.0-asr-flash-filetrans": `tier("base", u("seconds") * 0.000035)`,
 	// https://developers.openai.com/api/docs/pricing (Standard, 2026-09-09).
 	// The Images API reports image output in output_tokens, normalized to c.
 	"gpt-image-2":            `tier("standard", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)`,

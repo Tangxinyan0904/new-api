@@ -101,7 +101,11 @@ func persistTokenQuotaDelta(id int, delta int) error {
 		addNewRecord(BatchUpdateTypeTokenQuota, id, delta)
 		return nil
 	}
-	result := DB.Model(&Token{}).Where("id = ?", id).Updates(
+	return applyTokenQuotaDelta(DB, id, delta)
+}
+
+func applyTokenQuotaDelta(tx *gorm.DB, id, delta int) error {
+	result := tx.Model(&Token{}).Where("id = ?", id).Updates(
 		map[string]any{
 			"remain_quota":  gorm.Expr("remain_quota + ?", delta),
 			"used_quota":    gorm.Expr("used_quota - ?", delta),
@@ -145,7 +149,11 @@ func TryReserveUserQuota(id int, quota int) (bool, error) {
 	}
 	if result.RowsAffected == 0 {
 		// Distinguish an insufficient balance from a deleted account.
-		return false, DB.Select("id").Take(&User{}, "id = ?", id).Error
+		if err := DB.Select("id").Take(&User{}, "id = ?", id).Error; err != nil {
+			return false, err
+		}
+		invalidateWalletSnapshot(id)
+		return false, nil
 	}
 	invalidateWalletSnapshot(id)
 	return true, nil

@@ -83,7 +83,7 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 		// in this fork are not required for the legacy fixture.
 		require.NoError(t, db.Select("Username", "Password", "AffCode", "Role", "Quota", "UsedQuota").Create(&member).Error)
 		topup.UserId = member.Id
-		require.NoError(t, db.Create(&topup).Error)
+		require.NoError(t, db.Select("UserId", "Amount", "Money", "PaymentProvider", "PaymentMethod", "Status", "TradeNo").Create(&topup).Error)
 	}
 	require.NoError(t, migrateDB())
 	if !upgrade {
@@ -264,6 +264,16 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	assert.Equal(t, 1605, unchanged.UsedQuota, "issuing an invoice must not consume quota again")
 	assert.True(t, db.Migrator().HasIndex(&InvoiceApplication{}, "idx_invoice_user_status"))
 	assert.True(t, db.Migrator().HasIndex(&InvoiceAdjustment{}, "idx_invoice_adjust_user_kind"))
+	// A fractional wallet order contributes its RMB payment to the minimum,
+	// without increasing consumed credit or the invoiceable balance.
+	fractional := TopUp{UserId: member.Id, CreditQuota: new(1500), CreditedQuota: 1500, FractionalUnits: new(1.5), Money: 7.25, PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess, TradeNo: uuid.NewString()}
+	before, err := GetInvoiceSummary(member.Id)
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&fractional).Error)
+	after, err := GetInvoiceSummary(member.Id)
+	require.NoError(t, err)
+	assert.Equal(t, before.PaidCents+725, after.PaidCents)
+	assert.Equal(t, before.AvailableCents, after.AvailableCents)
 	topup.Id = 0
 	assert.Error(t, db.Create(&topup).Error, "original trade number must still be unique")
 }

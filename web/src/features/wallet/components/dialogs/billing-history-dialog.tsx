@@ -283,7 +283,7 @@ export function BillingHistoryDialog(props: BillingHistoryDialogProps) {
                 </dd>
                 <dt className='text-muted-foreground'>{t('Topup Amount')}</dt>
                 <dd className='tabular-nums'>
-                  {formatTopupAmount(confirmRecord.amount)}
+                  {formatTopupAmount(confirmRecord)}
                 </dd>
                 <dt className='text-muted-foreground'>{t('Actual Amount')}</dt>
                 <dd className='tabular-nums'>

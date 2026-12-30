@@ -193,7 +193,7 @@ func invoiceSummary(tx *gorm.DB, userID int) (InvoiceSummary, error) {
 
 	// Epay quotes RMB. Stripe/Creem/Waffo do not persist the order currency.
 	// Some subscription payments have a shadow TopUp with the same trade number.
-	rows, err := tx.Model(&TopUp{}).Select("money").Where("user_id = ? AND status = ? AND payment_provider = ? AND amount > 0 AND money > 0", userID, common.TopUpStatusSuccess, PaymentProviderEpay).
+	rows, err := tx.Model(&TopUp{}).Select("money").Where("user_id = ? AND status = ? AND payment_provider = ? AND (amount > 0 OR credit_quota > 0) AND money > 0", userID, common.TopUpStatusSuccess, PaymentProviderEpay).
 		Where("NOT EXISTS (?)", tx.Model(&SubscriptionOrder{}).Select("1").Where("subscription_orders.trade_no = top_ups.trade_no")).Rows()
 	if err != nil {
 		return result, err

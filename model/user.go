@@ -1450,6 +1450,20 @@ func GetUsernamesByIds(ids []int) (map[int]string, error) {
 	return usernames, nil
 }
 
+func updateUserQuotaUsedQuotaAndRequestCount(db *gorm.DB, id, quota, usedQuota, requestCount int) error {
+	if quota == 0 && usedQuota == 0 && requestCount == 0 {
+		return nil
+	}
+
+	return db.Model(&User{}).Where("id = ?", id).Updates(
+		map[string]any{
+			"quota":         gorm.Expr("quota + ?", quota),
+			"used_quota":    gorm.Expr("used_quota + ?", usedQuota),
+			"request_count": gorm.Expr("request_count + ?", requestCount),
+		},
+	).Error
+}
+
 // GetUsernameById gets username from Redis first, falls back to DB if needed
 func GetUsernameById(id int, fromDB bool) (username string, err error) {
 	defer func() {

@@ -505,6 +505,8 @@ func TestTicketRefundInfoSumsPaymentsAndRecentUsage(t *testing.T) {
 	weekStart := todayStart - 6*24*3600
 	require.NoError(t, db.Model(&model.User{}).Where("id = ?", ticketOwnerID).Update("quota", 1234).Error)
 	require.NoError(t, db.Create(&[]model.TopUp{
+		{UserId: ticketOwnerID, FractionalUnits: new(1.5), Money: 7.25, TradeNo: "fraction", PaymentProvider: model.PaymentProviderEpay, Status: common.TopUpStatusSuccess, CompleteTime: now - 90},
+		{UserId: ticketOwnerID, Amount: 0, Money: 1.25, CheckoutMoney: new(8.50), TradeNo: "stripe", PaymentProvider: model.PaymentProviderStripe, PaymentMethod: model.PaymentMethodStripe, Status: common.TopUpStatusSuccess, CompleteTime: now - 80},
 		{UserId: ticketOwnerID, Amount: 5, Money: 10, TradeNo: "t1", PaymentMethod: "alipay", Status: common.TopUpStatusSuccess, CompleteTime: now - 200},
 		{UserId: ticketOwnerID, Amount: 10, Money: 20.5, TradeNo: "t2", PaymentMethod: "wxpay", Status: common.TopUpStatusSuccess, CompleteTime: now - 100},
 		{UserId: ticketOwnerID, Amount: 50, Money: 100, TradeNo: "t3", PaymentMethod: "alipay", Status: common.TopUpStatusPending},
@@ -535,10 +537,10 @@ func TestTicketRefundInfoSumsPaymentsAndRecentUsage(t *testing.T) {
 	require.NoError(t, common.Unmarshal(response.Data, &info))
 	assert.Equal(t, model.TicketRefundInfo{
 		TicketRefundPreview: model.TicketRefundPreview{Quota: 1234},
-		TopUpCount:          2,
-		TopUpAmount:         15,
-		TopUpMoney:          30.5,
-		LatestTopUp:         &model.TicketRefundTopUp{PaymentMethod: "wxpay", Amount: 10, Money: 20.5, CompleteTime: now - 100},
+		TopUpCount:          4,
+		TopUpAmount:         17.75,
+		TopUpMoney:          46.25,
+		LatestTopUp:         &model.TicketRefundTopUp{PaymentMethod: "stripe", Amount: 1.25, Money: 8.50, CompleteTime: now - 80},
 		RedemptionCount:     2,
 		RedemptionQuota:     800,
 		TodayQuota:          70,

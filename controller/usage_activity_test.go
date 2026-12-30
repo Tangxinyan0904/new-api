@@ -121,13 +121,13 @@ func TestConsumeLogsAddCachedAndInputTokensToDashboardData(t *testing.T) {
 	// OpenAI usage: prompt tokens already include the cached ones. The first
 	// save inserts the hour's row, the second adds to it.
 	record("gpt-4o", 1000, map[string]any{"cache_tokens": 800})
-	model.SaveQuotaDataCache()
+	require.NoError(t, model.StartQuotaDataUpdater()(t.Context()))
 	record("gpt-4o", 500, map[string]any{"cache_tokens": 0})
 	record("gpt-4o", 300, map[string]any{"cache_tokens": 200})
 	// Anthropic usage: cache reads and writes come on top of prompt tokens.
 	record("claude-sonnet", 200, map[string]any{"usage_semantic": "anthropic", "cache_tokens": 600, "cache_write_tokens": 200})
 	record("claude-sonnet", 100, map[string]any{"claude": true, "cache_creation_tokens_5m": 30, "cache_creation_tokens_1h": 20})
-	model.SaveQuotaDataCache()
+	require.NoError(t, model.StartQuotaDataUpdater()(t.Context()))
 
 	now := common.GetTimestamp()
 	target := "/api/data/self?start_timestamp=" + strconv.FormatInt(now-3600, 10) + "&end_timestamp=" + strconv.FormatInt(now, 10)

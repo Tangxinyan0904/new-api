@@ -22,7 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { getCurrencyLabel } from '@/lib/currency'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import { DEFAULT_TOKEN_UNIT } from '../constants'
+import { DEFAULT_TOKEN_UNIT, FILTER_ALL } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
 import {
   getDynamicDisplayGroupRatio,
@@ -33,7 +33,7 @@ import {
 import { isTokenBasedModel } from '../lib/model-helpers'
 import { withBasePricing } from '../lib/plugin-pricing'
 import { formatPrice, formatRequestPrice } from '../lib/price'
-import { taskUsageUnitLabel } from '../lib/task-price-display'
+import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PriceType, PricingModel, TokenUnit } from '../types'
 
 export type ModelPriceCellOptions = {
@@ -51,7 +51,10 @@ export function ModelPriceCell(props: {
   showImageTokenPrices?: boolean
 }) {
   const { t, i18n } = useTranslation()
-  const model = useMemo(() => withBasePricing(props.model), [props.model])
+  const model = useMemo(
+    () => withBasePricing(props.model, props.options?.selectedGroup),
+    [props.model, props.options?.selectedGroup]
+  )
   const currency = useSystemConfigStore((state) => state.config.currency)
   const currencyLabel =
     currency.quotaDisplayType === 'TOKENS' ? 'USD' : getCurrencyLabel()
@@ -68,6 +71,8 @@ export function ModelPriceCell(props: {
         now: billingTime === undefined ? undefined : new Date(billingTime),
         tokenUnit,
         showCurrencySymbol: false,
+        useProviderGroups:
+          !options.selectedGroup || options.selectedGroup === FILTER_ALL,
         groupRatioMultiplier: getDynamicDisplayGroupRatio(
           model,
           options.selectedGroup
@@ -86,7 +91,7 @@ export function ModelPriceCell(props: {
       currency,
     ]
   )
-  let metrics: Array<{ label: string; value: string }>
+  let metrics: Array<{ key?: string; label: string; value: string }>
   const providerCaption = dynamic?.providerCount
     ? t('{{count}} providers', { count: dynamic.providerCount })
     : ''
@@ -134,6 +139,13 @@ export function ModelPriceCell(props: {
         )
       )
     }
+    if (dynamic.isTaskUsage) {
+      entries.push(
+        ...dynamic.secondaryEntries.filter(
+          (entry) => entry.unit === 'request' && entry.field === 'constant'
+        )
+      )
+    }
     metrics = entries.map((entry) => {
       const unit = getDynamicPriceUnitLabelKey(entry)
       const unitLabel = taskUsageUnitLabel(
@@ -146,8 +158,11 @@ export function ModelPriceCell(props: {
         suffix = `/${t('{{unit}} tokens', { unit: tokenUnitLabel })}`
       }
       return {
+        key: entry.key,
         label:
-          entry.labelKind === 'schema' ? entry.shortLabel : t(entry.shortLabel),
+          entry.labelKind === 'schema'
+            ? taskPriceLabel(entry.description, entry.shortLabel, i18n.language)
+            : t(entry.shortLabel),
         value: `${entry.formattedRange ?? entry.formatted}${suffix}`,
       }
     })
@@ -181,7 +196,9 @@ export function ModelPriceCell(props: {
     if (isUnconfiguredTaskUsageModel(model)) {
       return (
         <span className='text-muted-foreground text-sm'>
-          {t('Not configured')}
+          {model.price_unavailable
+            ? t('No available price')
+            : t('Not configured')}
         </span>
       )
     }
@@ -238,7 +255,7 @@ export function ModelPriceCell(props: {
       >
         {metrics.map((metric) => (
           <span
-            key={metric.label}
+            key={metric.key ?? metric.label}
             className='flex min-w-0 flex-col items-start gap-y-0.5 sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-x-1.5'
           >
             <span
