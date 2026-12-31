@@ -341,17 +341,7 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 		writer := multipart.NewWriter(&body)
 		for _, part := range descriptor.Parts {
 			if part.FileRef == "" {
-				header := make(textproto.MIMEHeader)
-				disposition := mime.FormatMediaType("form-data", map[string]string{"name": part.Name})
-				if disposition == "" {
-					return nil, fmt.Errorf("invalid multipart name")
-				}
-				header.Set("Content-Disposition", disposition)
-				destination, createErr := writer.CreatePart(header)
-				if createErr != nil {
-					return nil, createErr
-				}
-				if _, err = io.WriteString(destination, fmt.Sprint(part.Value)); err != nil {
+				if err = writer.WriteField(part.Name, fmt.Sprint(part.Value)); err != nil {
 					return nil, err
 				}
 				continue
@@ -378,12 +368,7 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 				filename = files[index].Filename
 			}
 			header := make(textproto.MIMEHeader)
-			disposition := mime.FormatMediaType("form-data", map[string]string{"name": part.Name, "filename": filename})
-			if disposition == "" {
-				file.Close()
-				return nil, fmt.Errorf("invalid multipart name or filename")
-			}
-			header.Set("Content-Disposition", disposition)
+			header.Set("Content-Disposition", multipart.FileContentDisposition(part.Name, filename))
 			header.Set("Content-Type", files[index].Header.Get("Content-Type"))
 			destination, copyErr := writer.CreatePart(header)
 			if copyErr == nil {

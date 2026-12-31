@@ -389,7 +389,11 @@ func TestH3VideoGateway(t *testing.T) {
 				require.NoError(t, writer.WriteField(k, fmt.Sprint(v)))
 			}
 			for i, typ := range types {
-				part, err := writer.CreatePart(textproto.MIMEHeader{"Content-Disposition": {`form-data; name="input_reference"; filename="fixture"`}, "Content-Type": {typ}})
+				filename := "fixture"
+				if i == 0 && typ == "image/png" {
+					filename = "灯塔 参考图.png"
+				}
+				part, err := writer.CreatePart(textproto.MIMEHeader{"Content-Disposition": {multipart.FileContentDisposition("input_reference", filename)}, "Content-Type": {typ}})
 				require.NoError(t, err)
 				n, err := fmt.Fprintf(part, "media-%d", i)
 				require.NoError(t, err)
@@ -533,6 +537,10 @@ func TestH3VideoGateway(t *testing.T) {
 			file, header, err := req.FormFile(field)
 			require.NoError(t, err)
 			defer file.Close()
+			// H3 rejects unquoted parameters and filename* even when Go can parse them.
+			disposition := header.Header.Get("Content-Disposition")
+			assert.Contains(t, disposition, `name="`+field+`"`)
+			assert.Contains(t, disposition, `filename="`+header.Filename+`"`)
 			raw, err := io.ReadAll(file)
 			require.NoError(t, err)
 			path := map[string]string{"image/png": "", "video/mp4": "/video", "audio/mpeg": "/audio"}[header.Header.Get("Content-Type")]
@@ -585,7 +593,10 @@ func TestH3VideoGateway(t *testing.T) {
 		endpoint, err := a.BuildRequestURL(info)
 		require.NoError(t, err)
 		assert.Equal(t, service.H3VideoOrigin+"/v1/videos", endpoint)
-		req := httptest.NewRequest(http.MethodPost, endpoint, body)
+		raw, err := io.ReadAll(body)
+		require.NoError(t, err)
+		assert.Contains(t, string(raw), `form-data; name="model"`)
+		req := httptest.NewRequest(http.MethodPost, endpoint, bytes.NewReader(raw))
 		require.NoError(t, a.BuildRequestHeader(c, req, info))
 		require.NoError(t, req.ParseMultipartForm(4096))
 		defer req.MultipartForm.RemoveAll()
@@ -594,6 +605,8 @@ func TestH3VideoGateway(t *testing.T) {
 		assert.Equal(t, "8", req.FormValue("seconds"))
 		files := req.MultipartForm.File["input_reference"]
 		require.Len(t, files, 2)
+		assert.Contains(t, files[0].Header.Get("Content-Disposition"), `name="input_reference"`)
+		assert.Contains(t, files[0].Header.Get("Content-Disposition"), `filename="灯塔 参考图.png"`)
 		assert.Equal(t, "image/png", files[0].Header.Get("Content-Type"))
 		assert.Equal(t, "video/mp4", files[1].Header.Get("Content-Type"))
 		response := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"video_42","status":"queued"}`))}

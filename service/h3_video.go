@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -73,12 +72,9 @@ func uploadH3Reference(ctx context.Context, client *http.Client, authorization, 
 	// Stream each part from the reusable form, buffering only its envelope.
 	var envelope bytes.Buffer
 	writer := multipart.NewWriter(&envelope)
-	disposition := mime.FormatMediaType("form-data", map[string]string{"name": field, "filename": file.Filename})
-	if disposition == "" {
-		return "", errH3Upload
-	}
+	// H3 expects quoted name and filename parameters, including UTF-8 filenames.
 	header := make(textproto.MIMEHeader)
-	header.Set("Content-Disposition", disposition)
+	header.Set("Content-Disposition", multipart.FileContentDisposition(field, file.Filename))
 	header.Set("Content-Type", file.Header.Get("Content-Type"))
 	if _, err = writer.CreatePart(header); err != nil {
 		return "", errH3Upload
