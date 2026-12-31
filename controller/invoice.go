@@ -3,6 +3,7 @@ package controller
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
@@ -30,9 +31,11 @@ func invoiceError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, model.ErrInvoiceNotFound):
 		common.ApiErrorStatus(c, http.StatusNotFound, err)
-	case errors.Is(err, model.ErrInvoiceState), errors.Is(err, model.ErrInvoiceLimit), errors.Is(err, model.ErrInvoiceMinimumRecharge):
+	case errors.Is(err, model.ErrInvoiceState), errors.Is(err, model.ErrInvoiceLimit), errors.Is(err, model.ErrInvoiceMinimumRecharge),
+		errors.Is(err, model.ErrInvoiceFeeBalance), errors.Is(err, model.ErrInvoiceFeeConversion), errors.Is(err, model.ErrInvoiceTermsChanged),
+		errors.Is(err, model.ErrInvoiceDuplicate), errors.Is(err, model.ErrWalletQuotaLimitExceeded):
 		common.ApiErrorStatus(c, http.StatusConflict, err)
-	case errors.Is(err, model.ErrInvoiceInvalid), errors.Is(err, errInvoiceFiles), errors.Is(err, errInvoiceReceipt):
+	case errors.Is(err, model.ErrInvoiceInvalid), errors.Is(err, model.ErrInvoiceConfirmation), errors.Is(err, errInvoiceFiles), errors.Is(err, errInvoiceReceipt):
 		common.ApiErrorStatus(c, http.StatusBadRequest, err)
 	default:
 		common.SysError("invoice operation failed: " + err.Error())
@@ -70,6 +73,9 @@ func invoiceSummary(c *gin.Context, userID int) {
 	if err != nil {
 		invoiceError(c, err)
 		return
+	}
+	if c.GetInt("id") != userID {
+		summary.Terms = nil // Never expose the applicant's wallet capacity to another user.
 	}
 	common.ApiSuccess(c, summary)
 }
@@ -184,10 +190,23 @@ func CreateSelfInvoice(c *gin.Context) {
 		invoiceError(c, model.ErrInvoiceInvalid)
 		return
 	}
+	input.TermsRevision = c.PostForm("terms_revision")
+	input.SubmissionID = c.PostForm("submission_id")
+	input.Confirmation = c.PostForm("confirmation")
+	if quoted, ok := c.GetPostForm("fee_cents"); ok {
+		input.ExpectedFeeCents, err = strconv.ParseInt(quoted, 10, 64)
+		if err != nil || input.ExpectedFeeCents < 0 {
+			invoiceError(c, model.ErrInvoiceInvalid)
+			return
+		}
+	}
 	item, err := model.CreateInvoiceApplication(id, input)
 	if err != nil {
 		invoiceError(c, err)
 		return
+	}
+	if item.FeeQuota > 0 {
+		model.RecordLog(id, model.LogTypeSystem, common.NewMessage("Charged {{amount}} for invoice application #{{id}}", map[string]any{"id": item.ID, "amount": fmt.Sprintf("¥%d.%02d", item.FeeCents/100, item.FeeCents%100)}))
 	}
 	service.NotifyInvoice(*item)
 	common.ApiSuccess(c, item)
@@ -220,6 +239,9 @@ func ReviewInvoice(c *gin.Context) {
 	if err != nil {
 		invoiceError(c, err)
 		return
+	}
+	if item.Status == model.InvoiceRejected && item.FeeQuota > 0 {
+		model.RecordLog(item.UserID, model.LogTypeSystem, common.NewMessage("Refunded {{amount}} for rejected invoice application #{{id}}", map[string]any{"id": item.ID, "amount": fmt.Sprintf("¥%d.%02d", item.FeeCents/100, item.FeeCents%100)}))
 	}
 	service.NotifyInvoice(*item)
 	common.ApiSuccess(c, item)

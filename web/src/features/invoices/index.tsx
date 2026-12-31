@@ -25,11 +25,13 @@ import { SectionPageLayout } from '@/components/layout'
 import { LoadingState } from '@/components/loading-state'
 import { TitledCard } from '@/components/ui/titled-card'
 import { hasPermission } from '@/lib/admin-permissions'
+import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getInvoiceSummary } from './api'
 import { ApplicationForm } from './application-form'
 import { InvoiceHistory } from './history'
+import { InvoiceSettingsDialog } from './settings'
 import { AdjustmentDialog } from './staff-actions'
 
 export function Invoices() {
@@ -40,10 +42,10 @@ export function Invoices() {
     queryFn: getInvoiceSummary,
   })
   let application = <LoadingState />
-  if (summary.isError) {
-    application = <ErrorState onRetry={() => void summary.refetch()} />
-  } else if (summary.data) {
+  if (summary.data) {
     application = <ApplicationForm key={id} summary={summary.data} />
+  } else if (summary.isError) {
+    application = <ErrorState onRetry={() => void summary.refetch()} />
   }
   return (
     <SectionPageLayout>
@@ -110,6 +112,7 @@ export function Invoices() {
 }
 export function InvoiceManagement() {
   const { t } = useTranslation()
+  const isRoot = useAuthStore((s) => s.auth.user?.role === ROLE.SUPER_ADMIN)
   const canWrite = useAuthStore((s) =>
     hasPermission(s.auth.user, 'invoice', 'write')
   )
@@ -119,6 +122,7 @@ export function InvoiceManagement() {
         {t('Invoice management')}
       </SectionPageLayout.Title>
       <SectionPageLayout.Actions>
+        {isRoot && <InvoiceSettingsDialog />}
         <AdjustmentDialog canWrite={canWrite} />
       </SectionPageLayout.Actions>
       <SectionPageLayout.Content>

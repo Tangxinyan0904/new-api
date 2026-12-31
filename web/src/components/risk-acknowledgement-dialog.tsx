@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -51,7 +51,9 @@ type RiskAcknowledgementDialogProps = {
   description?: React.ReactNode
   items?: string[]
   checklist?: string[]
+  children?: React.ReactNode
   requiredText?: string
+  exactText?: boolean
   requiredTextParts?: RequiredTextPart[]
   inputPrompt?: string
   inputPlaceholder?: string
@@ -60,7 +62,7 @@ type RiskAcknowledgementDialogProps = {
   cancelText?: string
   destructive?: boolean
   isLoading?: boolean
-  onConfirm: () => void
+  onConfirm: (typedText: string) => void
   className?: string
 }
 
@@ -75,6 +77,8 @@ export function RiskAcknowledgementDialog({
   description,
   items = [],
   checklist = [],
+  children,
+  exactText = false,
   requiredText = '',
   requiredTextParts = [],
   inputPrompt,
@@ -88,6 +92,7 @@ export function RiskAcknowledgementDialog({
   className,
 }: RiskAcknowledgementDialogProps) {
   const { t } = useTranslation()
+  const bodyRef = useRef<HTMLDivElement>(null)
   const [checkedItems, setCheckedItems] = useState<boolean[]>([])
   const [typedText, setTypedText] = useState('')
   const [typedTextParts, setTypedTextParts] = useState<string[]>([])
@@ -149,8 +154,10 @@ export function RiskAcknowledgementDialog({
       })
     }
     if (!requiredText) return true
+    if (exactText) return typedText === requiredText
     return typedText.trim() === requiredText.trim()
   }, [
+    exactText,
     hasSegmentedRequiredText,
     normalizedRequiredTextParts,
     requiredText,
@@ -182,6 +189,7 @@ export function RiskAcknowledgementDialog({
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent
+        initialFocus={children ? bodyRef : undefined}
         className={cn(
           'flex max-h-[min(88dvh,760px)] w-[calc(100vw-1.5rem)] !max-w-[44rem] grid-rows-none flex-col gap-0 overflow-hidden !p-0 sm:w-[min(44rem,calc(100vw-3rem))]',
           className
@@ -199,7 +207,12 @@ export function RiskAcknowledgementDialog({
           ) : null}
         </AlertDialogHeader>
 
-        <div className='min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-4 sm:px-6'>
+        <div
+          ref={bodyRef}
+          tabIndex={children ? -1 : undefined}
+          className='min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-4 outline-none sm:px-6'
+        >
+          {children}
           {items.length > 0 ? (
             <ol className='border-border/70 bg-muted/30 text-foreground list-decimal space-y-2 rounded-lg border px-4 py-3 pl-8 text-sm leading-6 sm:px-5 sm:py-4 sm:pl-9'>
               {items.map((item) => (
@@ -302,7 +315,10 @@ export function RiskAcknowledgementDialog({
                     inputPlaceholder ?? t('Type the confirmation text here')
                   }
                   rows={getRequiredTextRows(requiredText)}
-                  autoFocus={open}
+                  aria-label={
+                    inputPrompt ?? t('Type the confirmation text here')
+                  }
+                  autoFocus={open && !children}
                   wrap='soft'
                   aria-invalid={hasTypedRequiredText && !typedMatched}
                   className='min-h-16 resize-none overflow-hidden font-mono text-sm leading-6'
@@ -325,7 +341,7 @@ export function RiskAcknowledgementDialog({
           <Button
             variant={destructive ? 'destructive' : 'default'}
             disabled={!canConfirm}
-            onClick={onConfirm}
+            onClick={() => onConfirm(typedText)}
           >
             {confirmText ?? t('Confirm')}
           </Button>

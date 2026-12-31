@@ -38,6 +38,8 @@ const issued: Invoice = {
   id: 13,
   user_id: 32,
   amount_cents: 999,
+  fee_cents: 52,
+  accepted_agreement: 'Original agreement',
   status: 'issued',
   expected_date: '2030-02-01',
   created_at: 1730000000,
@@ -78,6 +80,14 @@ it('filters staff applications and opens the matching details without showing ac
     within(dialog).getByRole('button', { name: 'original.pdf' })
   ).toBeInTheDocument()
   expect(within(dialog).queryByRole('button', { name: 'Save' })).toBeNull()
+  expect(within(dialog).getByText('¥0.52')).toBeInTheDocument()
+  const show = within(dialog).getByRole('button', {
+    name: 'Agreement accepted at submission',
+  })
+  expect(show).toHaveAttribute('aria-expanded', 'false')
+  await user.click(show)
+  expect(show).toHaveAttribute('aria-expanded', 'true')
+  expect(within(dialog).getByText('Original agreement')).toBeVisible()
 })
 it('applies a negative historical correction to the selected user in cents and reloads their adjustment history', async () => {
   const user = userEvent.setup()
@@ -168,4 +178,26 @@ it('refreshes both the history and available amount after staff release a reserv
   available = 9999
   await user.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(await screen.findByText('¥99.99')).toBeInTheDocument()
+})
+
+it('labels the original fee as refunded on a rejected invoice', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        items: [{ ...issued, status: 'rejected', attachments: [] }],
+        total: 1,
+      },
+    },
+  })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <InvoiceHistory audience='self' />
+    </QueryClientProvider>
+  )
+  await user.click(await screen.findByRole('button', { name: 'View details' }))
+  const details = within(screen.getByRole('dialog'))
+  expect(details.getByText('Invoice fee refunded')).toBeVisible()
+  expect(details.getByText('¥0.52')).toBeVisible()
 })

@@ -32,6 +32,7 @@ const invoice: Invoice = {
   contact: 'abc',
   details: 'Billing',
   amount_cents: 1500,
+  fee_cents: 125,
   note: '',
   created_at: 0,
   updated_at: 0,
@@ -76,7 +77,9 @@ it('requires a rejection reason and does not claim completion for a rejected ser
     .spyOn(api, 'post')
     .mockResolvedValue({ data: { success: false, message: 'Conflict' } })
   const done = review()
+  expect(screen.queryByRole('status')).toBeNull()
   await user.selectOptions(screen.getByLabelText('Update status'), 'rejected')
+  expect(screen.getByRole('status')).toHaveTextContent('¥1.25')
   await user.click(screen.getByRole('button', { name: 'Save' }))
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Enter a reason for rejection.'

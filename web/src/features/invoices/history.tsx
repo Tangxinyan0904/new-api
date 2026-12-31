@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery } from '@tanstack/react-query'
 import type { ColumnDef, PaginationState } from '@tanstack/react-table'
-import { Download, History, RefreshCw } from 'lucide-react'
+import { ChevronDown, Download, History, RefreshCw } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -27,6 +27,11 @@ import { Dialog } from '@/components/dialog'
 import { ErrorState } from '@/components/error-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { TitledCard } from '@/components/ui/titled-card'
 import { toIntlLocale } from '@/i18n/languages'
@@ -85,6 +90,25 @@ function DownloadButton(props: {
     </Button>
   )
 }
+function FeeRecord(props: { invoice: Invoice }) {
+  const { t, i18n } = useTranslation()
+  const cents = props.invoice.fee_cents
+  if (!cents || cents <= 0) return null
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  return (
+    <div className='text-muted-foreground flex flex-wrap gap-1 text-xs'>
+      <span>
+        {props.invoice.status === 'rejected'
+          ? t('Invoice fee refunded')
+          : t('Invoice fee')}
+      </span>
+      <span className='font-medium tabular-nums'>
+        {formatInvoiceAmount(cents, locale)}
+      </span>
+    </div>
+  )
+}
+
 function InvoiceDetail(props: {
   invoice: Invoice
   audience: Audience
@@ -109,6 +133,7 @@ function InvoiceDetail(props: {
         </strong>
         <StatusBadge status={item.status} />
       </div>
+      <FeeRecord invoice={item} />
       <dl className='grid gap-3 text-sm sm:grid-cols-2'>
         {[
           [t('Requested issue date'), item.expected_date],
@@ -130,6 +155,25 @@ function InvoiceDetail(props: {
           {item.details}
         </p>
       </div>
+      {item.accepted_agreement && (
+        <Collapsible className='rounded-lg border'>
+          <CollapsibleTrigger
+            render={
+              <Button
+                type='button'
+                variant='ghost'
+                className='w-full justify-between gap-2'
+              />
+            }
+          >
+            {t('Agreement accepted at submission')}
+            <ChevronDown aria-hidden />
+          </CollapsibleTrigger>
+          <CollapsibleContent className='text-muted-foreground p-3 pt-1 text-sm leading-6 wrap-anywhere whitespace-pre-wrap'>
+            {item.accepted_agreement}
+          </CollapsibleContent>
+        </Collapsible>
+      )}
       {item.note && (
         <div className='rounded-lg border p-3'>
           <p className='text-muted-foreground text-xs'>{t('Review note')}</p>
@@ -213,8 +257,14 @@ export function InvoiceHistory(props: {
       {
         accessorKey: 'amount_cents',
         header: t('Invoice amount (CNY)'),
-        cell: ({ row }) =>
-          formatInvoiceAmount(row.original.amount_cents, locale),
+        cell: ({ row }) => (
+          <div className='space-y-1'>
+            <span>
+              {formatInvoiceAmount(row.original.amount_cents, locale)}
+            </span>
+            <FeeRecord invoice={row.original} />
+          </div>
+        ),
       },
       { accessorKey: 'expected_date', header: t('Requested issue date') },
       {
