@@ -92,11 +92,13 @@ func TestHappyWanUploadLimitsArePublicCrossOrigin(t *testing.T) {
 	assert.Contains(t, rec.Header().Get("Cache-Control"), "no-store")
 	var response struct {
 		Data struct {
-			Limits map[string]int `json:"happywan_upload"`
+			Limits   map[string]int `json:"happywan_upload"`
+			H3Limits map[string]int `json:"h3_upload"`
 		}
 	}
 	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
 	assert.Equal(t, middleware.TaskPluginUploadLimits(), response.Data.Limits)
+	assert.Equal(t, middleware.TaskPluginUploadLimits(), response.Data.H3Limits)
 }
 
 func TestImageStudioCapabilityIsPublicAndNotCached(t *testing.T) {

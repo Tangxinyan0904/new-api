@@ -37,6 +37,9 @@ func TestGetTaskAdaptorMapsMigratedPlatformsToFactoryPlugins(t *testing.T) {
 }
 
 func TestNikoVideoTaskCompatibility(t *testing.T) {
+	h3 := &model.Task{Platform: constant.TaskPlatformNikoH3, TaskID: "task_public", Status: model.TaskStatusSuccess,
+		Data: []byte(`{"job":{"id":42,"assets":{"images":["private-ref.png"]}}}`)}
+	assert.Empty(t, TaskModel2Dto(h3).Data)
 	for _, platform := range []constant.TaskPlatform{"opendesign-happywan", "nikoapi-videos-od"} {
 		adaptor := GetTaskAdaptor(platform)
 		require.NotNil(t, adaptor)
