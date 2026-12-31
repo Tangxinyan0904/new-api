@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { TFunction } from 'i18next'
 import { z } from 'zod'
 
-import type { InvoiceStatus } from './api'
+import type { InvoiceFeeSchedule, InvoiceStatus } from './api'
 
 export const imageTypes = ['image/png', 'image/jpeg', 'image/webp']
 export const receiptTypes = ['application/pdf', ...imageTypes]
@@ -30,6 +30,35 @@ export function invoiceCents(value: string): number {
   if (!Number.isSafeInteger(cents)) return Number.NaN
   return match[1] ? -cents : cents
 }
+export function invoiceDecimal(cents: number): string {
+  return String(cents)
+    .padStart(3, '0')
+    .replace(/(\d{2})$/, '.$1')
+}
+
+// The percentage applies to the full amount. Keep the intermediate product
+// exact even at the largest supported amount and round half a cent up.
+export function invoiceFeeCents(
+  amount: number,
+  fees: InvoiceFeeSchedule
+): number {
+  if (!Number.isSafeInteger(amount) || amount <= 0) return Number.NaN
+  if (amount < fees.lower_cents) return fees.first_fee_cents
+  if (amount <= fees.upper_cents) return fees.second_fee_cents
+  return Number((BigInt(amount) * BigInt(fees.rate_bps) + 5000n) / 10000n)
+}
+
+// Unlike monetary amounts, admin-configured rates may have more than two decimals.
+export function formatInvoiceRate(
+  rate: number,
+  locale: string | undefined
+): string {
+  return new Intl.NumberFormat(locale, {
+    maximumSignificantDigits: 17,
+    useGrouping: false,
+  }).format(rate)
+}
+
 export function invoiceFormSchema(available: number, t: TFunction) {
   return z
     .object({

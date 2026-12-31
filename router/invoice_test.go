@@ -96,7 +96,11 @@ func TestInvoiceHTTPApplicationsAndPrivateFiles(t *testing.T) {
 	common.QuotaPerUnit = 100
 	t.Cleanup(func() {
 		common.QuotaPerUnit = previousUnit
-		assert.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{minimumKey: previousSettings.MinimumRechargeCNY, operation_setting.InvoiceRateOptionKey: strconv.FormatFloat(previousSettings.AdminCreditCNYPerUSD, 'f', -1, 64)}))
+		assert.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+			minimumKey:                               previousSettings.MinimumRechargeCNY,
+			operation_setting.InvoiceRateOptionKey:   strconv.FormatFloat(previousSettings.AdminCreditCNYPerUSD, 'f', -1, 64),
+			operation_setting.InvoicePolicyOptionKey: previousSettings.ApplicationPolicy,
+		}))
 	})
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{minimumKey: "0", operation_setting.InvoiceRateOptionKey: "3"}))
 	require.NoError(t, model.DB.AutoMigrate(&model.UserSession{}, &model.UserAccessToken{}, &model.CasbinRule{}, &model.AuditLog{}, &model.TopUp{}, &model.SubscriptionOrder{}, &model.InvoiceApplication{}, &model.InvoiceFile{}, &model.InvoiceAdjustment{}))
@@ -247,4 +251,55 @@ func TestInvoiceHTTPApplicationsAndPrivateFiles(t *testing.T) {
 	assert.Equal(t, 200, send("GET", "/admin", raw, "", nil).Code)
 	assert.Equal(t, 403, send("POST", statusPath, raw, "", nil).Code)
 	assert.Equal(t, 403, send("GET", "/self", raw, "", nil).Code)
+
+	t.Run("fee quote, confirmation and refund log", func(t *testing.T) {
+		require.NoError(t, model.LOG_DB.AutoMigrate(&model.Log{}))
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+			minimumKey: "0", operation_setting.InvoiceRateOptionKey: "4",
+			operation_setting.InvoicePolicyOptionKey: `{"agreement_enabled":true,"agreement":"Original terms","fee_enabled":true,"fees":{"lower_cents":200,"upper_cents":500,"first_fee_cents":41,"second_fee_cents":75,"rate_bps":100}}`,
+		}))
+		quote := send("GET", "/summary", owner, "", nil)
+		require.Equal(t, http.StatusOK, quote.Code)
+		require.NoError(t, common.Unmarshal(quote.Body.Bytes(), &summary))
+		terms := summary.Data.Terms
+		require.NotNil(t, terms)
+		require.NotNil(t, terms.MaxFeeCents)
+		// The user has 10 units left. 41 cents rounds to 10 units, 42 to 11.
+		assert.EqualValues(t, 41, *terms.MaxFeeCents)
+		staff := send("GET", "/admin/summary?user_id="+strconv.Itoa(ownerID), finance, "", nil)
+		require.Equal(t, http.StatusOK, staff.Code)
+		assert.NotContains(t, staff.Body.String(), "max_fee_cents")
+		fields["submission_id"], fields["terms_revision"] = terms.SubmissionID, terms.Revision
+		fields["fee_cents"] = "41"
+		body, typ := invoiceHTTPForm(t, fields)
+		assert.Equal(t, http.StatusBadRequest, send("POST", "/self", owner, typ, body).Code)
+		fields["confirmation"] = terms.ConfirmationText
+		fields["fee_cents"] = "0"
+		body, typ = invoiceHTTPForm(t, fields)
+		assert.Equal(t, http.StatusConflict, send("POST", "/self", owner, typ, body).Code)
+		fields["fee_cents"] = "41"
+		body, typ = invoiceHTTPForm(t, fields)
+		result := send("POST", "/self", owner, typ, body)
+		require.Equal(t, http.StatusOK, result.Code, result.Body.String())
+		var item struct{ Data model.InvoiceApplication }
+		require.NoError(t, common.Unmarshal(result.Body.Bytes(), &item))
+		assert.Equal(t, 10, item.Data.FeeQuota)
+		assert.Equal(t, "Original terms", item.Data.AcceptedAgreement)
+		expectNotice(t, "i-root@example.com", "/invoice-management")
+		path := fmt.Sprintf("/admin/%d/status", item.Data.ID)
+		for _, status := range []int{http.StatusOK, http.StatusConflict} {
+			body, typ = invoiceHTTPForm(t, map[string]string{"status": "rejected", "note": "Missing tax ID"})
+			assert.Equal(t, status, send("POST", path, finance, typ, body).Code)
+		}
+		expectNotice(t, "i-owner@example.com", "/invoices")
+		var entries []model.Log
+		require.NoError(t, model.LOG_DB.Where("user_id = ? AND type = ?", ownerID, model.LogTypeSystem).Order("id").Find(&entries).Error)
+		require.Len(t, entries, 2)
+		assert.Contains(t, entries[0].Content, "Charged ¥0.41")
+		assert.Contains(t, entries[1].Content, "Refunded ¥0.41")
+		for _, entry := range entries {
+			assert.NotContains(t, entry.Other, fields["details"])
+			assert.NotContains(t, entry.Other, "Original terms")
+		}
+	})
 }

@@ -34,10 +34,11 @@ import {
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
+import { toIntlLocale } from '@/i18n/languages'
 
 import { AdjustmentHistory } from './adjustment-history'
 import { submitInvoice, type Invoice } from './api'
-import { invoiceCents, receiptTypes } from './form'
+import { formatInvoiceAmount, invoiceCents, receiptTypes } from './form'
 
 type ReviewValues = {
   status: 'processing' | 'issued' | 'rejected'
@@ -46,7 +47,8 @@ type ReviewValues = {
 }
 type AdjustmentValues = { user: string; amount: string; note: string }
 export function StaffReview(props: { invoice: Invoice; onDone: () => void }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const qc = useQueryClient()
   const form = useForm<ReviewValues>({
     defaultValues: {
@@ -90,6 +92,16 @@ export function StaffReview(props: { invoice: Invoice; onDone: () => void }) {
             {t('Reject application')}
           </NativeSelectOption>
         </NativeSelect>
+        {status === 'rejected' && !!props.invoice.fee_cents && (
+          <FieldDescription role='status'>
+            {t(
+              'Rejecting this application will refund {{amount}} to the applicant’s wallet.',
+              {
+                amount: formatInvoiceAmount(props.invoice.fee_cents, locale),
+              }
+            )}
+          </FieldDescription>
+        )}
       </Field>
       {status === 'issued' && (
         <Field>

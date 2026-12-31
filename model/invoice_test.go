@@ -50,12 +50,14 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	prevRate := operation_setting.GetInvoiceSettings().AdminCreditCNYPerUSD
 	minimumKey := operation_setting.InvoiceMinimumRechargeOptionKey
 	prevMinimum := operation_setting.GetInvoiceSettings().MinimumRechargeCNY
+	previousPolicy := operation_setting.GetInvoiceSettings().ApplicationPolicy
 	prevOptions := common.OptionMap
 	DB, LOG_DB = db, db
 	common.QuotaPerUnit, common.RedisEnabled, common.OptionMap = 100, false, map[string]string{}
 	common.SetDatabaseTypes(common.DatabaseType(dialect), common.DatabaseType(dialect))
 	initCol()
 	t.Cleanup(func() {
+		assert.NoError(t, updateOptionMap(operation_setting.InvoicePolicyOptionKey, previousPolicy))
 		assert.NoError(t, updateOptionMap(minimumKey, prevMinimum))
 		assert.NoError(t, updateOptionMap("USDExchangeRate", strconv.FormatFloat(prevDisplayRate, 'f', -1, 64)))
 		assert.NoError(t, updateOptionMap(rateKey, strconv.FormatFloat(prevRate, 'f', -1, 64)))
@@ -274,6 +276,186 @@ func TestInvoiceDatabaseMatrix(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before.PaidCents+725, after.PaidCents)
 	assert.Equal(t, before.AvailableCents, after.AvailableCents)
+	t.Run("invoice fees and agreement", func(t *testing.T) {
+		const key = operation_setting.InvoicePolicyOptionKey
+		defaults, err := operation_setting.ParseInvoicePolicy(previousPolicy)
+		require.NoError(t, err)
+		assert.False(t, defaults.FeeEnabled)
+		assert.False(t, defaults.AgreementEnabled)
+		assert.Equal(t, operation_setting.DefaultInvoiceAgreement, defaults.Agreement)
+		policy := operation_setting.InvoicePolicy{
+			Fees:       operation_setting.InvoiceFeeSchedule{LowerCents: 10000, UpperCents: 50000, FirstFeeCents: 200, SecondFeeCents: 500, RateBPS: 250},
+			FeeEnabled: true, AgreementEnabled: true, Agreement: "First version",
+		}
+		save := func() error {
+			raw, err := common.Marshal(policy)
+			require.NoError(t, err)
+			return UpdateOption(key, string(raw))
+		}
+		require.NoError(t, updateOptionMap(minimumKey, "0"))
+		require.NoError(t, updateOptionMap("QuotaPerUnit", "500000"))
+		require.NoError(t, updateOptionMap(rateKey, "7"))
+		require.NoError(t, save())
+		const balance = 1000000
+		owner := User{Username: "fee-" + uuid.NewString()[:8], AffCode: uuid.NewString()[:8], Quota: balance, UsedQuota: 100000000, Role: common.RoleCommonUser}
+		require.NoError(t, db.Create(&owner).Error)
+		wallet := func() int {
+			t.Helper()
+			var current User
+			require.NoError(t, db.Select("quota", "used_quota").First(&current, owner.Id).Error)
+			assert.Equal(t, owner.UsedQuota, current.UsedQuota)
+			return current.Quota
+		}
+		draft := func(cents, fee int64) InvoiceApplicationInput {
+			t.Helper()
+			quote, err := GetInvoiceSummary(owner.Id)
+			require.NoError(t, err)
+			require.NotNil(t, quote.Terms)
+			return InvoiceApplicationInput{AmountCents: cents, ExpectedFeeCents: fee, ExpectedDate: "2027-01-02", Contact: "invoice fixture", Details: "Company",
+				TermsRevision: quote.Terms.Revision, SubmissionID: quote.Terms.SubmissionID, Confirmation: quote.Terms.ConfirmationText}
+		}
+		input := draft(10000, 500)
+		assert.Equal(t, "我已阅读完成并知晓协议内容", input.Confirmation)
+		policy.Fees.UpperCents = 10000
+		require.Error(t, save())
+		policy.Fees.UpperCents = 50000
+		policy.Fees.FirstFeeCents = -1
+		require.Error(t, save())
+		policy.Fees.FirstFeeCents = 200
+		policy.Fees.RateBPS = 10001
+		require.Error(t, save())
+		policy.Fees.RateBPS = 250
+		policy.Agreement = " "
+		require.Error(t, save())
+		policy.Agreement = "First version"
+		for _, wrong := range []string{"", input.Confirmation + " ", "已阅读"} {
+			bad := input
+			bad.Confirmation = wrong
+			_, err := CreateInvoiceApplication(owner.Id, bad)
+			require.ErrorIs(t, err, ErrInvoiceConfirmation)
+		}
+		forged := input
+		forged.ExpectedFeeCents = 1
+		_, err = CreateInvoiceApplication(owner.Id, forged)
+		require.ErrorIs(t, err, ErrInvoiceTermsChanged)
+		policy.Agreement = "Second version"
+		require.NoError(t, save())
+		_, err = CreateInvoiceApplication(owner.Id, input)
+		require.ErrorIs(t, err, ErrInvoiceTermsChanged)
+		broken := draft(10000, 500)
+		broken.Files = []InvoiceFileInput{{Name: "broken", MIME: "image/png"}}
+		_, err = CreateInvoiceApplication(owner.Id, broken)
+		require.ErrorIs(t, err, ErrInvoiceInvalid)
+		_, err = CreateInvoiceApplication(owner.Id, draft(70000, 1750))
+		require.ErrorIs(t, err, ErrInvoiceFeeBalance)
+		assert.Equal(t, balance, wallet())
+		var total int64
+		require.NoError(t, db.Model(&InvoiceApplication{}).Where("user_id = ?", owner.Id).Count(&total).Error)
+		assert.Zero(t, total)
+
+		reject := InvoiceReviewInput{Status: InvoiceRejected, Note: "Incorrect title"}
+		t.Run("simultaneous retries debit and refund only once", func(t *testing.T) {
+			request := draft(10000, 500) // Enough money and allowance for two applications.
+			var results [2]*InvoiceApplication
+			var errs [2]error
+			var group sync.WaitGroup
+			start := make(chan struct{})
+			for i := range results {
+				group.Go(func() {
+					<-start
+					results[i], errs[i] = CreateInvoiceApplication(owner.Id, request)
+				})
+			}
+			close(start)
+			group.Wait()
+			require.ElementsMatch(t, []error{nil, ErrInvoiceDuplicate}, errs[:])
+			assert.Equal(t, balance-357143, wallet())
+			app := results[0]
+			if app == nil {
+				app = results[1]
+			}
+			require.NotNil(t, app)
+			start = make(chan struct{})
+			for i := range errs {
+				group.Go(func() {
+					<-start
+					_, errs[i] = ReviewInvoiceApplication(app.ID, admin.Id, reject)
+				})
+			}
+			close(start)
+			group.Wait()
+			require.ElementsMatch(t, []error{nil, ErrInvoiceState}, errs[:])
+			assert.Equal(t, balance, wallet())
+		})
+		for _, tc := range []struct {
+			amount, fee int64
+			quota       int
+		}{
+			{9999, 200, 142857}, {10000, 500, 357143}, {50000, 500, 357143},
+			{50001, 1250, 892857}, {50020, 1251, 893571},
+		} {
+			request := draft(tc.amount, tc.fee)
+			app, err := CreateInvoiceApplication(owner.Id, request)
+			require.NoError(t, err)
+			assert.Equal(t, tc.fee, app.FeeCents)
+			assert.Equal(t, tc.quota, app.FeeQuota)
+			assert.Equal(t, "Second version", app.AcceptedAgreement)
+			assert.Equal(t, balance-tc.quota, wallet())
+			_, err = CreateInvoiceApplication(owner.Id, request)
+			require.ErrorIs(t, err, ErrInvoiceDuplicate)
+			if tc.amount == 10000 {
+				_, err = ReviewInvoiceApplication(app.ID, admin.Id, InvoiceReviewInput{Status: InvoiceProcessing})
+				require.NoError(t, err)
+				assert.Equal(t, balance-tc.quota, wallet())
+				policy.FeeEnabled, policy.AgreementEnabled = false, false
+				require.NoError(t, save())
+				require.NoError(t, updateOptionMap(rateKey, "6"))
+				require.NoError(t, updateOptionMap("QuotaPerUnit", "1000000"))
+			}
+			rejected, err := ReviewInvoiceApplication(app.ID, admin.Id, reject)
+			require.NoError(t, err)
+			assert.Equal(t, "Second version", rejected.AcceptedAgreement)
+			_, err = ReviewInvoiceApplication(app.ID, admin.Id, reject)
+			require.ErrorIs(t, err, ErrInvoiceState)
+			assert.Equal(t, balance, wallet())
+			if tc.amount == 10000 {
+				policy.FeeEnabled, policy.AgreementEnabled = true, true
+				require.NoError(t, save())
+				require.NoError(t, updateOptionMap(rateKey, "7"))
+				require.NoError(t, updateOptionMap("QuotaPerUnit", "500000"))
+			}
+		}
+
+		policy.FeeEnabled = false
+		require.NoError(t, save())
+		free, err := CreateInvoiceApplication(owner.Id, draft(30000, 0))
+		require.NoError(t, err)
+		assert.Equal(t, "Second version", free.AcceptedAgreement)
+		assert.Zero(t, free.FeeQuota)
+		assert.Equal(t, balance, wallet())
+		policy.FeeEnabled, policy.AgreementEnabled = true, false
+		require.NoError(t, save())
+		paid := draft(5000, 200)
+		assert.Empty(t, paid.Confirmation)
+		app, err := CreateInvoiceApplication(owner.Id, paid)
+		require.NoError(t, err)
+		assert.Empty(t, app.AcceptedAgreement)
+		_, err = ReviewInvoiceApplication(app.ID, admin.Id, InvoiceReviewInput{Status: InvoiceIssued, Receipt: &receipt})
+		require.NoError(t, err)
+		_, err = ReviewInvoiceApplication(app.ID, admin.Id, reject)
+		require.ErrorIs(t, err, ErrInvoiceState)
+		assert.Equal(t, balance-142857, wallet())
+		end, err := GetInvoiceSummary(owner.Id)
+		require.NoError(t, err)
+		assert.EqualValues(t, 35000, end.ReservedCents+end.IssuedCents)
+		assert.Zero(t, end.ManualCents)
+		assert.EqualValues(t, 140000, end.ConsumedCents)
+		require.NoError(t, AddInvoiceAdjustment(owner.Id, admin.Id, 50000, "Test conversion limit"))
+		require.NoError(t, updateOptionMap(rateKey, "1e-20"))
+		_, err = CreateInvoiceApplication(owner.Id, draft(5000, 200))
+		require.ErrorIs(t, err, ErrInvoiceFeeConversion)
+		assert.Equal(t, balance-142857, wallet())
+	})
 	topup.Id = 0
 	assert.Error(t, db.Create(&topup).Error, "original trade number must still be unique")
 }

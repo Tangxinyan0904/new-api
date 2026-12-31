@@ -26,6 +26,9 @@ export interface Invoice {
   id: number
   user_id: number
   amount_cents: number
+  fee_cents?: number
+  fee_quota?: number
+  accepted_agreement?: string
   expected_date: string
   contact: string
   details: string
@@ -35,7 +38,25 @@ export interface Invoice {
   updated_at: number
   attachments: { id: number; name: string; kind: 'support' | 'receipt' }[]
 }
+export interface InvoiceFeeSchedule {
+  lower_cents: number
+  upper_cents: number
+  first_fee_cents: number
+  second_fee_cents: number
+  rate_bps: number
+}
+export interface InvoiceTerms {
+  revision: string
+  submission_id: string
+  fees?: InvoiceFeeSchedule
+  cny_per_usd?: number
+  quota_per_usd?: number
+  max_fee_cents?: number
+  agreement?: string
+  confirmation_text?: string
+}
 export interface InvoiceSummary {
+  terms?: InvoiceTerms
   minimum_recharge_cents: number
   recharge_shortfall_cents: number
   consumed_cents: number

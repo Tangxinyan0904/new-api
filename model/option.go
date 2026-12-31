@@ -299,6 +299,10 @@ func validateOptionValue(key string, value string) error {
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
 	}
+	if key == operation_setting.InvoicePolicyOptionKey {
+		_, err := operation_setting.ParseInvoicePolicy(value)
+		return err
+	}
 	if key == operation_setting.InvoiceMinimumRechargeOptionKey {
 		_, err := operation_setting.ParseInvoiceMinimumRecharge(value)
 		return err
@@ -376,7 +380,7 @@ func validateOptionValue(key string, value string) error {
 func UpdateOption(key string, value string) error {
 	switch key {
 	case console_setting.ActivityNoticesOptionKey, operation_setting.OrderLimitOptionKey, operation_setting.WheelOptionKey, operation_setting.WalletMinPreConsumeOptionKey,
-		operation_setting.InvoiceMinimumRechargeOptionKey, ratio_setting.RecommendedGroupsOption,
+		operation_setting.InvoiceMinimumRechargeOptionKey, operation_setting.InvoicePolicyOptionKey, ratio_setting.RecommendedGroupsOption,
 		operation_setting.SupportWebhookOptionKey, operation_setting.TicketAdminEmailOptionKey, operation_setting.UsageCashbackOptionKey:
 		return UpdateOptionsBulk(map[string]string{key: value})
 	case operation_setting.EpaySignTypeOptionKey, operation_setting.EpayMerchantPrivateKeyOptionKey, operation_setting.EpayPlatformPublicKeyOptionKey:
