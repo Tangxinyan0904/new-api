@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
+import { lazy, Suspense } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
@@ -26,15 +27,22 @@ import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
+import { Separator } from '@/components/ui/separator'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import type { ActivityName } from '@/features/activities/api'
+import type { ActivityName, WeeklyReport } from '@/features/activities/api'
 import { ActivityRules } from '@/features/activities/components/activity-rules'
+import {
+  defaultWeeklySlogan,
+  weeklySlogan,
+} from '@/features/activities/weekly-report'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
@@ -44,11 +52,31 @@ import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { safeJsonParse } from '../utils/json-parser'
 
+const WeeklyPoster = lazy(() =>
+  import('@/features/activities/components/weekly-poster').then(
+    ({ WeeklyPoster }) => ({ default: WeeklyPoster })
+  )
+)
+
+// A settings preview never queries the administrator's usage or invitation.
+const exampleReport: WeeklyReport = {
+  start_time: Date.UTC(2026, 11, 27, 16) / 1000,
+  end_time: Date.UTC(2027, 0, 3, 16) / 1000 - 1,
+  calls: 12846,
+  tokens: 128_000_000,
+  model: 'DeepSeek',
+  group: '国模',
+  ratio: 0.13,
+  official_ratio: 1,
+  savings_percent: 87,
+}
+
 const maxCharacters = 4000
 const savedNotices = z.strictObject({
   wheel: z.string().default(''),
   cashback: z.string().default(''),
   invite: z.string().default(''),
+  invite_slogan: z.string().optional().transform(weeklySlogan),
 })
 
 export function ActivityNoticesSection(props: { value: string }) {
@@ -82,6 +110,19 @@ function ActivityNoticesForm(props: { notices: z.infer<typeof savedNotices> }) {
         wheel: fieldSchema,
         cashback: fieldSchema,
         invite: fieldSchema,
+        invite_slogan: z.string().refine(
+          (value) => {
+            const lines = weeklySlogan(value).split('\n')
+            return (
+              lines.length <= 2 && lines.every((line) => [...line].length <= 32)
+            )
+          },
+          {
+            message: t(
+              'The slogan can have up to 2 lines of 32 characters each.'
+            ),
+          }
+        ),
       })
     ),
     mode: 'onChange',
@@ -90,14 +131,23 @@ function ActivityNoticesForm(props: { notices: z.infer<typeof savedNotices> }) {
   })
   const { isDirty, isValid, errors } = form.formState
   const save = form.handleSubmit((notices) => {
+    const slogan = weeklySlogan(notices.invite_slogan)
     update.mutate(
       {
         key: 'console_setting.activity_notices',
-        value: JSON.stringify(notices),
+        value: JSON.stringify({
+          ...notices,
+          invite_slogan: slogan === defaultWeeklySlogan ? undefined : slogan,
+        }),
       },
       {
         onSuccess: () => {
-          form.reset(notices)
+          // Preserve drafts during background refreshes, but show the exact
+          // saved text (including the blank-to-default fallback) after a save.
+          form.reset(
+            { ...notices, invite_slogan: slogan },
+            { keepDirtyValues: false }
+          )
           void client.invalidateQueries({ queryKey: ['activity-center'] })
         },
       }
@@ -126,7 +176,11 @@ function ActivityNoticesForm(props: { notices: z.infer<typeof savedNotices> }) {
               <TabsTrigger
                 key={id}
                 value={id}
-                className={errors[id] ? 'text-destructive' : undefined}
+                className={
+                  errors[id] || (id === 'invite' && errors.invite_slogan)
+                    ? 'text-destructive'
+                    : undefined
+                }
               >
                 {title}
               </TabsTrigger>
@@ -192,6 +246,78 @@ function ActivityNoticesForm(props: { notices: z.infer<typeof savedNotices> }) {
                   </div>
                 )}
               />
+              {id === 'invite' && (
+                <>
+                  <Separator className='my-5' />
+                  <FormField
+                    control={form.control}
+                    name='invite_slogan'
+                    render={({ field, fieldState }) => (
+                      <div className='grid min-w-0 gap-5 lg:grid-cols-2'>
+                        <FormItem className='min-w-0 content-start'>
+                          <div className='flex flex-wrap items-center justify-between gap-2'>
+                            <FormLabel>{t('Weekly report slogan')}</FormLabel>
+                            <Button
+                              type='button'
+                              size='sm'
+                              variant='ghost'
+                              disabled={
+                                field.value === defaultWeeklySlogan ||
+                                update.isPending
+                              }
+                              onClick={() =>
+                                field.onChange(defaultWeeklySlogan)
+                              }
+                            >
+                              {t('Restore default slogan')}
+                            </Button>
+                          </div>
+                          <FormControl>
+                            <Textarea
+                              {...field}
+                              disabled={update.isPending}
+                              rows={2}
+                              placeholder={defaultWeeklySlogan}
+                              className='min-h-24 leading-6'
+                            />
+                          </FormControl>
+                          <FormMessage />
+                          <FormDescription>
+                            {t(
+                              'Use up to 2 lines of plain text, 32 characters each. The second line is highlighted. Leave blank to use the default slogan.'
+                            )}
+                          </FormDescription>
+                          <p className='text-muted-foreground text-xs leading-relaxed'>
+                            {t(
+                              'Editing the slogan does not change the personal invitation link in the QR code.'
+                            )}
+                          </p>
+                        </FormItem>
+                        <section
+                          aria-label={t('Report preview (sample data)')}
+                          className='min-w-0 space-y-2'
+                        >
+                          <h3 className='flex min-h-8 items-center text-sm font-medium'>
+                            {t('Report preview (sample data)')}
+                          </h3>
+                          <Suspense
+                            fallback={
+                              <Skeleton className='aspect-[20/11] w-full rounded-xl' />
+                            }
+                          >
+                            <WeeklyPoster
+                              report={exampleReport}
+                              slogan={
+                                fieldState.invalid ? undefined : field.value
+                              }
+                            />
+                          </Suspense>
+                        </section>
+                      </div>
+                    )}
+                  />
+                </>
+              )}
             </TabsContent>
           ))}
         </Tabs>

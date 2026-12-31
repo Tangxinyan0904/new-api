@@ -32,10 +32,12 @@ import { WeeklyShareCard } from './weekly-share-card'
 export function InvitationActivity({
   userId,
   invite,
+  slogan,
   now,
 }: {
   userId: number
   invite: ActivityCenter['invite']
+  slogan?: string
   now: number
 }) {
   const weekly = useQuery({
@@ -68,6 +70,7 @@ export function InvitationActivity({
         report={weekly.data}
         failed={weekly.isError}
         invite={invite}
+        slogan={slogan}
         now={now}
         retry={() => void weekly.refetch()}
       />

@@ -19,7 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 import Claude from '@lobehub/icons/es/Claude/components/Mono'
 import Gemini from '@lobehub/icons/es/Gemini/components/Mono'
 import OpenAI from '@lobehub/icons/es/OpenAI/components/Mono'
-import { Box, CalendarDays, TrendingDown, TrendingUp } from 'lucide-react'
+import {
+  Box,
+  CalendarDays,
+  QrCode,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -34,7 +40,11 @@ import { apiKeyGroupCategory } from '@/lib/group-pricing'
 
 import type { WeeklyReport } from '../api'
 import { posterThemes } from '../weekly-palette'
-import { formatWeeklyTokens, weeklyDateRange } from '../weekly-report'
+import {
+  formatWeeklyTokens,
+  weeklyDateRange,
+  weeklySlogan,
+} from '../weekly-report'
 import { WeeklyArt } from './weekly-art'
 
 const icons = { GPT: OpenAI, Claude, Gemini, 'Chinese models and others': Box }
@@ -72,12 +82,13 @@ function PosterLine({
 }
 
 interface WeeklyPosterProps {
-  ref: Ref<SVGSVGElement>
+  ref?: Ref<SVGSVGElement>
   report: WeeklyReport
-  link: string
+  link?: string
+  slogan?: string
 }
 
-export function WeeklyPoster({ ref, report, link }: WeeklyPosterProps) {
+export function WeeklyPoster({ ref, report, link, slogan }: WeeklyPosterProps) {
   const { t, i18n } = useTranslation()
   const language = i18n.resolvedLanguage || i18n.language
   const locale = toIntlLocale(language)
@@ -99,6 +110,11 @@ export function WeeklyPoster({ ref, report, link }: WeeklyPosterProps) {
   const [tokenStart, tokenEnd] = t('{{tokens}} tokens processed', {
     tokens: '|',
   }).split('|')
+  const [headline, emphasis] = weeklySlogan(slogan).split('\n')
+  const splitSlogan =
+    mobile ||
+    (emphasis &&
+      `${headline}${emphasis}`.replaceAll(/[^\p{ASCII}]/gu, 'xx').length > 46)
   const saved = report.savings_percent
   const higher = saved != null && saved < 0
   const Icon = icons[apiKeyGroupCategory(report.model)]
@@ -155,6 +171,8 @@ export function WeeklyPoster({ ref, report, link }: WeeklyPosterProps) {
     rate,
     savingLabel,
     saving,
+    headline,
+    emphasis,
     t('Scan to join'),
   ]
     .filter(Boolean)
@@ -346,33 +364,49 @@ export function WeeklyPoster({ ref, report, link }: WeeklyPosterProps) {
           </PosterLine>
         </g>
       </g>
-      {mobile ? (
-        <g textAnchor='middle'>
-          <text x='114' y='278' fill={palette.name} fontSize='18'>
-            稳定！高速！便宜！
-          </text>
-          <text
-            x='111'
-            y='312'
-            fill={palette.accent}
-            fontSize='23'
-            fontFamily={digits}
+      {splitSlogan ? (
+        <g transform={mobile ? 'translate(17 296)' : 'translate(100 362)'}>
+          <PosterLine
+            x={0}
+            y={emphasis ? -14 : 0}
+            width={mobile ? 188 : 383}
+            center
           >
-            nikoapi.xyz
-          </text>
+            <text fill={palette.name} fontSize='18'>
+              {headline}
+            </text>
+          </PosterLine>
+          {emphasis && (
+            <PosterLine
+              x={0}
+              y={mobile ? 16 : 11}
+              width={mobile ? 188 : 383}
+              center
+            >
+              <text
+                fill={palette.accent}
+                fontSize={mobile ? 23 : 20}
+                fontFamily={digits}
+              >
+                {emphasis}
+              </text>
+            </PosterLine>
+          )}
         </g>
       ) : (
         <PosterLine x={100} y={364} width={383} center>
           <text fontSize='21' fill={palette.name}>
-            稳定！高速！便宜！
-            <tspan
-              fontSize='25'
-              fill={palette.accent}
-              fontFamily={digits}
-              dx='8'
-            >
-              nikoapi.xyz
-            </tspan>
+            {headline}
+            {emphasis && (
+              <tspan
+                fontSize='25'
+                fill={palette.accent}
+                fontFamily={digits}
+                dx='8'
+              >
+                {emphasis}
+              </tspan>
+            )}
           </text>
         </PosterLine>
       )}
@@ -415,14 +449,24 @@ export function WeeklyPoster({ ref, report, link }: WeeklyPosterProps) {
           rx={mobile ? 6 : 10}
         />
         <g transform='translate(2 2)'>
-          <QRCodeSVG
-            value={link}
-            size={qrSize}
-            level='M'
-            marginSize={4}
-            bgColor='transparent'
-            fgColor='#141931'
-          />
+          {link ? (
+            <QRCodeSVG
+              value={link}
+              size={qrSize}
+              level='M'
+              marginSize={4}
+              bgColor='transparent'
+              fgColor='#141931'
+            />
+          ) : (
+            <QrCode
+              x={12}
+              y={12}
+              size={qrSize - 24}
+              color='#141931'
+              aria-hidden='true'
+            />
+          )}
         </g>
         <PosterLine
           x={-5}

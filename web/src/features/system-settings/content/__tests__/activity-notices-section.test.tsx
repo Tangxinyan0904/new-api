@@ -185,3 +185,78 @@ it('preserves the draft after a failed update and validates Unicode by character
   await waitFor(() => expect(save).toBeDisabled())
   expect(put).toHaveBeenCalledTimes(2)
 })
+
+it('edits only the invitation poster, previews it and saves all notices once', async () => {
+  const { user, put, save } = showNotices(
+    '{"wheel":"Keep wheel","invite":"Keep invitation","cashback":"Keep cashback"}'
+  )
+  expect(
+    screen.queryByLabelText('Weekly report slogan')
+  ).not.toBeInTheDocument()
+  await user.click(screen.getByRole('tab', { name: 'Invite & earn' }))
+  const editor = screen.getByRole('textbox', { name: 'Weekly report slogan' })
+  expect(editor).toHaveValue('稳定！高速！便宜！\nnikoapi.xyz')
+  const copy = 'Fast & reliable\nYour AI studio'
+  fireEvent.change(editor, { target: { value: copy } })
+  const preview = await screen.findByRole('img', { name: /Weekly report/ })
+  expect(preview).toHaveTextContent('Fast & reliable')
+  expect(preview).toHaveTextContent('Your AI studio')
+  expect(preview).not.toHaveTextContent('nikoapi.xyz')
+  await user.click(screen.getByRole('tab', { name: 'Prize wheel' }))
+  expect(
+    screen.queryByLabelText('Weekly report slogan')
+  ).not.toBeInTheDocument()
+  await user.click(screen.getByRole('tab', { name: 'Invite & earn' }))
+  expect(
+    screen.getByRole('textbox', { name: 'Weekly report slogan' })
+  ).toHaveValue(copy)
+  await user.click(save)
+  await waitFor(() => expect(save).toBeDisabled())
+  expect(put).toHaveBeenCalledTimes(1)
+  const [, option] = put.mock.calls[0] as [string, { value: string }]
+  expect(JSON.parse(option.value)).toEqual({
+    wheel: 'Keep wheel',
+    cashback: 'Keep cashback',
+    invite: 'Keep invitation',
+    invite_slogan: copy,
+  })
+})
+
+it('validates both slogan lines, and resets to the built-in slogan independently of the notice', async () => {
+  const { user, put, save } = showNotices(
+    '{"invite":"Original notice","invite_slogan":"Old campaign"}'
+  )
+  await user.click(screen.getByRole('tab', { name: 'Invite & earn' }))
+  const editor = screen.getByRole('textbox', { name: 'Weekly report slogan' })
+  expect(editor).toHaveValue('Old campaign')
+  for (const value of ['1\n2\n3', `first\n${'🌟'.repeat(33)}`]) {
+    fireEvent.change(editor, { target: { value } })
+    expect(
+      await screen.findByText(/The slogan can have up to 2 lines/)
+    ).toBeVisible()
+    expect(save).toBeDisabled()
+  }
+  fireEvent.change(editor, {
+    target: { value: `${'🌟'.repeat(32)}\nYour site` },
+  })
+  await waitFor(() => expect(save).toBeEnabled())
+  await user.click(
+    screen.getByRole('button', { name: 'Restore default slogan' })
+  )
+  expect(editor).toHaveValue('稳定！高速！便宜！\nnikoapi.xyz')
+  fireEvent.change(editor, { target: { value: '   ' } })
+  await waitFor(() => expect(save).toBeEnabled())
+  await user.click(save)
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  await waitFor(() =>
+    expect(editor).toHaveValue('稳定！高速！便宜！\nnikoapi.xyz')
+  )
+  await waitFor(() => expect(save).toBeDisabled())
+  const [, option] = put.mock.calls[0] as [string, { value: string }]
+  expect(JSON.parse(option.value)).toEqual({
+    wheel: '',
+    cashback: '',
+    invite: 'Original notice',
+  })
+  expect(editor).toHaveValue('稳定！高速！便宜！\nnikoapi.xyz')
+})

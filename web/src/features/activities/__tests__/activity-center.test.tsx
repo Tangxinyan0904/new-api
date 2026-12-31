@@ -189,6 +189,33 @@ it('shares only weekly aggregates and the referral link while keeping wallet dat
   ).toHaveLength(1)
   await act(() => i18n.changeLanguage('zhCN'))
   expect(poster).toHaveTextContent('1.28 亿')
+
+  // Changing the slogan updates the SVG used for PNG export. It must not
+  // change the QR path or turn administrator-supplied text into markup.
+  const qr = poster
+    .querySelector('path[shape-rendering="crispEdges"]')
+    ?.getAttribute('d')
+  expect(qr).toBeTruthy()
+  const current = data['/api/user/activities'] as Record<string, unknown>
+  act(() => {
+    clients.at(-1)?.setQueryData(['activity-center', 42], {
+      ...current,
+      notices: {
+        invite: 'Existing notice',
+        invite_slogan: '<b>Launch</b>\nSummer campaign',
+      },
+    })
+  })
+  await waitFor(() => expect(poster).toHaveTextContent('Summer campaign'))
+  expect(poster).toHaveTextContent('<b>Launch</b>')
+  expect(poster.querySelector('b')).toBeNull()
+  expect(poster).not.toHaveTextContent('nikoapi.xyz')
+  expect(screen.getByText(`${window.location.origin}/i/MyCode`)).toBeVisible()
+  expect(
+    poster
+      .querySelector('path[shape-rendering="crispEdges"]')
+      ?.getAttribute('d')
+  ).toBe(qr)
   expect(
     get.mock.calls.filter(([url]) => url === '/api/user/affiliate/weekly')
   ).toHaveLength(1)

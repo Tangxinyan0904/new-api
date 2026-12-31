@@ -144,6 +144,7 @@ export function Activities({ event }: { event?: ActivityName } = {}) {
                 key={userId}
                 userId={userId}
                 invite={center.invite}
+                slogan={center.notices?.invite_slogan}
                 now={center.now}
               />
             )}

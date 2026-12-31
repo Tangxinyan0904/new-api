@@ -49,6 +49,7 @@ interface WeeklyShareProps {
   failed: boolean
   retry: () => void
   invite: ActivityCenter['invite']
+  slogan?: string
   now: number
 }
 
@@ -58,6 +59,7 @@ export function WeeklyShareCard({
   failed,
   retry,
   invite,
+  slogan,
   now,
 }: WeeklyShareProps) {
   const { t, i18n } = useTranslation()
@@ -119,7 +121,12 @@ export function WeeklyShareCard({
     >
       <div className='min-w-0'>
         {report && link && (
-          <WeeklyPoster ref={poster} report={report} link={link} />
+          <WeeklyPoster
+            ref={poster}
+            report={report}
+            link={link}
+            slogan={slogan}
+          />
         )}
         {!report && failed && (
           <ErrorState

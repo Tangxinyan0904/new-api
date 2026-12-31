@@ -21,6 +21,12 @@ import { formatNumber } from '@/lib/format'
 
 import { activityDateTime } from './schedule'
 
+export const defaultWeeklySlogan = '稳定！高速！便宜！\nnikoapi.xyz'
+
+export function weeklySlogan(value = '') {
+  return value.replaceAll(/\r\n?/g, '\n').trim() || defaultWeeklySlogan
+}
+
 export function formatWeeklyTokens(tokens: number, language: string) {
   const locale = toIntlLocale(language)
   const chinese = locale?.startsWith('zh')
