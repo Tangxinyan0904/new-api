@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, CalendarClock, Gift, HandCoins, Users } from 'lucide-react'
+import {
+  ArrowRight,
+  CalendarClock,
+  Gift,
+  HandCoins,
+  Megaphone,
+  Users,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge } from '@/components/status-badge'
@@ -109,6 +116,34 @@ export function ActivityCards({
               t('No end date')
             const badge = status[activityStatus(schedule, center.now)]
             const link = `/activities/${id}` as const
+            if (event === 'invite') {
+              return (
+                <TitledCard
+                  key={id}
+                  title={<h3>{t('Activity notices')}</h3>}
+                  icon={<Megaphone aria-hidden='true' />}
+                  iconTone='warning'
+                  disableHoverEffect
+                  action={
+                    <div className='flex flex-wrap items-center gap-x-3 gap-y-2 text-xs'>
+                      <StatusBadge {...badge} copyable={false} size='md' />
+                      <span className='text-muted-foreground flex flex-wrap items-center gap-1.5 tabular-nums'>
+                        <CalendarClock className='size-4' aria-hidden='true' />
+                        {start} – {end} · {t('Activity time (UTC+8)')}
+                      </span>
+                    </div>
+                  }
+                  headerClassName='py-3 sm:py-3'
+                  contentClassName='pt-3 sm:pt-3'
+                >
+                  <ActivityRules
+                    activity='invite'
+                    notice={center.notices?.invite}
+                    limit={`${headline} · ${limit}`}
+                  />
+                </TitledCard>
+              )
+            }
             return (
               <TitledCard
                 key={id}

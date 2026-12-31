@@ -100,6 +100,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/waffo-pancake/pay":               accessTokenScopeRule("wallet:write"),
 	"POST /api/user/aff_transfer":                    accessTokenScopeRule("wallet:write"),
 	"POST /api/user/affiliate/transfer-request":      accessTokenScopeRule("wallet:write"),
+	"GET /api/user/affiliate/weekly":                 accessTokenSessionRule,
 	"GET /api/user/affiliate/rebate-summary":         accessTokenScopeRule("wallet:read"),
 	"GET /api/user/affiliate/transfer-requests/self": accessTokenScopeRule("wallet:read"),
 	"GET /api/user/wallet/special-ratios":            accessTokenScopeRule("wallet:read"),

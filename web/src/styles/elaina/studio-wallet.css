@@ -34,7 +34,8 @@ body[data-theme-style='anime']
   opacity: 0.28;
 }
 
-body[data-theme-style='anime'] :is(.image-studio-page, .wallet-page) {
+body[data-theme-style='anime']
+  :is(.image-studio-page, .wallet-page, .invitation-page) {
   [data-slot='card'] {
     border: 1px solid var(--journal-frame);
     background: var(--journal-paper);
@@ -91,6 +92,50 @@ body[data-theme-style='anime'] :is(.image-studio-page, .wallet-page) {
   @media (width >= 48rem) {
     [data-slot='card-header'] {
       padding-inline: 1.375rem;
+    }
+  }
+}
+
+body[data-theme-style='anime'] .invitation-page {
+  [data-slot='card-header'] {
+    background: none;
+    border-bottom: 1px solid var(--journal-hairline);
+    margin-inline: 1.25rem;
+    padding-inline: 0;
+  }
+  [data-slot='card-title'] h3,
+  [data-slot='card-content'] h3 {
+    font-family: var(--journal-serif);
+    color: var(--journal-heading);
+  }
+  [data-slot='card-content'] h3 svg {
+    color: var(--journal-gold);
+  }
+  [data-slot='card-content'] dl {
+    background: var(--muted);
+    border-color: var(--journal-hairline);
+  }
+  [data-slot='card-content'] dd {
+    font-family: var(--journal-number);
+  }
+  [data-slot='card-content'] dl > div:last-child dd {
+    color: var(--journal-rose);
+  }
+  @media (min-width: 48rem) {
+    [data-slot='card-title'] h3::after {
+      content: '';
+      display: inline-block;
+      width: 4.75rem;
+      height: 0.7rem;
+      margin-inline-start: 0.625rem;
+      background: url('../../assets/elaina/mark.svg') center / contain no-repeat;
+    }
+    [data-slot='card-header'] span.invitation-earnings-icon {
+      background: var(--journal-blue-wash);
+      color: var(--journal-blue);
+      box-shadow:
+        0 0 0 1px var(--journal-blue-line),
+        inset 0 0 0 3px var(--journal-panel);
     }
   }
 }

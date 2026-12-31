@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
 	"github.com/QuantumNous/new-api/service"
@@ -1124,8 +1126,9 @@ func TestOAuthBindIgnoresLegacyGitHubUsernames(t *testing.T) {
 	}
 }
 
-func TestOAuthRegistrationPersistsInviter(t *testing.T) {
-	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Log{})
+func setupInvitedRegistration(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Log{}, &model.AuthFlow{})
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
 	oldRedis, oldRegister := common.RedisEnabled, common.RegisterEnabled
@@ -1140,6 +1143,11 @@ func TestOAuthRegistrationPersistsInviter(t *testing.T) {
 		common.RedisEnabled, common.RegisterEnabled = oldRedis, oldRegister
 		common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter = oldNew, oldInvitee, oldInviter
 	})
+	return db
+}
+
+func TestOAuthRegistrationPersistsInviter(t *testing.T) {
+	db := setupInvitedRegistration(t)
 	inviter := model.User{Username: "inviter", AffCode: "valid-aff", Status: common.UserStatusEnabled}
 	require.NoError(t, db.Create(&inviter).Error)
 	for _, tc := range []struct {
@@ -1165,4 +1173,179 @@ func TestOAuthRegistrationPersistsInviter(t *testing.T) {
 			assert.Equal(t, tc.want, stored.InviterId, "login must not reassign the inviter")
 		})
 	}
+}
+
+func TestRegistrationInvitation(t *testing.T) {
+	db := setupInvitedRegistration(t)
+	previousPassword, previousEmail, previousDefault := common.PasswordRegisterEnabled, common.EmailVerificationEnabled, constant.GenerateDefaultToken
+	common.PasswordRegisterEnabled, common.EmailVerificationEnabled, constant.GenerateDefaultToken = true, false, false
+	t.Cleanup(func() {
+		common.PasswordRegisterEnabled, common.EmailVerificationEnabled, constant.GenerateDefaultToken = previousPassword, previousEmail, previousDefault
+	})
+	a := model.User{Username: "first", AffCode: "Abc1", Status: common.UserStatusEnabled}
+	b := model.User{Username: "second", AffCode: "B-code", Status: common.UserStatusEnabled}
+	require.NoError(t, db.Create(&a).Error)
+	require.NoError(t, db.Create(&b).Error)
+	visit := func(method, code string, cookie *http.Cookie) *http.Cookie {
+		t.Helper()
+		res := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(res)
+		body, err := common.Marshal(map[string]string{"code": code})
+		require.NoError(t, err)
+		c.Request = httptest.NewRequest(method, "https://example.test/api/user/invitation", strings.NewReader(string(body)))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Request.Header.Set("Origin", "https://example.test")
+		if cookie != nil {
+			c.Request.AddCookie(cookie)
+		}
+		RegistrationInvitation(c)
+		var reply struct {
+			Success bool `json:"success"`
+			Data    struct {
+				Active bool `json:"active"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(res.Body.Bytes(), &reply))
+		require.True(t, reply.Success)
+		cookies := res.Result().Cookies()
+		if len(cookies) > 0 {
+			require.Len(t, cookies, 1)
+			require.True(t, reply.Data.Active)
+			return cookies[0]
+		}
+		assert.Equal(t, cookie != nil, reply.Data.Active)
+		return nil
+	}
+	for _, invalid := range []string{"missing", "abc1", "", strings.Repeat("x", 33)} {
+		assert.Nil(t, visit(http.MethodPost, invalid, nil))
+	}
+	blocked := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(blocked)
+	c.Request = httptest.NewRequest(http.MethodPost, "https://example.test/api/user/invitation", strings.NewReader(`{"code":"Abc1"}`))
+	c.Request.Header.Set("Origin", "https://other.test")
+	c.Request.Header.Set("Content-Type", "application/json")
+	RegistrationInvitation(c)
+	assert.Equal(t, http.StatusForbidden, blocked.Code)
+	assert.Empty(t, blocked.Result().Cookies())
+
+	first := visit(http.MethodPost, a.AffCode, nil)
+	require.NotNil(t, first)
+	assert.Equal(t, 30*24*3600, first.MaxAge)
+	assert.True(t, first.HttpOnly && first.Secure)
+	assert.Equal(t, http.SameSiteLaxMode, first.SameSite)
+	assert.Empty(t, first.Domain)
+	assert.Equal(t, "/", first.Path)
+	assert.Nil(t, visit(http.MethodPost, b.AffCode, first), "do not replace or renew the first invitation")
+	assert.Nil(t, visit(http.MethodGet, "", first))
+
+	// A failed third-party bind must roll back the insert and the one-time claim.
+	res := httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(res)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/user/register", nil)
+	c.Request.AddCookie(first)
+	bindFailure := errors.New("binding failed")
+	err := registerWithInvitation(c, &model.User{Username: "retry"}, "", func(*gorm.DB) error { return bindFailure })
+	require.ErrorIs(t, err, bindFailure)
+	assert.Empty(t, res.Result().Cookies())
+
+	register := func(name string, cookie *http.Cookie, want int) {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		body, err := common.Marshal(map[string]string{"username": name, "password": "Local-fixture-only-2026!", "aff_code": b.AffCode})
+		require.NoError(t, err)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/register", strings.NewReader(string(body)))
+		ctx.Request.AddCookie(cookie)
+		Register(ctx)
+		var reply struct {
+			Success bool `json:"success"`
+		}
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &reply))
+		require.True(t, reply.Success)
+		var created model.User
+		require.NoError(t, db.Where("username = ?", name).First(&created).Error)
+		assert.Equal(t, want, created.InviterId)
+		cookies := recorder.Result().Cookies()
+		require.Len(t, cookies, 1)
+		assert.Negative(t, cookies[0].MaxAge)
+	}
+	register("retry", first, a.Id)
+	register("reused", first, 0)
+	altered := *first
+	altered.Value += "x"
+	register("altered", &altered, 0)
+	expired := visit(http.MethodPost, a.AffCode, nil)
+	require.NotNil(t, expired)
+	require.NoError(t, db.Model(&model.AuthFlow{}).Where("user_id = ? AND consumed_at IS NULL", a.Id).
+		Update("expires_at", time.Now().Add(-time.Hour)).Error)
+	next := visit(http.MethodPost, b.AffCode, expired)
+	require.NotNil(t, next)
+	assert.Nil(t, visit(http.MethodPost, a.AffCode, next))
+	register("expired", expired, 0)
+
+	// Only a new OAuth account consumes the referral.
+	oid := &oauth.OAuthUser{ProviderUserID: "invite-test", Username: "thirdparty"}
+	oauthRes := httptest.NewRecorder()
+	oauthCtx, _ := gin.CreateTestContext(oauthRes)
+	oauthCtx.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/github", nil)
+	oauthCtx.Request.AddCookie(next)
+	created, _, err := findOrCreateOAuthUser(oauthCtx, &oauth.GitHubProvider{}, oid, &oauth.OAuthToken{}, a.AffCode)
+	require.NoError(t, err)
+	assert.Equal(t, b.Id, created.InviterId)
+	require.Len(t, oauthRes.Result().Cookies(), 1)
+	assert.Negative(t, oauthRes.Result().Cookies()[0].MaxAge)
+	onExisting := visit(http.MethodPost, a.AffCode, nil)
+	require.NotNil(t, onExisting)
+	login := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(login)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/github", nil)
+	ctx.Request.AddCookie(onExisting)
+	existing, _, err := findOrCreateOAuthUser(ctx, &oauth.GitHubProvider{}, oid, &oauth.OAuthToken{}, "")
+	require.NoError(t, err)
+	assert.Equal(t, created.Id, existing.Id)
+	assert.Empty(t, login.Result().Cookies())
+	assert.Nil(t, visit(http.MethodPost, b.AffCode, onExisting))
+	require.NoError(t, db.Model(&a).Update("status", common.UserStatusDisabled).Error)
+	require.Nil(t, visit(http.MethodPost, a.AffCode, nil))
+	register("disabled", onExisting, 0)
+}
+
+func TestWeChatInvitationRegistration(t *testing.T) {
+	inviter, _ := setupSecurityEnrollmentTest(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":"invited-wechat"}`))
+	}))
+	t.Cleanup(upstream.Close)
+	oldRegister, oldWeChat := common.RegisterEnabled, common.WeChatAuthEnabled
+	oldAddress, oldToken := common.WeChatServerAddress, common.WeChatServerToken
+	oldNew, oldInvitee, oldInviter := common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter
+	common.RegisterEnabled, common.WeChatAuthEnabled = true, true
+	common.WeChatServerAddress, common.WeChatServerToken = upstream.URL, ""
+	common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter = 0, 0, 0
+	t.Cleanup(func() {
+		common.RegisterEnabled, common.WeChatAuthEnabled = oldRegister, oldWeChat
+		common.WeChatServerAddress, common.WeChatServerToken = oldAddress, oldToken
+		common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter = oldNew, oldInvitee, oldInviter
+	})
+	invitation, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
+		Purpose: model.AuthFlowPurposeInvitation, UserId: inviter.Id, ExpiresAt: time.Now().Add(time.Hour),
+	})
+	require.NoError(t, err)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/wechat?code=fixture", nil)
+	ctx.Request.AddCookie(&http.Cookie{Name: invitationCookie, Value: invitation})
+	WeChatAuth(ctx)
+
+	var result struct {
+		Success bool `json:"success"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+	require.True(t, result.Success)
+	var account model.User
+	require.NoError(t, model.DB.Where("wechat_id = ?", "invited-wechat").First(&account).Error)
+	assert.Equal(t, inviter.Id, account.InviterId)
+	assert.True(t, slices.ContainsFunc(recorder.Result().Cookies(), func(cookie *http.Cookie) bool {
+		return cookie.Name == invitationCookie && cookie.MaxAge < 0
+	}))
 }

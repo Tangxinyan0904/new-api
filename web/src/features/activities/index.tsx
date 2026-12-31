@@ -93,12 +93,14 @@ export function Activities({ event }: { event?: ActivityName } = {}) {
     cashback: t('Usage cashback'),
     invite: t('Invite & earn'),
   }
+  const detailWidth =
+    event === 'invite' ? 'invitation-page max-w-[71rem]' : 'max-w-5xl'
   const Detail =
     event &&
     {
       wheel: WheelActivity,
       cashback: CashbackActivity,
-      invite: InvitationActivity,
+      invite: null,
     }[event]
   return (
     <SectionPageLayout>
@@ -128,17 +130,22 @@ export function Activities({ event }: { event?: ActivityName } = {}) {
         )}
         {center && userId != null && (
           <div
-            className={
-              event
-                ? 'mx-auto max-w-5xl space-y-5 pb-6'
-                : 'mx-auto max-w-7xl space-y-5 pb-6'
-            }
+            className={`mx-auto space-y-5 pb-6 ${event ? detailWidth : 'max-w-7xl'}`}
           >
             {event !== 'invite' && center.rewards && (
               <ActivityCreditCard
                 key={userId}
                 userId={userId}
                 account={center.rewards}
+              />
+            )}
+            {event === 'invite' && (
+              <InvitationActivity
+                key={userId}
+                userId={userId}
+                invite={center.invite}
+                slogan={center.notices?.invite_slogan}
+                now={center.now}
               />
             )}
             <ActivityCards center={center} event={event} />

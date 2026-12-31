@@ -420,6 +420,79 @@ func TestAcquireLogExportLock(t *testing.T) {
 	}
 }
 
+func TestWeeklyReportDatabaseMatrix(t *testing.T) {
+	oldRate := operation_setting.USDExchangeRate
+	operation_setting.USDExchangeRate = 6.7
+	t.Cleanup(func() { operation_setting.USDExchangeRate = oldRate })
+	forEachLogDatabase(t, func(t *testing.T, _ *gorm.DB) {
+		// Monday midnight in Beijing follows Sunday 16:00 UTC.
+		monday := time.Date(2026, 12, 27, 16, 0, 0, 0, time.UTC)
+		start := monday.Unix()
+		now := monday.Add(6*24*time.Hour + 23*time.Hour)
+		logs := []model.Log{
+			{UserId: 1, CreatedAt: start - 1, Type: model.LogTypeConsume, PromptTokens: 9999},
+			{UserId: 1, CreatedAt: now.Unix() + 1, Type: model.LogTypeConsume, PromptTokens: 9999},
+			{UserId: 1, CreatedAt: start, Type: model.LogTypeError, PromptTokens: 9999},
+			{UserId: 1, CreatedAt: start, Type: model.LogTypeRefund, PromptTokens: 9999},
+			{UserId: 1, CreatedAt: start, Type: model.LogTypeConsume, ModelName: "gpt", Group: "pro", PromptTokens: 100, Other: `{"group_ratio":0.8}`},
+			{UserId: 1, CreatedAt: start + 1, Type: model.LogTypeConsume, ModelName: "gpt", Group: "other", CompletionTokens: 9},
+			{UserId: 1, CreatedAt: start + 2, Type: model.LogTypeConsume, ModelName: "claude", Group: "fast", PromptTokens: 7},
+			{UserId: 1, CreatedAt: start + 3, Type: model.LogTypeConsume, ModelName: "claude", Group: "fast", CompletionTokens: 5},
+			{UserId: 1, CreatedAt: now.Unix(), Type: model.LogTypeConsume, ModelName: "gpt", Group: "pro", PromptTokens: 20, CompletionTokens: 3, Other: `{"group_ratio":0.16,"user_group_ratio":"0.13"}`},
+			{UserId: 2, CreatedAt: start, Type: model.LogTypeConsume, ModelName: "glm", Group: "海外国模", PromptTokens: 15, Other: `{"group_ratio":0.13,"user_group_ratio":-1}`},
+			{UserId: 3, CreatedAt: start, Type: model.LogTypeConsume, ModelName: "image", Group: "生图专用", Other: `{"group_ratio":0}`},
+		}
+		for i := range logs {
+			logs[i].RequestId = fmt.Sprintf("weekly-%d", i)
+			require.NoError(t, model.LOG_DB.Create(&logs[i]).Error)
+		}
+
+		report, err := model.GetWeeklyReport(t.Context(), 1, "default", now)
+		require.NoError(t, err)
+		assert.Equal(t, start, report.StartTime)
+		assert.Equal(t, start+7*86400-1, report.EndTime)
+		assert.EqualValues(t, 5, report.Calls)
+		assert.EqualValues(t, 144, report.Tokens)
+		assert.Equal(t, "gpt", report.Model)
+		assert.Equal(t, "pro", report.Group)
+		require.NotNil(t, report.Ratio)
+		assert.Equal(t, 0.13, *report.Ratio)
+		require.NotNil(t, report.SavingsPercent)
+		assert.Equal(t, 98.06, *report.SavingsPercent)
+
+		domestic, err := model.GetWeeklyReport(t.Context(), 2, "default", monday)
+		require.NoError(t, err)
+		require.NotNil(t, domestic.SavingsPercent)
+		assert.Equal(t, 87.0, *domestic.SavingsPercent)
+		free, err := model.GetWeeklyReport(t.Context(), 3, "default", monday)
+		require.NoError(t, err)
+		require.NotNil(t, free.OfficialRatio)
+		assert.Equal(t, 6.7, *free.OfficialRatio)
+		require.NotNil(t, free.SavingsPercent)
+		assert.Equal(t, 100.0, *free.SavingsPercent)
+
+		empty, err := model.GetWeeklyReport(t.Context(), 1, "default", monday.Add(7*24*time.Hour))
+		require.NoError(t, err)
+		assert.Zero(t, empty.Calls)
+		assert.Nil(t, empty.SavingsPercent)
+
+		// The handler must use the authenticated viewer even when another
+		// account is explicitly requested. Keep this independent of the test week.
+		require.NoError(t, model.LOG_DB.Create(&model.Log{
+			UserId: 4, CreatedAt: time.Now().Unix(), Type: model.LogTypeConsume,
+			RequestId: "self-week", ModelName: "private-model", Group: "国模", PromptTokens: 5,
+			Other: `{"group_ratio":1.1,"admin_info":{"private":true}}`,
+		}).Error)
+		own := callLogHandler(t, GetWeeklyReport, 4, common.RoleCommonUser, "user_id=1&username=alice")[0]
+		require.Equal(t, true, own["success"])
+		data := own["data"].(map[string]any)
+		assert.EqualValues(t, 1, data["calls"])
+		assert.Equal(t, "private-model", data["model"])
+		assert.EqualValues(t, -10, data["savings_percent"])
+		assert.NotContains(t, data, "other")
+	})
+}
+
 func TestModelGroupCacheDatabaseMatrix(t *testing.T) {
 	forEachLogDatabase(t, func(t *testing.T, db *gorm.DB) {
 		require.NoError(t, db.AutoMigrate(&model.QuotaData{}))

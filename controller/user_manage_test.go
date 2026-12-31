@@ -488,13 +488,23 @@ func TestActivityNoticesPersistAndReplaceOnlyThePublishedCopy(t *testing.T) {
 		require.True(t, response.Success)
 		return response.Data.Notices
 	}
-	notices := map[string]string{"wheel": "🎁", "cashback": "**Yesterday**\n<b>Claim now</b>", "invite": strings.Repeat("🎉", 4000)}
+	notices := map[string]string{
+		"wheel":         "🎁",
+		"cashback":      "**Yesterday**\n<b>Claim now</b>",
+		"invite":        strings.Repeat("🎉", 4000),
+		"invite_slogan": strings.Repeat("🌟", 32) + "\nNikoAPI",
+	}
 	raw, err := common.Marshal(notices)
 	require.NoError(t, err)
 	require.NoError(t, model.UpdateOption(key, string(raw)))
 	require.Equal(t, notices, read())
 
-	for _, invalid := range []string{"null", "[]", `{"other":"unknown"}`, `{"wheel":null}`, `{"invite":1}`, `{"cashback":"` + strings.Repeat("奖", 4001) + `"}`} {
+	for _, invalid := range []string{
+		"null", "[]", `{"other":"unknown"}`, `{"wheel":null}`, `{"invite":1}`,
+		`{"cashback":"` + strings.Repeat("奖", 4001) + `"}`,
+		`{"invite_slogan":null}`, `{"invite_slogan":"A\nB\nC"}`,
+		`{"invite_slogan":"First\n` + strings.Repeat("星", 33) + `"}`,
+	} {
 		require.Error(t, model.UpdateOption(key, invalid))
 	}
 	var saved model.Option

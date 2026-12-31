@@ -38,6 +38,8 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/home_page_content",
 	"GET /api/ratio_config",
 	"GET /api/user/groups",
+	"GET /api/user/invitation",
+	"POST /api/user/invitation",
 	"GET /api/geoip/status",
 	"GET /api/channel-monitor/public-summary",
 	"GET /pg/image-studio/capabilities",

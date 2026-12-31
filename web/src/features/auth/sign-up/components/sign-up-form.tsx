@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { AlertTriangle, Loader2 } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { AlertTriangle, CircleCheck, Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -51,10 +52,7 @@ import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
 import { useEmailVerification } from '@/features/auth/hooks/use-email-verification'
 import { useTurnstile } from '@/features/auth/hooks/use-turnstile'
 import { shouldShowVerificationEmailReminder } from '@/features/auth/lib/email-verification-reminder'
-import {
-  getAffiliateCode,
-  saveAffiliateCode,
-} from '@/features/auth/lib/storage'
+import { getInvitationStatus } from '@/features/auth/lib/invitation'
 import { useStatus } from '@/hooks/use-status'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
@@ -75,6 +73,14 @@ export function SignUpForm({
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
 
   const { status } = useStatus()
+  const { data: invitation } = useQuery({
+    queryKey: ['registration-invitation'],
+    queryFn: ({ signal }) => getInvitationStatus(signal),
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    retry: false,
+  })
   const {
     isTurnstileEnabled,
     turnstileReady,
@@ -150,13 +156,6 @@ export function SignUpForm({
     }
   }, [requiresLegalConsent])
 
-  useEffect(() => {
-    const aff = new URLSearchParams(window.location.search).get('aff')?.trim()
-    if (aff) {
-      saveAffiliateCode(aff)
-    }
-  }, [])
-
   async function onSubmit(data: z.infer<typeof registerFormSchema>) {
     if (
       !registrationEnabled ||
@@ -193,7 +192,6 @@ export function SignUpForm({
         password: data.password,
         email: data.email || undefined,
         verification_code: verificationCode || undefined,
-        aff_code: getAffiliateCode(),
         turnstile: turnstileToken,
       })
 
@@ -429,17 +427,23 @@ export function SignUpForm({
         className={cn('grid gap-4', className)}
         {...props}
       >
-        <Alert className='border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-100 [&_[data-slot=alert-description]]:text-amber-900 dark:[&_[data-slot=alert-description]]:text-amber-100/90'>
-          <AlertTriangle className='size-4' />
-          <AlertTitle>
-            {t('Invitation rewards are manually reviewed')}
-          </AlertTitle>
-          <AlertDescription>
-            {t(
-              'Invitation rewards are manually reviewed. Please do not abuse the system.'
-            )}
-          </AlertDescription>
-        </Alert>
+        {invitation?.active && (
+          <Alert
+            role='status'
+            className='border-emerald-500/25 bg-linear-to-r from-emerald-500/8 to-sky-500/8 text-emerald-900 dark:text-emerald-200'
+          >
+            <CircleCheck
+              className='size-5 text-emerald-600 dark:text-emerald-400'
+              aria-hidden='true'
+            />
+            <AlertTitle>{t('Friend invitation recognized')}</AlertTitle>
+            <AlertDescription className='text-emerald-900/85 dark:text-emerald-100/85'>
+              {t(
+                'Your account will be linked to your inviter automatically. No code needed.'
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
         {passwordFields}
         <LegalConsent
           status={status}
@@ -473,6 +477,11 @@ export function SignUpForm({
             isWeChatLoading={isWeChatSubmitting}
             className='pt-2'
           />
+        )}
+        {invitation?.require_approval && (
+          <p className='text-muted-foreground text-center text-xs'>
+            {t('Invitation rewards are released after admin approval.')}
+          </p>
         )}
       </form>
 

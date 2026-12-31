@@ -33,11 +33,24 @@ func ValidateActivityNotices(value string) error {
 		return common.NewMessage("Invalid activity notices.")
 	}
 	for name, notice := range notices {
-		if notice == nil || (name != "wheel" && name != "cashback" && name != "invite") {
+		if notice == nil {
 			return common.NewMessage("Invalid activity notices.")
 		}
-		if utf8.RuneCountInString(*notice) > 4000 {
-			return common.NewMessage("Each activity notice can contain up to 4,000 characters.")
+		switch name {
+		case "wheel", "cashback", "invite":
+			if utf8.RuneCountInString(*notice) > 4000 {
+				return common.NewMessage("Each activity notice can contain up to 4,000 characters.")
+			}
+		case "invite_slogan":
+			// The poster has a headline and an optional highlighted second line.
+			text := strings.ReplaceAll(*notice, "\r\n", "\n")
+			text = strings.TrimSpace(strings.ReplaceAll(text, "\r", "\n"))
+			first, second, _ := strings.Cut(text, "\n")
+			if strings.Contains(second, "\n") || utf8.RuneCountInString(first) > 32 || utf8.RuneCountInString(second) > 32 {
+				return common.NewMessage("The slogan can have up to 2 lines of 32 characters each.")
+			}
+		default:
+			return common.NewMessage("Invalid activity notices.")
 		}
 	}
 	return nil
