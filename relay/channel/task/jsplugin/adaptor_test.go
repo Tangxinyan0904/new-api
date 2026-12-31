@@ -408,6 +408,46 @@ func TestH3VideoGateway(t *testing.T) {
 		return a, c, info
 	}
 
+	t.Run("native and compatible submissions preserve opaque job IDs through polling and download", func(t *testing.T) {
+		const id = "qa0j9z37abc1"
+		for _, response := range []string{
+			`{"job":{"id":"qa0j9z37abc1","status":"pending"}}`,
+			`{"id":"video_qa0j9z37abc1","status":"queued","object":"video"}`,
+		} {
+			a, c, info := newRequest(t, map[string]any{"prompt": "sky", "seconds": 15})
+			require.Nil(t, a.ValidateRequestAndSetAction(c, info))
+			parsed, taskErr := a.ParseResponse(c, &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(response))}, info)
+			require.Nil(t, taskErr)
+			require.Equal(t, id, parsed.UpstreamTaskID)
+			task := &model.Task{TaskID: info.PublicTaskID, PrivateData: model.TaskPrivateData{UpstreamTaskID: parsed.UpstreamTaskID}}
+			ctx, err := a.queryContext(task, info.ApiKey, info.ChannelBaseUrl, "")
+			require.NoError(t, err)
+			query, err := plugin.CallRequestDescriptor(t.Context(), "buildQueryRequest", ctx)
+			require.NoError(t, err)
+			assert.Equal(t, jobs+"/"+id, query.URL)
+			result, err := a.ParseTaskResult(task, nil, []byte(`{"job":{"id":"qa0j9z37abc1","status":"done","has_video":true}}`))
+			require.NoError(t, err)
+			assert.Equal(t, "SUCCESS", result.Status)
+			fetch := pluginruntime.WithFetcher(t.Context(), func(_ context.Context, req pluginruntime.FetchRequest) (pluginruntime.FetchResponse, error) {
+				assert.Equal(t, jobs+"/"+id+"/video?download=1", req.URL)
+				return pluginruntime.FetchResponse{Status: 302, Headers: map[string]string{"Location": "https://cdn.example/h3.mp4"}}, nil
+			})
+			d, err := plugin.CallRequestDescriptor(fetch, "buildContentRequest", map[string]any{"upstreamTaskId": parsed.UpstreamTaskID, "artifactKey": "video", "baseUrl": info.ChannelBaseUrl, "apiKey": info.ApiKey})
+			require.NoError(t, err)
+			assert.True(t, d.Credentialless)
+			assert.Empty(t, d.Headers)
+		}
+	})
+
+	t.Run("invalid job IDs cannot become query or download paths", func(t *testing.T) {
+		for _, id := range []any{nil, false, 0, -1, 1.5, 1e20, "", "0", "../jobs", "one/two", "abc?key", "video#fragment", "a%2Fb", "a b", strings.Repeat("a", 129)} {
+			_, err := plugin.Engine.Call(t.Context(), "parseSubmitResponse", map[string]any{"requestBody": map[string]any{"job": map[string]any{}}}, map[string]any{"body": map[string]any{"job": map[string]any{"id": id}}})
+			require.ErrorContains(t, err, "Invalid H3 task ID", "%v", id)
+			_, err = plugin.CallRequestDescriptor(t.Context(), "buildQueryRequest", map[string]any{"baseUrl": service.H3VideoOrigin, "apiKey": "qa-vendor", "taskId": id})
+			require.Error(t, err, "%v", id)
+		}
+	})
+
 	t.Run("long video reserves one job and exposes only gateway fields", func(t *testing.T) {
 		a, c, info := newRequest(t, map[string]any{"preset": "plus_30", "prompt": "night sky", "seconds": "30", "size": "768x1344"})
 		require.Nil(t, a.ValidateRequestAndSetAction(c, info))

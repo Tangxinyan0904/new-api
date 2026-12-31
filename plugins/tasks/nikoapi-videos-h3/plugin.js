@@ -25,7 +25,7 @@ export const meta = {
   apiVersion: 1,
   key: "nikoapi-videos-h3",
   name: "nikoapi-videos-H3",
-  version: "1.0.0",
+  version: "1.0.1",
   icon: "text:H3",
   author: { name: "NikoAPI" },
   website: "https://nikoapi.xyz",
@@ -177,23 +177,25 @@ export function extractUsage(ctx) {
   return { video_count: 1, preset: ctx.requestBody.job.preset };
 }
 
-export function parseSubmitResponse(ctx, response) {
-  const body = response.body || {};
-  const id = body.job?.id ?? (typeof body.id === "string" && Number(/^video_([1-9]\d*)$/.exec(body.id)?.[1]));
-  if (!Number.isSafeInteger(id) || id < 1) throw new Error("Invalid H3 task ID");
-  const job = { ...ctx.requestBody.job };
-  delete job.prompt;
-  return { taskId: String(id), taskData: { job } };
+// H3 now uses opaque alphanumeric IDs. Older jobs have a numeric ID.
+// Only the compatible endpoint adds the video_ prefix to the native ID.
+function jobId(value) {
+  if (Number.isSafeInteger(value) && value > 0) return String(value);
+  if (typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value) && !/^0+$/.test(value)) return value;
+  throw new Error("Invalid H3 task ID");
 }
 
-function jobURL(id) {
-  if (!/^[1-9]\d*$/.test(id)) throw new Error("Invalid H3 task ID");
-  return JOBS + "/" + id;
+export function parseSubmitResponse(ctx, response) {
+  const body = response.body || {};
+  const id = body.job?.id ?? (typeof body.id === "string" && body.id.startsWith("video_") && body.id.slice(6));
+  const job = { ...ctx.requestBody.job };
+  delete job.prompt;
+  return { taskId: jobId(id), taskData: { job } };
 }
 
 // Native reads still work after the card's final generation is consumed.
 export function buildQueryRequest(ctx) {
-  return { url: jobURL(ctx.taskId), method: "GET", headers: authorization(ctx) };
+  return { url: JOBS + "/" + jobId(ctx.taskId), method: "GET", headers: authorization(ctx) };
 }
 
 export function parseTaskResult(ctx, body) {
@@ -225,7 +227,7 @@ export function listArtifacts(task) {
 
 export function buildContentRequest(ctx) {
   if (ctx.artifactKey !== "video") throw new Error("artifact_not_found");
-  const url = jobURL(ctx.upstreamTaskId) + "/video?download=1";
+  const url = JOBS + "/" + jobId(ctx.upstreamTaskId) + "/video?download=1";
   const headers = authorization(ctx);
   const method = ctx.clientRequest?.method === "HEAD" ? "HEAD" : "GET";
   const probe = utils.fetch({ url, method: "GET", headers: { ...headers, Range: "bytes=0-0" }, responseType: "bytes" });
