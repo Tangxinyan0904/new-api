@@ -358,6 +358,233 @@ func TestNikoVideoGateway(t *testing.T) {
 	})
 }
 
+func TestH3VideoGateway(t *testing.T) {
+	const name = "minimax-h3-studio"
+	const jobs = service.H3VideoOrigin + "/api/v1/jobs"
+	source, err := plugins.Source("nikoapi-videos-h3")
+	require.NoError(t, err)
+	plugin, err := pluginruntime.NewRegistry().Register(source, pluginruntime.Options{})
+	require.NoError(t, err)
+	newRequest := func(t *testing.T, fields map[string]any, types ...string) (*TaskAdaptor, *gin.Context, *relaycommon.RelayInfo) {
+		t.Helper()
+		a := New(plugin)
+		info := &relaycommon.RelayInfo{
+			ChannelMeta:     &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeTaskPlugin, ChannelBaseUrl: service.H3VideoOrigin, ApiKey: "qa-vendor", UpstreamModelName: name},
+			TaskRelayInfo:   &relaycommon.TaskRelayInfo{PublicTaskID: "task_public"},
+			OriginModelName: name,
+		}
+		a.Init(info)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		t.Cleanup(func() { common.CleanupBodyStorage(c) })
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+		fields["model"] = name
+		body := map[string]any{"kind": "json", "value": fields}
+		var files []map[string]any
+		if len(types) > 0 {
+			var form bytes.Buffer
+			writer := multipart.NewWriter(&form)
+			values := map[string][]string{}
+			for k, v := range fields {
+				values[k] = []string{fmt.Sprint(v)}
+				require.NoError(t, writer.WriteField(k, fmt.Sprint(v)))
+			}
+			for i, typ := range types {
+				part, err := writer.CreatePart(textproto.MIMEHeader{"Content-Disposition": {`form-data; name="input_reference"; filename="fixture"`}, "Content-Type": {typ}})
+				require.NoError(t, err)
+				n, err := fmt.Fprintf(part, "media-%d", i)
+				require.NoError(t, err)
+				files = append(files, map[string]any{"ref": pluginruntime.FileReference("input_reference", i), "field": "input_reference", "mimeType": typ, "size": n})
+			}
+			require.NoError(t, writer.Close())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", &form)
+			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			body = map[string]any{"kind": "multipart", "fields": values, "files": files}
+		}
+		c.Set(pluginruntime.ContextKeyPinnedEndpoint, pluginruntime.PinnedEndpoint{Plugin: plugin, Protocol: "openai_video", Model: name})
+		c.Set(pluginruntime.ContextKeyProtocolRequest, pluginruntime.ProtocolRequestContext{
+			RouteRequestContext: pluginruntime.RouteRequestContext{Body: body, Files: files},
+			Protocol:            "openai_video", Operation: "create", Model: name,
+		})
+		return a, c, info
+	}
+
+	t.Run("long video reserves one job and exposes only gateway fields", func(t *testing.T) {
+		a, c, info := newRequest(t, map[string]any{"preset": "plus_30", "prompt": "night sky", "seconds": "30", "size": "768x1344"})
+		require.Nil(t, a.ValidateRequestAndSetAction(c, info))
+		requestURL, err := a.BuildRequestURL(info)
+		require.NoError(t, err)
+		assert.Equal(t, jobs, requestURL)
+		req := httptest.NewRequest(http.MethodPost, requestURL, nil)
+		require.NoError(t, a.BuildRequestHeader(c, req, info))
+		assert.Equal(t, "Bearer qa-vendor", req.Header.Get("Authorization"))
+		assert.Equal(t, "task_public", req.Header.Get("Idempotency-Key"))
+		facts, err := a.ExtractUsageFactsValidated(c, info)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"video_count": float64(1), "preset": "plus_30"}, facts)
+		ratios, err := a.EstimateBillingValidated(c, info)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]float64{"video_count": 1}, ratios)
+		body, err := a.BuildRequestBody(c, info)
+		require.NoError(t, err)
+		data, err := io.ReadAll(body)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"preset":"plus_30","prompt":"night sky","seconds":30,"width":768,"height":1344}`, string(data))
+		parsed, taskErr := a.ParseResponse(c, &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"job":{"id":42,"status":"pending"}}`))}, info)
+		require.Nil(t, taskErr)
+		require.Equal(t, "42", parsed.UpstreamTaskID)
+		task := &model.Task{TaskID: "task_public", Properties: model.Properties{OriginModelName: name}, PrivateData: model.TaskPrivateData{UpstreamTaskID: parsed.UpstreamTaskID}}
+		ctx, err := a.queryContext(task, info.ApiKey, info.ChannelBaseUrl, "")
+		require.NoError(t, err)
+		query, err := plugin.CallRequestDescriptor(t.Context(), "buildQueryRequest", ctx)
+		require.NoError(t, err)
+		assert.Equal(t, jobs+"/42", query.URL)
+		assert.Equal(t, "Bearer qa-vendor", query.Headers["Authorization"])
+		for _, tc := range []struct{ response, status, progress string }{
+			{`{"job":{"id":42,"status":"pending"}}`, "QUEUED", ""},
+			{`{"job":{"id":42,"status":"running","progress":"render 36%"}}`, "IN_PROGRESS", "36%"},
+			{`{"job":{"id":42,"status":"failed"}}`, "FAILURE", ""},
+			{`{"job":{"id":42,"status":"cancelled"}}`, "FAILURE", ""},
+			{`{"job":{"id":42,"status":"done","has_video":false}}`, "FAILURE", ""},
+			{`{"job":{"id":42,"status":"other"}}`, "UNKNOWN", ""},
+			{`{"job":{"id":43,"status":"done","has_video":true}}`, "UNKNOWN", ""},
+			{`{"job":{"id":42,"status":"done","has_video":true,"assets":{"images":["private.png"]},"seconds":30,"preset":"plus_30","width":768,"height":1344}}`, "SUCCESS", "100%"},
+		} {
+			task.Data = []byte(tc.response)
+			got, err := a.ParseTaskResult(task, nil, task.Data)
+			require.NoError(t, err)
+			assert.Equal(t, tc.status, got.Status, tc.response)
+			assert.Equal(t, tc.progress, got.Progress)
+		}
+		task.Status = model.TaskStatusSuccess
+		task.FinishTime = 1000
+		public, err := a.ConvertToOpenAIVideo(task)
+		require.NoError(t, err)
+		assert.Contains(t, string(public), `"id":"task_public"`)
+		assert.Contains(t, string(public), `"size":"768x1344"`)
+		assert.Contains(t, string(public), `"expires_at":260200`)
+		assert.NotContains(t, string(public), "private.png")
+		assert.NotContains(t, string(public), "qa-vendor")
+		fetch := pluginruntime.WithFetcher(t.Context(), func(_ context.Context, req pluginruntime.FetchRequest) (pluginruntime.FetchResponse, error) {
+			assert.Equal(t, jobs+"/42/video?download=1", req.URL)
+			assert.Equal(t, "Bearer qa-vendor", req.Headers["Authorization"])
+			assert.Equal(t, "bytes=0-0", req.Headers["Range"])
+			return pluginruntime.FetchResponse{Status: 302, Headers: map[string]string{"Location": "https://cdn.example/media.mp4"}}, nil
+		})
+		d, err := plugin.CallRequestDescriptor(fetch, "buildContentRequest", map[string]any{"upstreamTaskId": "42", "artifactKey": "video", "baseUrl": info.ChannelBaseUrl, "apiKey": info.ApiKey})
+		require.NoError(t, err)
+		assert.Equal(t, "https://cdn.example/media.mp4", d.URL)
+		assert.True(t, d.Credentialless)
+		assert.Empty(t, d.Headers)
+	})
+
+	t.Run("upload maps each file to its ordered role without forwarding redirects", func(t *testing.T) {
+		service.InitHttpClient()
+		client := service.GetHttpClient()
+		original := client.Transport
+		t.Cleanup(func() { client.Transport = original })
+		redirect := false
+		client.Transport = taskQueryRoundTripper(func(req *http.Request) (*http.Response, error) {
+			require.Equal(t, "h3.coolhs.com", req.URL.Host)
+			require.Equal(t, "Bearer qa-vendor", req.Header.Get("Authorization"))
+			field := "file"
+			if req.URL.Path == "/api/v1/uploads" {
+				field = "files"
+			}
+			file, header, err := req.FormFile(field)
+			require.NoError(t, err)
+			defer file.Close()
+			raw, err := io.ReadAll(file)
+			require.NoError(t, err)
+			path := map[string]string{"image/png": "", "video/mp4": "/video", "audio/mpeg": "/audio"}[header.Header.Get("Content-Type")]
+			assert.Equal(t, "/api/v1/uploads"+path, req.URL.Path)
+			reply := fmt.Sprintf(`{"item":{"ref":"%s"}}`, raw)
+			if field == "files" {
+				reply = fmt.Sprintf(`{"items":[{"ref":"%s"}]}`, raw)
+			}
+			if redirect {
+				return &http.Response{StatusCode: 302, Header: http.Header{"Location": {"https://cdn.example/"}}, Body: http.NoBody}, nil
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(reply))}, nil
+		})
+		for _, tc := range []struct {
+			fields map[string]any
+			media  []string
+			want   string
+		}{
+			{map[string]any{"preset": "tail_frame", "prompt": "day", "sampler_steps": 8, "interpolate": false}, []string{"image/png", "image/png"}, `{"preset":"tail_frame","prompt":"day","seconds":8,"width":1344,"height":768,"sampler_steps":8,"interpolate":false,"images":["media-0","media-1"]}`},
+			{map[string]any{"preset": "motion_transfer", "seconds": 15}, []string{"video/mp4", "image/png"}, `{"preset":"motion_transfer","seconds":15,"images":["media-1"],"video":"media-0"}`},
+			{map[string]any{"preset": "upscale_fast", "height": 1080}, []string{"video/mp4"}, `{"preset":"upscale_fast","height":1080,"video":"media-0"}`},
+			{map[string]any{"preset": "lipsync", "prompt": "hi", "height": 1280, "seconds": 60}, []string{"image/png", "audio/mpeg"}, `{"preset":"lipsync","height":1280,"seconds":60,"prompt":"hi","images":["media-0"],"ref_audios":["media-1"]}`},
+			{map[string]any{"prompt": "day"}, []string{"image/png", "audio/mpeg", "video/mp4", "image/png"}, `{"preset":"reference","width":1344,"height":768,"seconds":8,"prompt":"day","images":["media-0","media-3"],"ref_audios":["media-1"],"ref_videos":["media-2"]}`},
+		} {
+			a, c, info := newRequest(t, tc.fields, tc.media...)
+			require.Nil(t, a.ValidateRequestAndSetAction(c, info))
+			body, err := a.BuildRequestBody(c, info)
+			require.NoError(t, err)
+			raw, err := io.ReadAll(body)
+			require.NoError(t, err)
+			assert.JSONEq(t, tc.want, string(raw))
+		}
+		redirect = true
+		a, c, info := newRequest(t, map[string]any{"prompt": "day"}, "image/png")
+		require.Nil(t, a.ValidateRequestAndSetAction(c, info))
+		_, err := a.BuildRequestBody(c, info)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "qa-vendor")
+	})
+
+	t.Run("standalone plugin passes ordered multipart inputs and polls the native ID", func(t *testing.T) {
+		a, c, info := newRequest(t, map[string]any{"preset": "mood_film", "prompt": "fog"}, "image/png", "video/mp4")
+		request := c.MustGet(pluginruntime.ContextKeyProtocolRequest).(pluginruntime.ProtocolRequestContext)
+		decoded, err := plugin.CallProtocolDecode(t.Context(), 0, "openai_video", request)
+		require.NoError(t, err)
+		// A stock v1 gateway passes the decoded request through without native upload support.
+		c.Set("task_request", decoded.Result["requestBody"])
+		body, err := a.BuildRequestBody(c, info)
+		require.NoError(t, err)
+		endpoint, err := a.BuildRequestURL(info)
+		require.NoError(t, err)
+		assert.Equal(t, service.H3VideoOrigin+"/v1/videos", endpoint)
+		req := httptest.NewRequest(http.MethodPost, endpoint, body)
+		require.NoError(t, a.BuildRequestHeader(c, req, info))
+		require.NoError(t, req.ParseMultipartForm(4096))
+		defer req.MultipartForm.RemoveAll()
+		assert.Equal(t, "mood_film", req.FormValue("model"))
+		assert.Equal(t, "1184x672", req.FormValue("size"))
+		assert.Equal(t, "8", req.FormValue("seconds"))
+		files := req.MultipartForm.File["input_reference"]
+		require.Len(t, files, 2)
+		assert.Equal(t, "image/png", files[0].Header.Get("Content-Type"))
+		assert.Equal(t, "video/mp4", files[1].Header.Get("Content-Type"))
+		response := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"video_42","status":"queued"}`))}
+		parsed, taskErr := a.ParseResponse(c, response, info)
+		require.Nil(t, taskErr)
+		assert.Equal(t, "42", parsed.UpstreamTaskID)
+	})
+
+	t.Run("invalid inputs rejected before reservation and upload", func(t *testing.T) {
+		for _, fields := range []map[string]any{
+			{"seconds": 0}, {"duration": -1}, {"seconds": 16}, {"seconds": 2.5}, {"seconds": 1e22}, {"preset": "plus_30", "seconds": 15}, {"preset": "plus_30", "seconds": 31},
+			{"preset": "unknown"}, {"size": "2048x1024"}, {"interpolate": true}, {"metadata": map[string]any{"seconds": 90}}, {"video_count": 8}, {"nativeUpload": true},
+			{"images": []string{"other-user.png"}}, {"input_reference": "https://example.org/private"}, {"preset": "tail_frame"}, {"preset": "upscale"}, {"preset": "motion_transfer"},
+		} {
+			fields["prompt"] = "day"
+			a, c, info := newRequest(t, fields)
+			require.NotNil(t, a.ValidateRequestAndSetAction(c, info), "%v", fields)
+		}
+		a, c, info := newRequest(t, map[string]any{"prompt": "hi", "preset": "lipsync", "height": 1920, "seconds": 31}, "image/png", "audio/mpeg")
+		require.NotNil(t, a.ValidateRequestAndSetAction(c, info))
+		a, c, info = newRequest(t, map[string]any{"prompt": "day", "preset": "tail_frame", "seconds": 9}, "image/png")
+		require.NotNil(t, a.ValidateRequestAndSetAction(c, info))
+		a, c, info = newRequest(t, map[string]any{"prompt": "day"}, "image/gif")
+		info.ChannelBaseUrl = "http://h3.coolhs.com"
+		require.NotNil(t, a.ValidateRequestAndSetAction(c, info))
+		a, c, info = newRequest(t, map[string]any{"prompt": "day"})
+		info.ApiKey = ""
+		require.NotNil(t, a.ValidateRequestAndSetAction(c, info))
+	})
+}
+
 func TestTaskAdaptorRejectsDeprecatedClientResponse(t *testing.T) {
 	source := strings.Replace(mockPlugin, `taskData: {accepted: true, status: resp.statusCode},`, `taskData: {}, clientResponse: {id: ctx.publicTaskId},`, 1)
 	plugin, err := pluginruntime.NewRegistry().Register(source, pluginruntime.Options{})

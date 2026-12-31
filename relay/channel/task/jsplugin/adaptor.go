@@ -75,9 +75,8 @@ type TaskAdaptor struct {
 	// multipartContentType is the Content-Type, with its boundary, of a
 	// multipart submit body.
 	multipartContentType string
-	// The direct video channel uploads multipart inputs via signed URLs
-	// between the reservation and the actual task submission.
-	openDesignUpload bool
+	// Native video uploads run between reservation and task submission.
+	nativeVideoUpload bool
 }
 
 func New(plugin *pluginruntime.LoadedPlugin) *TaskAdaptor { return &TaskAdaptor{plugin: plugin} }
@@ -113,15 +112,17 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 						return service.TaskErrorWrapperLocal(fmt.Errorf("decoder must not return renderer"), "plugin_request_invalid", http.StatusBadRequest)
 					}
 					if body, present := resolved["requestBody"]; present {
-						if a.plugin.Meta.Key == constant.TaskPlatformNikoVideo && pinned.Protocol == "openai_video" &&
-							strings.TrimRight(info.ChannelBaseUrl, "/") == service.OpenDesignMediaOrigin && len(protocolContext.Files) > 0 {
-							prepared, err := a.prepareOpenDesignVideo(c, body)
+						origin := strings.TrimRight(info.ChannelBaseUrl, "/")
+						directVideo := a.plugin.Meta.Key == constant.TaskPlatformNikoVideo && origin == service.OpenDesignMediaOrigin ||
+							a.plugin.Meta.Key == constant.TaskPlatformNikoH3 && origin == service.H3VideoOrigin
+						if directVideo && pinned.Protocol == "openai_video" && len(protocolContext.Files) > 0 {
+							prepared, err := a.prepareNativeVideo(c, body)
 							if err != nil {
 								return service.TaskErrorWrapperLocal(err, "plugin_request_invalid", http.StatusBadRequest)
 							}
 							body = prepared
 							a.files = slices.Clone(protocolContext.Files)
-							a.openDesignUpload = true
+							a.nativeVideoUpload = true
 						}
 						c.Set("task_request", body)
 					}
@@ -308,9 +309,15 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	if err != nil {
 		return nil, err
 	}
-	if a.openDesignUpload {
+	if a.nativeVideoUpload {
 		input, ok := descriptor.Body.(map[string]any)
-		if !ok || input == nil || descriptor.URL != service.OpenDesignVideoTasks || descriptor.Method != http.MethodPost {
+		taskURL := service.OpenDesignVideoTasks
+		buildBody := service.OpenDesignVideoBody
+		if a.plugin.Meta.Key == constant.TaskPlatformNikoH3 {
+			taskURL = service.H3VideoOrigin + "/api/v1/jobs"
+			buildBody = service.H3VideoBody
+		}
+		if !ok || input == nil || descriptor.URL != taskURL || descriptor.Method != http.MethodPost {
 			return nil, errors.New("invalid video media task")
 		}
 		form, err := common.ParseMultipartFormReusable(c)
@@ -322,7 +329,7 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 		if err != nil {
 			return nil, errors.New("video media client is not available")
 		}
-		payload, err := service.OpenDesignVideoBody(c.Request.Context(), client, descriptor.Headers["Authorization"], input, form.File)
+		payload, err := buildBody(c.Request.Context(), client, descriptor.Headers["Authorization"], input, form.File)
 		if err != nil {
 			return nil, err
 		}
@@ -1562,10 +1569,17 @@ func (a *TaskAdaptor) buildSubmit(c *gin.Context, info *relaycommon.RelayInfo) (
 
 // This is the video decoder's private request object, never the raw JSON.
 // File handles are reopened after billing. Only metadata survives validation.
-func (a *TaskAdaptor) prepareOpenDesignVideo(c *gin.Context, body any) (any, error) {
+func (a *TaskAdaptor) prepareNativeVideo(c *gin.Context, body any) (any, error) {
 	params, ok := body.(map[string]any)
 	if !ok || params == nil {
 		return nil, errors.New("invalid video request")
+	}
+	prepared := maps.Clone(params)
+	if a.plugin.Meta.Key == constant.TaskPlatformNikoH3 {
+		// The H3 decoder validates file counts and types. Each job costs one
+		// generation regardless of input duration.
+		prepared["nativeUpload"] = true
+		return prepared, nil
 	}
 	form, err := common.ParseMultipartFormReusable(c)
 	if err != nil {
@@ -1579,7 +1593,6 @@ func (a *TaskAdaptor) prepareOpenDesignVideo(c *gin.Context, body any) (any, err
 	if err != nil {
 		return nil, err
 	}
-	prepared := maps.Clone(params)
 	prepared["signedUploads"] = map[string]any{"videoSeconds": seconds}
 	return prepared, nil
 }
@@ -1633,7 +1646,7 @@ func (a *TaskAdaptor) submitContext(c *gin.Context, info *relaycommon.RelayInfo)
 				}
 			}
 			requestHeaders = ClientRequestHeaders(c.Request.Header)
-			if a.openDesignUpload {
+			if a.nativeVideoUpload {
 				files = slices.Clone(a.files)
 			} else if strings.Contains(c.GetHeader("Content-Type"), "multipart/form-data") {
 				if form, err := common.ParseMultipartFormReusable(c); err == nil {

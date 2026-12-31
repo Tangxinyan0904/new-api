@@ -6,6 +6,7 @@ const (
 	TaskPlatformSuno       TaskPlatform = "suno"
 	TaskPlatformMidjourney              = "mj"
 	TaskPlatformNikoVideo               = "nikoapi-videos-od"
+	TaskPlatformNikoH3                  = "nikoapi-videos-h3"
 )
 
 // Canonical keeps existing video tasks retrievable after the plugin rename.

@@ -779,7 +779,7 @@ func TaskModel2Dto(task *model.Task) *dto.TaskDto {
 	}
 	// These tasks retain the raw poll payload for settlement and artifact
 	// retrieval. Only /v1/videos renders its allowlisted public fields.
-	if item.Platform != constant.TaskPlatformNikoVideo {
+	if item.Platform != constant.TaskPlatformNikoVideo && item.Platform != constant.TaskPlatformNikoH3 {
 		item.Data = task.PublicData()
 	}
 	return item

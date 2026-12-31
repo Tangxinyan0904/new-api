@@ -161,9 +161,9 @@ func TestBuiltInTaskPluginResponsesAndUsageContracts(t *testing.T) {
 			actualKeys = append(actualKeys, entry.Name())
 		}
 	}
-	// The NikoAPI video plugin exposes the OpenAI video protocol only. The remaining task
+	// The NikoAPI video plugins expose the OpenAI video protocol only. The remaining task
 	// plugins also implement all three Responses modes tested below.
-	allKeys := slices.Concat(expectedKeys, []string{"nikoapi-videos-od"}, slices.Collect(maps.Keys(requestPluginHooks)))
+	allKeys := slices.Concat(expectedKeys, []string{"nikoapi-videos-h3", "nikoapi-videos-od"}, slices.Collect(maps.Keys(requestPluginHooks)))
 	slices.Sort(allKeys)
 	assert.Equal(t, allKeys, actualKeys)
 	// Both providers serve this endpoint. Channel selection, not the first
@@ -181,6 +181,10 @@ func TestBuiltInTaskPluginResponsesAndUsageContracts(t *testing.T) {
 	assert.Equal(t, "openai_video", kling[0].Protocol)
 	assert.Equal(t, "nikoapi-videos-od", kling[0].Plugin.Meta.Key)
 	assert.Equal(t, "nikoapi-videos-OD", kling[0].Plugin.Meta.Name)
+	h3 := generation.LookupEndpointCandidates("POST", "/v1/videos", "minimax-h3-studio")
+	require.Len(t, h3, 1)
+	assert.Equal(t, "openai_video", h3[0].Protocol)
+	assert.Equal(t, "nikoapi-videos-h3", h3[0].Plugin.Meta.Key)
 
 	for _, key := range expectedKeys {
 		t.Run(key, func(t *testing.T) {
