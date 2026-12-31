@@ -3,6 +3,7 @@ package controller
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -10,6 +11,15 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 )
+
+func GetWeeklyReport(c *gin.Context) {
+	report, err := model.GetWeeklyReport(c.Request.Context(), c.GetInt("id"), c.GetString("group"), time.Now())
+	if err != nil {
+		common.ApiErrorT(c, "Database error, please contact the administrator")
+		return
+	}
+	common.ApiSuccess(c, report)
+}
 
 func GetAffiliateRebateSummary(c *gin.Context) {
 	summary, err := model.GetAffiliateRebateSummary(c.GetInt("id"))

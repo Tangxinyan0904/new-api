@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import { ErrorState } from '@/components/error-state'
@@ -24,7 +25,27 @@ import { TransferDialog } from '@/features/wallet/components/dialogs/transfer-di
 import { TransferHistoryDialog } from '@/features/wallet/components/dialogs/transfer-history-dialog'
 import { useAffiliate } from '@/features/wallet/hooks/use-affiliate'
 
-export function InvitationActivity() {
+import { getWeeklyReport, type ActivityCenter } from '../api'
+import { activityDateTime } from '../schedule'
+import { WeeklyShareCard } from './weekly-share-card'
+
+export function InvitationActivity({
+  userId,
+  invite,
+  now,
+}: {
+  userId: number
+  invite: ActivityCenter['invite']
+  now: number
+}) {
+  const weekly = useQuery({
+    // The parent refreshes its server clock at Beijing midnight.
+    queryKey: ['activity-weekly', userId, activityDateTime(now).slice(0, 10)],
+    queryFn: ({ signal }) => getWeeklyReport(signal),
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+    retry: false,
+  })
   const [transferOpen, setTransferOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const {
@@ -37,24 +58,33 @@ export function InvitationActivity() {
     transferring,
   } = useAffiliate()
 
-  if (!loading && !rebateSummary) {
+  if (!loading && (!rebateSummary || !affiliateLink)) {
     return <ErrorState onRetry={() => void refetch()} />
   }
   return (
     <>
+      <WeeklyShareCard
+        link={affiliateLink}
+        report={weekly.data}
+        failed={weekly.isError}
+        invite={invite}
+        now={now}
+        retry={() => void weekly.refetch()}
+      />
       <AffiliateRewardsCard
-        user={null}
-        affiliateLink={affiliateLink}
         rebateSummary={rebateSummary}
         minimumTransferQuota={rebateSummary?.min_transfer_quota ?? 0}
-        onRefresh={refetch}
+        onRefresh={() => {
+          void refetch()
+          void weekly.refetch()
+        }}
         onTransfer={() => setTransferOpen(true)}
         onOpenTransferHistory={() => setHistoryOpen(true)}
         complianceConfirmed={
           rebateSummary?.payment_compliance_confirmed !== false
         }
         loading={loading}
-        refreshing={refreshing}
+        refreshing={refreshing || weekly.isFetching}
         transferring={transferring}
       />
       <TransferDialog

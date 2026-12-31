@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	AuthFlowPurposeInvitation        = "registration_invitation"
 	AuthFlowPurposeOAuth             = "oauth"
 	AuthFlowPurposeTwoFALogin        = "2fa_login"
 	AuthFlowPurposeLoginVerification = "login_verification"

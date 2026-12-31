@@ -52,10 +52,11 @@ type ChannelCostTotals struct {
 	Week      ChannelCostUsage
 }
 
-// chargedGroupRatio returns the group ratio a consume or refund log was billed
+// loggedGroupRatio returns the group ratio a consume or refund log was billed
 // at, read from its other field: the user group special ratio when one
 // applied, otherwise the group ratio. Some logs store the ratios as strings.
-func chargedGroupRatio(other string) (float64, bool) {
+// Cost reconstruction needs a nonzero divisor. Reports can show free groups.
+func loggedGroupRatio(other string, allowZero bool) (float64, bool) {
 	var ratios struct {
 		GroupRatio     any `json:"group_ratio"`
 		UserGroupRatio any `json:"user_group_ratio"`
@@ -78,7 +79,7 @@ func chargedGroupRatio(other string) (float64, bool) {
 		default:
 			continue
 		}
-		if ratio > 0 {
+		if ratio > 0 || (allowZero && ratio == 0) {
 			return ratio, true
 		}
 	}
@@ -109,7 +110,7 @@ func RebuildChannelCostHour(hourStart int64) error {
 		if err := rows.Scan(&channelId, &group, &logType, &quota, &other); err != nil {
 			return err
 		}
-		ratio, ok := chargedGroupRatio(other.String)
+		ratio, ok := loggedGroupRatio(other.String, false)
 		if !ok {
 			// Billing charges groups without a configured ratio at 1.
 			ratio = 1

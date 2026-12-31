@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -544,12 +545,26 @@ func GetSelfUserById(id int) (*User, error) {
 	return &profile.User, err
 }
 
-func GetUserIdByAffCode(affCode string) (int, error) {
-	if affCode == "" {
-		return 0, errors.New("affiliate code is empty")
+var invitationCode = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+
+// ActiveInviter resolves a public code at capture or rechecks the bound ID at
+// registration. Reassigning a code must never silently change a referral.
+func ActiveInviter(tx *gorm.DB, id int, code string) (int, error) {
+	query := tx.Model(&User{}).Where("status = ?", common.UserStatusEnabled)
+	switch {
+	case id > 0:
+		query = query.Where("id = ?", id)
+	case invitationCode.MatchString(code):
+		query = query.Where("aff_code = ?", code)
+	default:
+		return 0, nil
 	}
 	var user User
-	err := DB.Select("id").First(&user, "aff_code = ?", affCode).Error
+	err := query.Select("id", "aff_code").Limit(1).Find(&user).Error
+	if id == 0 && user.AffCode != code {
+		// MySQL may compare codes with a case-insensitive collation.
+		return 0, err
+	}
 	return user.Id, err
 }
 

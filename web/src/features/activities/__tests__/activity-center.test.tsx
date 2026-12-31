@@ -37,6 +37,7 @@ import { ActivityCards } from '../components/activity-cards'
 import { ActivityRewardTable } from '../components/activity-reward-table'
 import { CashbackActivity } from '../components/cashback-activity'
 import { activityDateTime, activityStatus, daySeconds } from '../schedule'
+import { formatWeeklyTokens, weeklyDateRange } from '../weekly-report'
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-router')>()),
@@ -99,6 +100,98 @@ it('uses inclusive starts, exclusive ends and UTC+8 dates', () => {
   expect(activityStatus(cashback, yesterday)).toBe('active')
   expect(activityStatus(cashback, today)).toBe('ended')
   expect(activityStatus({ ...ongoing, enabled: false }, today)).toBe('paused')
+})
+
+it('keeps the Beijing report week and locale-specific token units when switching languages', () => {
+  const start = Date.UTC(2026, 11, 27, 16) / 1000
+  const end = start + 7 * daySeconds - 1
+  for (const [language, expected] of [
+    ['zhCN', '1.28 亿'],
+    ['zhTW', '1.28 億'],
+    ['en', '128.45M'],
+    ['fr', '128,45M'],
+    ['ru', '128,45M'],
+    ['vi', '128,45M'],
+    ['ja', '128.45M'],
+  ]) {
+    expect(formatWeeklyTokens(128_450_000, language)).toBe(expected)
+    expect(weeklyDateRange(start, end, language)).toMatch(/2026.+2027/)
+  }
+  expect(weeklyDateRange(start, end, 'zhCN')).toBe('2026.12.28 – 2027.01.03')
+  expect(formatWeeklyTokens(13_420, 'zhCN')).toBe('1.34 万')
+  expect(formatWeeklyTokens(13_420, 'zhTW')).toBe('1.34 萬')
+  expect(formatWeeklyTokens(1_930_000_000, 'en')).toBe('1.93B')
+  expect(formatWeeklyTokens(0, 'invalid_locale')).toBe('0')
+  expect(weeklyDateRange(start, end, 'invalid_locale')).toMatch(/2026.+2027/)
+})
+
+it('shares only weekly aggregates and the referral link while keeping wallet data private', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 42, username: 'private-person', role: 1 })
+  const data: Record<string, unknown> = {
+    '/api/user/activities': {
+      now: today,
+      wheel: { ...ongoing, threshold_usd: 50 },
+      cashback,
+      invite: { ...ongoing, rate_percent: 5, invitee_cap_quota: 0, period: 3 },
+    },
+    '/api/user/aff': 'MyCode',
+    '/api/user/affiliate/rebate-summary': {
+      total_pending_quota: 0,
+      require_approval: true,
+      recharge_rebate_quota: -10,
+      invited_users: [{ id: 2, display_name: 'PrivateFriend' }],
+    },
+    '/api/user/affiliate/weekly': {
+      calls: 12846,
+      tokens: 128_000_000,
+      model: 'gpt-5.4',
+      group: 'Codex-Pro',
+      ratio: 0.13,
+      official_ratio: 6.7,
+      savings_percent: 98.06,
+      start_time: yesterday,
+      end_time: today,
+    },
+  }
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: { success: true, data: data[url] },
+  }))
+  const i18n = createInstance()
+  await i18n.init({ lng: 'en', fallbackLng: false, resources: {} })
+  showActivity(
+    <I18nextProvider i18n={i18n}>
+      <Activities event='invite' />
+    </I18nextProvider>
+  )
+  const poster = await screen.findByRole('img', { name: /Weekly report/ })
+  expect(poster).toHaveTextContent('128M')
+  expect(poster).toHaveTextContent('Codex-Pro')
+  expect(poster).toHaveTextContent('0.13×')
+  expect(poster).toHaveTextContent('98.06%')
+  expect(poster).toHaveTextContent('稳定！高速！便宜！')
+  expect(poster).toHaveTextContent('nikoapi.xyz')
+  expect(poster).not.toHaveTextContent(
+    /PrivateFriend|private-person|recharge rebates/
+  )
+  expect(screen.getByText('PrivateFriend')).toBeVisible()
+  expect(
+    screen.getByText(/A refund left your rebate balance negative/)
+  ).toBeVisible()
+  expect(screen.getByText(`${window.location.origin}/i/MyCode`)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Save PNG' })).toBeEnabled()
+  expect(
+    screen.getByRole('button', { name: 'Copy report image' })
+  ).toBeEnabled()
+  expect(
+    get.mock.calls.filter(([url]) => url === '/api/user/affiliate/weekly')
+  ).toHaveLength(1)
+  await act(() => i18n.changeLanguage('zhCN'))
+  expect(poster).toHaveTextContent('1.28 亿')
+  expect(
+    get.mock.calls.filter(([url]) => url === '/api/user/affiliate/weekly')
+  ).toHaveLength(1)
 })
 
 it('updates percentage formatting on language changes, including an invalid locale', async () => {

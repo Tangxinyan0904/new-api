@@ -23,7 +23,7 @@ import { expect, test } from 'vitest'
 
 import { AffiliateRewardsCard } from '../affiliate-rewards-card'
 
-test('uses a neutral promotion message without a fixed reward claim', async () => {
+test('keeps reward balances and transfer approval separate from the shareable report', async () => {
   const i18n = createInstance()
   await i18n.init({
     lng: 'en',
@@ -33,8 +33,6 @@ test('uses a neutral promotion message without a fixed reward claim', async () =
   const html = renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
       <AffiliateRewardsCard
-        user={null}
-        affiliateLink='https://example.com/sign-up?aff=test'
         rebateSummary={null}
         minimumTransferQuota={500_000}
         onRefresh={() => undefined}
@@ -44,6 +42,8 @@ test('uses a neutral promotion message without a fixed reward claim', async () =
     </I18nextProvider>
   )
 
-  expect(html).toContain('Share your referral link to invite others to join.')
+  expect(html).toContain('Invitation earnings')
+  expect(html).toContain('Transfer requests require admin approval.')
+  expect(html).not.toContain('Promotion Text')
   expect(html).not.toContain('注册送1刀')
 })

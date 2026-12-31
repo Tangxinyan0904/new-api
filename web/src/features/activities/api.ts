@@ -41,6 +41,18 @@ export interface ActivityCenter {
   }
 }
 
+export interface WeeklyReport {
+  start_time: number
+  end_time: number
+  calls: number
+  tokens: number
+  model: string
+  group: string
+  ratio: number | null
+  official_ratio: number | null
+  savings_percent: number | null
+}
+
 export interface ActivityCredit {
   wheel_quota: number
   cashback_quota: number
@@ -130,6 +142,14 @@ export async function getActivityCenter(signal: AbortSignal) {
   const { data } = await api.get<{ success: boolean; data: ActivityCenter }>(
     '/api/user/activities',
     { signal, disableDuplicate: true }
+  )
+  return requireServerSuccess(data).data
+}
+
+export async function getWeeklyReport(signal: AbortSignal) {
+  const { data } = await api.get<{ success: boolean; data: WeeklyReport }>(
+    '/api/user/affiliate/weekly',
+    { signal, disableDuplicate: true, skipErrorHandler: true }
   )
   return requireServerSuccess(data).data
 }
