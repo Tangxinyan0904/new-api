@@ -19,14 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
-import type { ChannelCostRangeStarts } from './lib/channel-cost-math'
 import type {
   ApiResponse,
   ChannelCostStats,
   BillingAccountInput,
   SharedBillingAccount,
   ChannelUpstreamBillingInput,
-  ChannelUpstreamReport,
 } from './types'
 
 const mutationConfig = { skipBusinessError: true, skipErrorHandler: true }
@@ -34,18 +32,34 @@ const mutationConfig = { skipBusinessError: true, skipErrorHandler: true }
 export const channelCostQueryKeys = {
   all: ['channel-costs'] as const,
   accounts: ['channel-costs', 'accounts'] as const,
-  stats: (starts: ChannelCostRangeStarts) =>
-    ['channel-costs', 'stats', starts] as const,
-  upstream: (starts: ChannelCostRangeStarts, timezone: string) =>
-    ['channel-costs', 'upstream', starts, timezone] as const,
+  stats: (userId?: number) => ['channel-costs', 'stats', userId] as const,
+  low: (userId?: number) => ['channel-costs', 'low', userId] as const,
 }
 
-export async function getChannelCostStats(
-  starts: ChannelCostRangeStarts
-): Promise<ChannelCostStats> {
-  const res = await api.get('/api/channel-cost/stats', { params: starts })
-  return requireServerSuccess(res.data as ApiResponse<ChannelCostStats>)
-    .data as ChannelCostStats
+export async function getChannelCostStats(): Promise<ChannelCostStats> {
+  const res = await api.get<ApiResponse<ChannelCostStats>>(
+    '/api/channel-cost/stats'
+  )
+  return requireServerSuccess(res.data).data as ChannelCostStats
+}
+
+export async function getLowUpstreamBalanceCount(): Promise<number> {
+  const res = await api.get<ApiResponse<{ low_count: number }>>(
+    '/api/channel-cost/upstream',
+    {
+      params: { summary: true },
+    }
+  )
+  return requireServerSuccess(res.data).data?.low_count ?? 0
+}
+
+export async function updateMarginAlert(points: number): Promise<ApiResponse> {
+  const res = await api.put(
+    '/api/channel-cost/margin-alert',
+    { margin_alert_points: points },
+    mutationConfig
+  )
+  return res.data
 }
 
 /** A null ratio clears the channel's cost ratio. */
@@ -59,28 +73,6 @@ export async function updateChannelCostRatio(
     mutationConfig
   )
   return res.data
-}
-
-/**
- * What each channel with upstream billing was charged by its upstream, and
- * how long each upstream account's balance lasts. The server caches answers
- * for five minutes; refresh asks the upstreams again.
- */
-export async function getChannelUpstreamCosts(
-  starts: ChannelCostRangeStarts,
-  timezone: string,
-  refresh = false
-): Promise<ChannelUpstreamReport> {
-  const res = await api.get('/api/channel-cost/upstream', {
-    params: { ...starts, timezone, refresh: refresh || undefined },
-  })
-  const body = requireServerSuccess(
-    res.data as ApiResponse<ChannelUpstreamReport>
-  )
-  return {
-    channels: body.data?.channels ?? [],
-    accounts: body.data?.accounts ?? [],
-  }
 }
 
 /** The server checks the settings against the upstream before saving. */

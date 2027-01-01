@@ -2,8 +2,8 @@ package controller
 
 import (
 	"cmp"
+	"context"
 	"errors"
-	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,6 +21,7 @@ import (
 
 const (
 	channelCostChannelRatiosOption = "channel_cost_setting.channel_ratios"
+	channelCostMarginAlertOption   = "channel_cost_setting.margin_alert_points"
 	// channelCostMaxRangeSeconds is how far back the page may ask; the rollup
 	// task keeps at least this much.
 	channelCostMaxRangeSeconds = 9 * 24 * 3600
@@ -135,10 +136,13 @@ func channelCostRanges(c *gin.Context) (service.UpstreamCostRanges, bool) {
 	}, true
 }
 
-// GetChannelCostStats returns the net usage of every channel in each of its
-// groups today, yesterday and in the last 7 days. The client sends the range
-// starts in its own time zone.
+// The dashboard uses the published snapshot. Explicit range parameters from
+// older clients remain supported for the local hourly totals only.
 func GetChannelCostStats(c *gin.Context) {
+	if !c.Request.URL.Query().Has("today_start") && !c.Request.URL.Query().Has("week_start") && !c.Request.URL.Query().Has("yesterday_start") {
+		getCostDashboard(c)
+		return
+	}
 	ranges, ok := channelCostRanges(c)
 	if !ok {
 		return
@@ -148,23 +152,38 @@ func GetChannelCostStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	var channels []model.Channel
-	if err := model.DB.Select("id", "name", "type", "status", "group", "base_url").Order("id").Find(&channels).Error; err != nil {
+	catalog, err := loadCostCatalog(c.Request.Context())
+	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	common.ApiSuccess(c, catalog.dashboard(totals))
+}
 
-	channelRatios := operation_setting.GetChannelCostSetting().ChannelRatios
-	billings, err := model.GetChannelUpstreamBillings()
-	if err != nil {
-		common.ApiError(c, err)
-		return
+type costCatalog struct {
+	channels []model.Channel
+	billings map[int]model.ChannelUpstreamBilling
+	accounts []model.UpstreamBillingAccount
+	ratios   map[int]float64
+}
+
+func loadCostCatalog(ctx context.Context) (costCatalog, error) {
+	var catalog costCatalog
+	if err := model.DB.WithContext(ctx).Select("id", "name", "type", "status", "group", "base_url").Order("id").Find(&catalog.channels).Error; err != nil {
+		return catalog, err
 	}
-	accounts, err := model.GetUpstreamBillingAccounts()
+	var err error
+	catalog.billings, err = model.GetChannelUpstreamBillings()
 	if err != nil {
-		common.ApiError(c, err)
-		return
+		return catalog, err
 	}
+	catalog.accounts, err = model.GetUpstreamBillingAccounts()
+	catalog.ratios = currentChannelCostSetting().ChannelRatios
+	return catalog, err
+}
+
+func (catalog costCatalog) dashboard(totals map[model.ChannelCostKey]*model.ChannelCostTotals) costDashboard {
+	channels, channelRatios, billings, accounts := catalog.channels, catalog.ratios, catalog.billings, catalog.accounts
 	accountByChannel := sharedBillingByChannel(accounts)
 	channelsById := make(map[int]model.Channel, len(channels))
 	available := make([]channelCostChannelRef, 0, len(channels))
@@ -173,7 +192,7 @@ func GetChannelCostStats(c *gin.Context) {
 		channelsById[channel.Id] = channel
 		available = append(available, channelCostChannelRef{Id: channel.Id, Name: channel.Name})
 		groups := channel.GetGroups()
-		if len(groups) == 0 && accountByChannel[channel.Id] != nil {
+		if _, direct := billings[channel.Id]; len(groups) == 0 && (direct || accountByChannel[channel.Id] != nil) {
 			// A newly linked channel can already have upstream usage before it
 			// has served a local group. Keep its allocated share in the totals.
 			members[model.ChannelCostKey{ChannelId: channel.Id}] = true
@@ -271,11 +290,32 @@ func GetChannelCostStats(c *gin.Context) {
 		return cmp.Compare(a.Name, b.Name)
 	})
 
-	common.ApiSuccess(c, gin.H{
-		"log_consume_enabled": common.LogConsumeEnabled,
-		"available_channels":  available,
-		"groups":              groups,
-	})
+	return costDashboard{LogConsumeEnabled: common.LogConsumeEnabled, AvailableChannels: available, Groups: groups}
+}
+
+func currentChannelCostSetting() operation_setting.ChannelCostSetting {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	return operation_setting.GetChannelCostSetting()
+}
+
+// The threshold affects the cost page only. No upstream collection or
+// notification dispatch is needed when it changes.
+func UpdateChannelCostMarginAlert(c *gin.Context) {
+	var input struct {
+		Points float64 `json:"margin_alert_points"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil || !operation_setting.ValidMarginAlertPoints(input.Points) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	value := strconv.FormatFloat(input.Points, 'f', -1, 64)
+	if err := model.UpdateOptionsBulk(map[string]string{channelCostMarginAlertOption: value}); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	recordManageAudit(c, "option.update", map[string]any{"key": channelCostMarginAlertOption})
+	common.ApiSuccess(c, nil)
 }
 
 type channelCostRatioRequest struct {
@@ -301,7 +341,7 @@ func UpdateChannelCostRatio(c *gin.Context) {
 	}
 	channelCostSettingMu.Lock()
 	defer channelCostSettingMu.Unlock()
-	ratios := operation_setting.GetChannelCostSetting().ChannelRatios
+	ratios := currentChannelCostSetting().ChannelRatios
 	if request.Ratio == nil {
 		delete(ratios, channelId)
 	} else {
@@ -324,6 +364,7 @@ func UpdateChannelCostRatio(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	requestCostCollection()
 	recordManageAudit(c, "option.update", map[string]any{"key": channelCostChannelRatiosOption})
 	common.ApiSuccess(c, nil)
 }
@@ -348,91 +389,32 @@ type channelUpstreamCostItem struct {
 	Today     channelUpstreamCostAmount `json:"today"`
 	Yesterday channelUpstreamCostAmount `json:"yesterday"`
 	Week      channelUpstreamCostAmount `json:"week"`
+	Shares    []upstreamChargeShare     `json:"shares,omitempty"`
 }
 
-// GetChannelUpstreamCosts reads what each channel with upstream billing was
-// charged by its upstream today, yesterday and in the last 7 days, and how
-// long each upstream account's balance lasts. Answers are cached for five
-// minutes unless refresh is set.
+// GetChannelUpstreamCosts never contacts an upstream, even when an older
+// browser sends refresh=true. The sidebar requests only the low-balance count.
 func GetChannelUpstreamCosts(c *gin.Context) {
-	ranges, ok := channelCostRanges(c)
-	if !ok {
-		return
-	}
-	if ranges.Timezone == "" {
-		ranges.Timezone = "UTC"
-	}
-	billings, err := model.GetChannelUpstreamBillings()
+	countOnly := c.Query("summary") == "true"
+	snapshot, err := model.LatestChannelCostSnapshot(c.Request.Context(), countOnly)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	sharedAccounts, err := model.GetUpstreamBillingAccounts()
+	if countOnly {
+		var count int
+		if snapshot != nil {
+			count = snapshot.LowCount
+		}
+		common.ApiSuccess(c, gin.H{"low_count": count})
+		return
+	}
+	data, err := decodeCostSnapshot(snapshot)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	accountByChannel := sharedBillingByChannel(sharedAccounts)
-	for id := range accountByChannel {
-		delete(billings, id)
-	}
-	ids := make([]int, 0, len(billings)+len(accountByChannel))
-	for id := range billings {
-		ids = append(ids, id)
-	}
-	for id := range accountByChannel {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	var channels []*model.Channel
-	if len(ids) > 0 {
-		if err := model.DB.Where("id IN ?", ids).Find(&channels).Error; err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	}
-	ctx := c.Request.Context()
-	refresh := c.Query("refresh") == "true"
-	results := service.QueryChannelUpstreamCosts(ctx, channels, billings, ranges, refresh)
-	accounts := service.ForecastUpstreamAccounts(channels, billings, results, ranges)
-	sharedResults, sharedForecasts := service.QuerySharedBillingCosts(ctx, sharedAccounts, channels, ranges, refresh)
-	maps.Copy(results, sharedResults)
-	accounts = append(accounts, sharedForecasts...)
-	items := make([]channelUpstreamCostItem, 0, len(ids))
-	for _, id := range ids {
-		billing := billings[id]
-		item := channelUpstreamCostItem{ChannelId: id, Kind: billing.Provider()}
-		shared := accountByChannel[id]
-		if shared != nil {
-			item.Kind = shared.Kind
-		}
-		result, found := results[id]
-		if !found {
-			// The channel was deleted; the cost statistics leave it out.
-			continue
-		}
-		item.FetchedAt = result.FetchedAt
-		if result.Err != nil {
-			var message *common.Message
-			if !errors.As(result.Err, &message) {
-				message = common.NewMessage("Upstream unreachable: {{error}}", map[string]any{"error": result.Err.Error()})
-			}
-			item.Error = message
-			items = append(items, item)
-			continue
-		}
-		toAmount := func(usd, siteUSD float64) channelUpstreamCostAmount {
-			if shared == nil {
-				siteUSD = usd * billing.UsdRate
-			}
-			return channelUpstreamCostAmount{Usd: usd, Quota: siteUSD * common.QuotaPerUnit}
-		}
-		item.Today = toAmount(result.Cost.Today, result.SharedSiteCost.Today)
-		item.Yesterday = toAmount(result.Cost.Yesterday, result.SharedSiteCost.Yesterday)
-		item.Week = toAmount(result.Cost.Week, result.SharedSiteCost.Week)
-		items = append(items, item)
-	}
-	common.ApiSuccess(c, gin.H{"channels": items, "accounts": accounts})
+	common.ApiSuccess(c, data.Upstream)
 }
 
 type channelUpstreamBillingRequest struct {
@@ -475,6 +457,7 @@ func UpdateChannelUpstreamBilling(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
+		requestCostCollection()
 		recordManageAudit(c, "channel_cost.upstream_billing", map[string]any{"id": channelId, "kind": "none"})
 		common.ApiSuccess(c, nil)
 		return
@@ -551,6 +534,7 @@ func UpdateChannelUpstreamBilling(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	requestCostCollection()
 	recordManageAudit(c, "channel_cost.upstream_billing", map[string]any{"id": channelId, "kind": billing.Provider(), "password_login": billing.PasswordLogin()})
 	common.ApiSuccess(c, nil)
 }

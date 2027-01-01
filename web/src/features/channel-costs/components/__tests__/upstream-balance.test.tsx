@@ -17,14 +17,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { useSidebarData } from '@/hooks/use-sidebar-data'
 import { api } from '@/lib/api'
 
-import type { ChannelCostChannel, ChannelUpstreamAccount } from '../../types'
-import { UpstreamBalanceSection } from '../upstream-balance-section'
+import { buildCostReport } from '../../lib/cost-report'
+import type { ChannelUpstreamAccount } from '../../types'
+import {
+  UpstreamAccounts,
+  UpstreamBalanceSection,
+} from '../upstream-balance-section'
 
 let authUser: { id: number; role: number } | null = null
 
@@ -37,6 +41,7 @@ function account(
   overrides: Partial<ChannelUpstreamAccount>
 ): ChannelUpstreamAccount {
   return {
+    ref: 'billing-7',
     kind: 'sub2api',
     base_url: 'https://api.example.com',
     channel_ids: [7],
@@ -48,10 +53,8 @@ function account(
   }
 }
 
-const channels = [{ id: 7, name: 'claude-relay' }] as ChannelCostChannel[]
-
-function rowOf(text: string) {
-  return screen.getByText(text).closest('tr') as HTMLElement
+function report(...accounts: ChannelUpstreamAccount[]) {
+  return buildCostReport([], { channels: [], accounts }, 'today')
 }
 
 afterEach(() => {
@@ -61,49 +64,52 @@ afterEach(() => {
 })
 
 describe('UpstreamBalanceSection', () => {
-  it('shows each account with its balance, spend and days left', () => {
-    render(
-      <UpstreamBalanceSection accounts={[account({})]} channels={channels} />
-    )
-
-    const row = rowOf('claude-relay')
-    expect(within(row).getByText('api.example.com')).toBeInTheDocument()
-    expect(within(row).getByText('$100')).toBeInTheDocument()
-    expect(within(row).getByText('$40')).toBeInTheDocument()
-    expect(within(row).getByText('About 2.5 days')).toBeInTheDocument()
-    expect(within(row).queryByText('Less than a day left')).toBeNull()
+  it('shows the current balance, spend and remaining time in account details', () => {
+    render(<UpstreamAccounts report={report(account({}))} open={vi.fn()} />)
+    expect(screen.getByText('api.example.com')).toBeVisible()
+    expect(screen.getByText('$100')).toBeVisible()
+    expect(screen.getByText('$40')).toBeVisible()
+    expect(screen.getByText('2.5 days')).toBeVisible()
   })
 
   it('counts hours and warns when less than a day is left', () => {
     render(
       <UpstreamBalanceSection
-        accounts={[account({ balance: 10, days_left: 0.25, low: true })]}
-        channels={channels}
+        report={report(account({ balance: 10, days_left: 0.25, low: true }))}
+        open={vi.fn()}
       />
     )
-
-    expect(screen.getByText('About 6 hours')).toBeInTheDocument()
-    expect(screen.getByText('Less than a day left')).toBeInTheDocument()
+    expect(screen.getByText('6 hours')).toBeVisible()
+    expect(screen.getByText('1 under 1 day')).toBeVisible()
   })
 
-  it('tells used-up balances from accounts without recent spending', () => {
+  it('distinguishes zero, unavailable, stale and idle accounts', () => {
     render(
       <UpstreamBalanceSection
-        accounts={[
+        report={report(
           account({ balance: 0, days_left: 0, low: true }),
+          account({ ref: 'b', daily_spend: 0, days_left: null }),
           account({
-            base_url: 'https://quiet.example.com',
-            channel_ids: [8],
-            daily_spend: 0,
-            days_left: null,
+            ref: 'c',
+            balance: 0,
+            error: { key: 'unavailable' },
+            missing_balance: true,
           }),
-        ]}
-        channels={channels}
+          account({
+            ref: 'd',
+            balance: 99,
+            error: { key: 'unavailable' },
+            last_success_at: 123,
+          })
+        )}
+        open={vi.fn()}
       />
     )
-
-    expect(screen.getByText('Used up')).toBeInTheDocument()
-    expect(screen.getByText('No recent spending')).toBeInTheDocument()
+    expect(screen.getByText('Used up')).toBeVisible()
+    expect(screen.getByText('No recent spending')).toBeVisible()
+    expect(screen.getByText('Unavailable')).toBeVisible()
+    expect(screen.getByText('Last known balance')).toBeVisible()
+    expect(screen.getByText('$99')).toBeVisible()
   })
 })
 
@@ -122,12 +128,7 @@ describe('low balance sidebar badge', () => {
           data: {
             success: true,
             data: {
-              channels: [],
-              accounts: [
-                account({ low: true }),
-                account({ channel_ids: [8], low: true }),
-                account({ channel_ids: [9] }),
-              ],
+              low_count: 2,
             },
           },
         }
@@ -141,6 +142,9 @@ describe('low balance sidebar badge', () => {
     )
 
     expect(await screen.findByText('2')).toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledWith('/api/channel-cost/upstream', {
+      params: { summary: true },
+    })
   })
 
   it('does not ask signed-out viewers', () => {

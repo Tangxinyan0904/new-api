@@ -10,6 +10,8 @@ import (
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -43,7 +45,7 @@ type channelCostStats struct {
 func setupChannelCostTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := setupModelListControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.ChannelCostHourly{}, &model.ChannelUpstreamBilling{}, &model.UpstreamBillingAccount{}, &model.UpstreamBillingAccountChannel{}, &model.Option{}, &model.AuditLog{}))
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.ChannelCostHourly{}, &model.ChannelCostSnapshot{}, &model.SystemTask{}, &model.SystemTaskLock{}, &model.ChannelUpstreamBilling{}, &model.UpstreamBillingAccount{}, &model.UpstreamBillingAccountChannel{}, &model.Option{}, &model.AuditLog{}))
 	common.OptionMapRWMutex.Lock()
 	if common.OptionMap == nil {
 		common.OptionMap = map[string]string{}
@@ -194,6 +196,33 @@ func TestGetChannelCostStatsRejectsInvalidRanges(t *testing.T) {
 	}
 }
 
+func TestCostMarginAlertSettings(t *testing.T) {
+	db := setupChannelCostTestDB(t)
+	saved := currentChannelCostSetting().MarginAlertPoints
+	t.Cleanup(func() {
+		require.NoError(t, model.UpdateOptionsBulk(map[string]string{channelCostMarginAlertOption: strconv.FormatFloat(saved, 'f', -1, 64)}))
+	})
+	require.Equal(t, 10., saved)
+	response := callChannelCost(t, UpdateChannelCostMarginAlert, http.MethodPut, "/", nil, `{"margin_alert_points":7.5}`)
+	require.True(t, response.Success)
+	for _, body := range []string{`{}`, `{"margin_alert_points":0}`, `{"margin_alert_points":-5}`, `{"margin_alert_points":null}`, `{"margin_alert_points":"abc"}`} {
+		result := callChannelCost(t, UpdateChannelCostMarginAlert, http.MethodPut, "/", nil, body)
+		assert.False(t, result.Success, body)
+	}
+	result := callChannelCost(t, GetChannelCostStats, http.MethodGet, "/", nil, "")
+	require.True(t, result.Success, result.MessageKey)
+	var dashboard costDashboard
+	require.NoError(t, common.Unmarshal(result.Data, &dashboard))
+	require.NotNil(t, dashboard.Settings)
+	assert.Equal(t, 7.5, dashboard.Settings.MarginAlertPoints)
+	assert.Nil(t, dashboard.Snapshot)
+	var tasks, events int64
+	require.NoError(t, db.Model(&model.SystemTask{}).Where("type = ?", model.SystemTaskTypeChannelCost).Count(&tasks).Error)
+	assert.Zero(t, tasks, "view-only thresholds cannot trigger collection")
+	require.NoError(t, db.Model(&model.AuditLog{}).Where("action = ?", "option.update").Count(&events).Error)
+	assert.EqualValues(t, 1, events)
+}
+
 func TestUpdateChannelCostRatio(t *testing.T) {
 	db := setupChannelCostTestDB(t)
 	require.NoError(t, db.Create(&model.Channel{Id: 5, Name: "upstream", Type: 1, Status: 1}).Error)
@@ -258,11 +287,28 @@ type upstreamAccountTestItem struct {
 
 var lastUpstreamAccounts []upstreamAccountTestItem
 
+// Provider fixtures choose synthetic day boundaries. Run the collection step
+// explicitly, then exercise the same read-only endpoint as the browser.
+func publishUpstreamFixture(t *testing.T, todayStart int64) {
+	t.Helper()
+	now := common.GetTimestamp()
+	catalog, err := loadCostCatalog(t.Context())
+	require.NoError(t, err)
+	data, err := catalog.collectUpstream(t.Context(), service.UpstreamCostRanges{
+		Now: now, TodayStart: todayStart, YesterdayStart: todayStart - 86400, WeekStart: todayStart - 6*86400, Timezone: "Asia/Shanghai",
+	}, nil)
+	require.NoError(t, err)
+	payload, err := common.Marshal(costDashboard{Upstream: data})
+	require.NoError(t, err)
+	require.NoError(t, model.PublishChannelCostSnapshot(t.Context(), &model.ChannelCostSnapshot{StartedAt: now, FinishedAt: now, Payload: payload}))
+}
+
 func getUpstreamCosts(t *testing.T, todayStart int64) upstreamCostTestItem {
 	t.Helper()
 	target := "/?refresh=true&timezone=Asia/Shanghai&today_start=" + strconv.FormatInt(todayStart, 10) +
 		"&yesterday_start=" + strconv.FormatInt(todayStart-86400, 10) +
 		"&week_start=" + strconv.FormatInt(todayStart-6*86400, 10)
+	publishUpstreamFixture(t, todayStart)
 	response := callChannelCost(t, GetChannelUpstreamCosts, http.MethodGet, target, nil, "")
 	require.True(t, response.Success)
 	var data struct {
@@ -332,11 +378,13 @@ func TestChannelUpstreamBillingReadsSub2APISpend(t *testing.T) {
 	require.NoError(t, db.Model(&model.Channel{}).Where("id = 7").Update("key", "sk-revoked").Error)
 	failed := getUpstreamCosts(t, todayStart)
 	require.NotNil(t, failed.Error)
-	assert.Equal(t, "Upstream answered {{status}}: {{error}}", failed.Error.Key)
-	assert.Equal(t, "Invalid API key", failed.Error.Params["error"])
+	assert.Equal(t, "Upstream billing request failed (HTTP {{status}}).", failed.Error.Key)
+	assert.EqualValues(t, http.StatusUnauthorized, failed.Error.Params["status"])
+	assert.NotContains(t, failed.Error.Params, "error", "upstream response bodies must not be stored")
 
 	// A deleted channel is left out of the upstream bills too.
 	require.NoError(t, db.Delete(&model.Channel{}, 7).Error)
+	publishUpstreamFixture(t, todayStart)
 	report := callChannelCost(t, GetChannelUpstreamCosts, http.MethodGet, "/?refresh=true&timezone=Asia/Shanghai&today_start="+strconv.FormatInt(todayStart, 10)+
 		"&yesterday_start="+strconv.FormatInt(todayStart-86400, 10)+"&week_start="+strconv.FormatInt(todayStart-6*86400, 10), nil, "")
 	require.True(t, report.Success)
@@ -518,6 +566,7 @@ func TestChannelUpstreamBillingSharesNewAPILoginByAddress(t *testing.T) {
 
 	target := "/?refresh=true&timezone=Asia/Shanghai&today_start=" + strconv.FormatInt(todayStart, 10) +
 		"&yesterday_start=" + strconv.FormatInt(todayStart-86400, 10) + "&week_start=" + strconv.FormatInt(todayStart-6*86400, 10)
+	publishUpstreamFixture(t, todayStart)
 	response := callChannelCost(t, GetChannelUpstreamCosts, http.MethodGet, target, nil, "")
 	require.True(t, response.Success)
 	var report struct {
@@ -535,7 +584,7 @@ func TestChannelUpstreamBillingSharesNewAPILoginByAddress(t *testing.T) {
 
 func TestUpstreamBillingPasswordLogin(t *testing.T) {
 	db := setupManageUserTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelUpstreamBilling{}, &model.UpstreamBillingAccount{}, &model.UpstreamBillingAccountChannel{}, &model.ChannelCostHourly{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.ChannelUpstreamBilling{}, &model.UpstreamBillingAccount{}, &model.UpstreamBillingAccountChannel{}, &model.ChannelCostHourly{}, &model.ChannelCostSnapshot{}, &model.SystemTask{}, &model.SystemTaskLock{}))
 	t.Setenv("CRYPTO_SECRET", "unit-test-upstream-bill-cipher-key")
 	const password = "test-private-password"
 	const loginID = "tester@example.test"
@@ -883,4 +932,159 @@ func TestSharedBillingAccountManagement(t *testing.T) {
 	preserved, err := model.GetChannelUpstreamBillings()
 	require.NoError(t, err)
 	assert.Equal(t, 2., preserved[7].UsdRate)
+}
+
+// COST_MATRIX_DSN and COST_MATRIX_LOG_DSN, when set, name disposable
+// databases. By default use independent local SQLite files.
+func TestChannelCostCollectionMatrix(t *testing.T) {
+	dir := t.TempDir()
+	oldDB, oldLog := model.DB, model.LOG_DB
+	mainType, logType := common.MainDatabaseType(), common.LogDatabaseType()
+	path, master, redis, unit := common.SQLitePath, common.IsMasterNode, common.RedisEnabled, common.QuotaPerUnit
+	common.IsMasterNode, common.RedisEnabled, common.QuotaPerUnit = true, false, 500000
+	t.Cleanup(func() {
+		if model.DB != oldDB {
+			assert.NoError(t, model.CloseDB())
+		}
+		model.DB, model.LOG_DB = oldDB, oldLog
+		common.SQLitePath, common.IsMasterNode, common.RedisEnabled, common.QuotaPerUnit = path, master, redis, unit
+		common.SetDatabaseTypes(mainType, logType)
+	})
+	dsn, logDSN := os.Getenv("COST_MATRIX_DSN"), os.Getenv("COST_MATRIX_LOG_DSN")
+	if dsn == "" {
+		dsn = "local"
+	}
+	if logDSN == "" {
+		logDSN = "local"
+	}
+	t.Setenv("SQL_DSN", dsn)
+	t.Setenv("LOG_SQL_DSN", logDSN)
+	common.SQLitePath = filepath.Join(dir, "main.db")
+	require.NoError(t, model.InitDB())
+	common.SQLitePath = filepath.Join(dir, "cost-log.db")
+	require.NoError(t, model.InitLogDB())
+	require.NotSame(t, model.DB, model.LOG_DB)
+	t.Logf("cost data %s; usage logs %s", common.MainDatabaseType(), common.LogDatabaseType())
+	var calls atomic.Int32
+	var fail atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if fail.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"message":"private-upstream-payload"}}`))
+			return
+		}
+		if r.URL.Query().Get("timezone") != "Asia/Shanghai" {
+			w.WriteHeader(400)
+			return
+		}
+		_, _ = w.Write([]byte(`{"mode":"unrestricted","remaining":0.2,"daily_usage":[{"actual_cost":1}]}`))
+	}))
+	defer server.Close()
+	upstreamCostTestChannel(t, model.DB, server.URL, "sk-fixture-local")
+	require.NoError(t, model.DB.Create(&model.ChannelUpstreamBilling{ChannelId: 7, Kind: model.UpstreamBillingSub2API, UsdRate: .5}).Error)
+	now := common.GetTimestamp()
+	require.NoError(t, model.LOG_DB.Create(&[]model.Log{
+		{ChannelId: 7, Group: "default", Type: model.LogTypeConsume, Quota: 750000, CreatedAt: now, Other: `{"group_ratio":0.5}`},
+		{ChannelId: 7, Group: "default", Type: model.LogTypeRefund, Quota: 50000, CreatedAt: now, Other: `{"group_ratio":0.5}`},
+	}).Error)
+	// Even older clients asking for refresh=true cannot trigger a fetch.
+	const query = "/?refresh=true"
+	empty := callChannelCost(t, GetChannelUpstreamCosts, http.MethodGet, query, nil, "")
+	require.True(t, empty.Success, empty.MessageKey)
+	assert.Zero(t, calls.Load())
+	handler := channelCostSnapshotHandler{}
+	require.True(t, handler.Enabled())
+	require.Equal(t, 5*time.Minute, handler.Interval())
+	task, created, err := service.EnqueueSystemTask(handler.Type(), nil)
+	require.NoError(t, err)
+	require.True(t, created)
+	_, created, err = service.EnqueueSystemTask(handler.Type(), nil)
+	require.NoError(t, err)
+	assert.False(t, created)
+	claimed, ok, err := model.ClaimSystemTask(task.ID, handler.Type(), "collector", now+120)
+	require.NoError(t, err)
+	require.True(t, ok)
+	handler.Run(t.Context(), claimed, "collector")
+	completed, err := model.GetSystemTaskByTaskID(task.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, model.SystemTaskStatusSucceeded, completed.Status, completed.Error)
+	require.EqualValues(t, 3, calls.Load())
+	first, err := model.LatestChannelCostSnapshot(t.Context(), false)
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	assert.EqualValues(t, 700000, first.TodayUsed)
+	assert.Equal(t, 250000., first.TodayCost)
+	assert.Equal(t, 1, first.LowCount)
+	for _, endpoint := range []gin.HandlerFunc{GetChannelCostStats, GetChannelUpstreamCosts} {
+		res := callChannelCost(t, endpoint, http.MethodGet, query, nil, "")
+		require.True(t, res.Success, res.MessageKey)
+		assert.Contains(t, string(res.Data), `"balance":0.2`)
+		assert.NotContains(t, string(res.Data), "sk-fixture-local")
+	}
+	count := callChannelCost(t, GetChannelUpstreamCosts, http.MethodGet, "/?summary=true", nil, "")
+	assert.JSONEq(t, `{"low_count":1}`, string(count.Data))
+	assert.EqualValues(t, 3, calls.Load(), "browser reads must not contact any upstream")
+	fail.Store(true)
+	counts, err := collectChannelCosts(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, counts["failed_accounts"])
+	latest, err := model.LatestChannelCostSnapshot(t.Context(), false)
+	require.NoError(t, err)
+	assert.NotContains(t, string(latest.Payload), "private-upstream-payload")
+	data, err := decodeCostSnapshot(latest)
+	require.NoError(t, err)
+	require.NotNil(t, data.Snapshot)
+	require.Len(t, data.Snapshot.Runs, 2)
+	require.Len(t, data.Upstream.Accounts, 1)
+	stale := data.Upstream.Accounts[0]
+	require.NotNil(t, stale.Error)
+	assert.Equal(t, first.StartedAt, stale.LastSuccess)
+	assert.Equal(t, .2, stale.Balance)
+	assert.True(t, stale.Low)
+	assert.Equal(t, 700000., latest.TodayCost, "estimate from net usage, never a zero/old charge")
+	assert.True(t, latest.Estimated)
+	var old model.ChannelCostSnapshot
+	require.NoError(t, model.DB.First(&old, first.ID).Error)
+	assert.Empty(t, old.Payload, "keep numeric history only")
+	assert.Equal(t, first.TodayCost, old.TodayCost)
+	fail.Store(false)
+	_, err = collectChannelCosts(t.Context())
+	require.NoError(t, err)
+	recovered, err := model.LatestChannelCostSnapshot(t.Context(), false)
+	require.NoError(t, err)
+	assert.False(t, recovered.Estimated)
+	assert.Equal(t, 250000., recovered.TodayCost)
+	require.NoError(t, model.PublishChannelCostSnapshot(t.Context(), &model.ChannelCostSnapshot{StartedAt: now - 100, Payload: []byte("old")}))
+	head, err := model.LatestChannelCostSnapshot(t.Context(), false)
+	require.NoError(t, err)
+	assert.Equal(t, recovered.ID, head.ID, "late completions cannot replace a newer result")
+}
+
+func TestChannelCostTrendsKeepUnknownHoursAndUseSameTimeComparisons(t *testing.T) {
+	day := costRangesAt(1803988800).TodayStart
+	r := costRangesAt(day + 3*3600 + 900)
+	require.EqualValues(t, day, r.TodayStart)
+	assert.EqualValues(t, 0, (day+28800)%86400)
+	assert.EqualValues(t, day-86400, costRangesAt(day-1).TodayStart)
+	catalog := costCatalog{channels: []model.Channel{{Id: 1}}, billings: map[int]model.ChannelUpstreamBilling{1: {ChannelId: 1}}}
+	series, prior := costTrends(r, catalog, nil, []model.ChannelCostSnapshot{
+		{StartedAt: r.Now - 7*86400, WeekUsed: 100, WeekCost: 50},
+		{StartedAt: r.Now - 86400, TodayUsed: 20, TodayCost: 10, YesterdayUsed: 40, YesterdayCost: 28},
+		{StartedAt: day + 3550, TodayCost: 6},
+		{StartedAt: day + 10860, TodayCost: 16},
+	}, model.ChannelCostSnapshot{StartedAt: r.Now, TodayCost: 21, YesterdayCost: 44, WeekCost: 200})
+	today := series["today"]
+	require.Len(t, today, 4)
+	assert.Equal(t, new(6.), today[0].Cost)
+	assert.Nil(t, today[1].Cost)
+	assert.Nil(t, today[2].Cost)
+	assert.Equal(t, new(16.), today[2].CumulativeCost)
+	assert.Equal(t, new(5.), today[3].Cost)
+	assert.Equal(t, 10., prior["today"].Cost)
+	assert.Equal(t, 28., prior["yesterday"].Cost)
+	assert.Equal(t, 50., prior["week"].Cost)
+	require.Len(t, series["week"], 7)
+	assert.Equal(t, new(44.), series["week"][5].Cost)
+	assert.Equal(t, new(200.), series["week"][6].CumulativeCost)
 }

@@ -87,7 +87,7 @@ export function CostRatioInput(props: CostRatioInputProps) {
       inputMode='decimal'
       min={0}
       max={MAX_CHANNEL_COST_RATIO}
-      step='0.01'
+      step='any'
       value={text}
       placeholder={props.placeholder}
       aria-label={props.label}

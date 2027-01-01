@@ -432,6 +432,7 @@ func SetApiRouter(router *gin.Engine) {
 		channelCostRoute := apiRouter.Group("/channel-cost", middleware.DisableCache(), middleware.AdminAuth())
 		handlePermissionRoute(channelCostRoute, http.MethodGet, "/stats", authz.ChannelCostRead, controller.GetChannelCostStats)
 		handlePermissionRoute(channelCostRoute, http.MethodPut, "/channels/:id/ratio", authz.ChannelCostWrite, controller.UpdateChannelCostRatio)
+		handlePermissionRoute(channelCostRoute, http.MethodPut, "/margin-alert", authz.ChannelCostWrite, controller.UpdateChannelCostMarginAlert)
 		handlePermissionRoute(channelCostRoute, http.MethodGet, "/upstream", authz.ChannelCostRead, controller.GetChannelUpstreamCosts)
 		handlePermissionRoute(channelCostRoute, http.MethodPut, "/channels/:id/upstream", authz.ChannelCostWrite, controller.UpdateChannelUpstreamBilling)
 		handlePermissionRoute(channelCostRoute, http.MethodGet, "/accounts", authz.ChannelCostRead, controller.ListUpstreamBillingAccounts)

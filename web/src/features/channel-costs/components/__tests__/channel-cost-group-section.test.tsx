@@ -75,7 +75,6 @@ function renderSection(
       upstreamCosts={
         new Map((upstream.costs ?? []).map((cost) => [cost.channel_id, cost]))
       }
-      upstreamLoading={false}
       onManageAccount={onManageAccount}
       onSaveUpstream={onSaveUpstream}
     />
@@ -172,7 +171,10 @@ describe('ChannelCostGroupSection', () => {
     expect(
       within(section).getByText('Upstream $1 = site $0.5')
     ).toBeInTheDocument()
-    expect(within(section).queryByRole('spinbutton')).not.toBeInTheDocument()
+    expect(
+      within(section).getByRole('spinbutton', { name: 'Cost ratio of relay' })
+    ).toHaveValue(0.08)
+    expect(within(section).getByText('Expected cost ratio')).toBeVisible()
   })
 
   it('shows why the upstream could not be read', () => {

@@ -59,6 +59,7 @@ export function BillingAccountsDialog(props: BillingAccountsProps) {
   }
   return (
     <Dialog
+      contentClassName='cost-scope cost-editor'
       open
       onOpenChange={(open) => {
         if (!open) props.onClose()
@@ -111,6 +112,7 @@ function BillingAccountManager(
   return (
     <>
       <Dialog
+        contentClassName='cost-scope cost-editor'
         open
         onOpenChange={(open) => {
           if (!open) props.onClose()

@@ -62,9 +62,19 @@ type UpstreamCost struct {
 	Balance *float64 `json:"balance"`
 }
 
+// AccountCostShare records the portion assigned to one linked account after
+// upstream key deduplication, before conversion to this site's currency.
+type AccountCostShare struct {
+	AccountID string
+	Cost      UpstreamCost
+	Rate      float64
+	Err       error
+}
+
 // UpstreamCostResult is a channel's upstream cost or why it could not be read.
 type UpstreamCostResult struct {
 	// For linked accounts, expenses converted with each account's USD rate.
+	Shares         []AccountCostShare
 	SharedSiteCost UpstreamCost
 	Cost           UpstreamCost
 	Err            error
@@ -513,6 +523,16 @@ func (forecast *UpstreamAccountForecast) setSpendForecast(spent float64, ranges 
 	forecast.Low = forecast.Balance <= 0 || (forecast.DaysLeft != nil && *forecast.DaysLeft < 1)
 }
 
+// UpstreamForecastKey keeps different billing users on the same panel separate.
+// This identifier is internal. Only an opaque reference reaches the dashboard.
+func UpstreamForecastKey(channel *model.Channel, billing model.ChannelUpstreamBilling) string {
+	key := billing.Provider() + "|" + model.UpstreamAddress(channel.GetBaseURL())
+	if billing.Provider() == model.UpstreamBillingNewAPI || billing.PasswordLogin() {
+		key += "|" + strconv.Itoa(billing.UpstreamUserId)
+	}
+	return key
+}
+
 // ForecastUpstreamAccounts groups the channels that were read successfully by
 // upstream account. The daily spend averages yesterday and today so far.
 func ForecastUpstreamAccounts(channels []*model.Channel, billings map[int]model.ChannelUpstreamBilling, results map[int]UpstreamCostResult, ranges UpstreamCostRanges) []UpstreamAccountForecast {
@@ -526,10 +546,7 @@ func ForecastUpstreamAccounts(channels []*model.Channel, billings map[int]model.
 			continue
 		}
 		address := model.UpstreamAddress(channel.GetBaseURL())
-		key := billing.Provider() + "|" + address
-		if billing.Provider() == model.UpstreamBillingNewAPI || billing.PasswordLogin() {
-			key += "|" + strconv.Itoa(billing.UpstreamUserId)
-		}
+		key := UpstreamForecastKey(channel, billing)
 		position, seen := index[key]
 		if !seen {
 			position = len(forecasts)

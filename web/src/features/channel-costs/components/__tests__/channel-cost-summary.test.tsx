@@ -21,6 +21,7 @@ import { describe, expect, test } from 'vitest'
 
 import { formatQuota } from '@/lib/format'
 
+import { buildCostReport } from '../../lib/cost-report'
 import type { ChannelCostGroup } from '../../types'
 import { ChannelCostSummary } from '../channel-cost-summary'
 
@@ -47,22 +48,45 @@ const groups: ChannelCostGroup[] = [
 ]
 
 describe('ChannelCostSummary', () => {
-  test('keeps upstream cost and profit visible on phones for every range', () => {
-    render(
-      <ChannelCostSummary groups={groups} shares={new Map()} loading={false} />
-    )
-
-    for (const range of ['today', 'yesterday', 'week']) {
-      const card = screen.getByTestId(`cost-summary-${range}`)
-      // 4000 × 0.1 = 400 cost against 1000 used.
+  test.each(['today', 'yesterday', 'week'] as const)(
+    'shows usage, cost, profit and margin for %s',
+    (range) => {
+      const report = buildCostReport(
+        groups,
+        { channels: [], accounts: [] },
+        range
+      )
+      render(
+        <ChannelCostSummary
+          report={report}
+          previous={{ used: 500, cost: 250, estimated: false }}
+        />
+      )
       for (const [label, value] of [
+        ['Site usage', formatQuota(1000)],
         ['Upstream cost', formatQuota(400)],
         ['Profit', formatQuota(600)],
+        ['Profit margin', '60%'],
       ]) {
-        // Tailwind's `hidden` (display: none) applies below the sm breakpoint.
-        expect(within(card).getByText(label).closest('.hidden')).toBeNull()
-        expect(within(card).getByText(value).closest('.hidden')).toBeNull()
+        const card = screen.getByRole('region', { name: label })
+        expect(within(card).getByText(value)).toBeVisible()
       }
+      expect(screen.getByText('10 pp')).toBeInTheDocument()
+      expect(screen.getByText('Includes estimates')).toBeInTheDocument()
     }
+  )
+
+  test('does not invent margins or comparisons for an empty period', () => {
+    render(
+      <ChannelCostSummary
+        report={buildCostReport([], { channels: [], accounts: [] }, 'today')}
+      />
+    )
+    expect(
+      within(screen.getByRole('region', { name: 'Profit margin' })).getByText(
+        '—'
+      )
+    ).toBeInTheDocument()
+    expect(screen.getAllByText('No comparison yet')).toHaveLength(4)
   })
 })

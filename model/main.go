@@ -403,6 +403,7 @@ func migrateDB() error {
 		&TicketRefund{},
 		&TicketRefundPart{},
 		&ChannelCostHourly{},
+		&ChannelCostSnapshot{},
 		&ChannelUpstreamBilling{},
 		&UpstreamBillingAccount{},
 		&UpstreamBillingAccountChannel{},

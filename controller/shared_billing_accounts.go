@@ -116,6 +116,7 @@ func saveUpstreamBillingAccount(c *gin.Context, create bool) {
 		writeBillingAccountError(c, err)
 		return
 	}
+	requestCostCollection()
 	recordManageAudit(c, "channel_cost.billing_account.save", map[string]any{"id": a.Id, "kind": a.Kind, "channel_count": len(a.ChannelIds)})
 	common.ApiSuccess(c, a)
 }
@@ -138,6 +139,7 @@ func DeleteUpstreamBillingAccount(c *gin.Context) {
 		writeBillingAccountError(c, err)
 		return
 	}
+	requestCostCollection()
 	recordManageAudit(c, "channel_cost.billing_account.delete", map[string]any{"id": c.Param("id")})
 	common.ApiSuccess(c, nil)
 }
