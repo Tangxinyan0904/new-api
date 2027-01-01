@@ -24,6 +24,7 @@ import type {
   ChannelCostRange,
   ChannelCostSettings,
   ChannelUpstreamAccount,
+  ChannelUpstreamCost,
   ChannelUpstreamReport,
   UpstreamCostAmount,
 } from '../types'
@@ -109,9 +110,12 @@ function buildRows(
 function checkProfit(
   row: CostRow,
   range: ChannelCostRange,
-  settings: ChannelCostSettings
+  settings: ChannelCostSettings,
+  bill?: ChannelUpstreamCost
 ): ProfitCheck | undefined {
-  const ratio = settings.channel_ratios[row.key]
+  const ratio =
+    settings.channel_ratios[row.key] ??
+    (!bill?.error ? bill?.group_rate?.cost_ratio : undefined)
   if (ratio === undefined) return undefined
   const original = row.parts.reduce(
     (sum, p) => sum + p.channel[range].base_quota,
@@ -198,7 +202,14 @@ export function buildCostReport(
   const group = buildRows(byGroup, 'group')
   const channel = buildRows(byChannel, 'channel')
   if (settings) {
-    for (const row of channel) row.check = checkProfit(row, range, settings)
+    for (const row of channel) {
+      row.check = checkProfit(
+        row,
+        range,
+        settings,
+        bills.get(row.parts[0].channel.id)
+      )
+    }
   }
   const alerts = channel
     .filter((item) => item.check?.alert)

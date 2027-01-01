@@ -24,6 +24,7 @@ import {
   StaticDataTable,
   type StaticDataTableColumn,
 } from '@/components/data-table'
+import { GroupBadge, GroupMultiplierBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -142,10 +143,18 @@ export type CostActions = Pick<
 >
 
 export function ChannelCostSource(
-  props: CostActions & { channel: ChannelCostChannel }
+  props: CostActions & {
+    channel: ChannelCostChannel
+    bill?: ChannelUpstreamCost
+  }
 ) {
   const { t } = useTranslation()
-  const { channel } = props
+  const { channel, bill } = props
+  const { ratio } = useCostFormat()
+  const manual = props.settings
+    ? (props.settings.channel_ratios[channel.id] ?? null)
+    : channel.ratio
+  const groupRate = bill?.error ? undefined : bill?.group_rate
   const [billingChannel, setBillingChannel] =
     useState<ChannelCostChannel | null>(null)
   const billing = channel.upstream_billing
@@ -175,21 +184,60 @@ export function ChannelCostSource(
           })}
         </span>
       )}
+      {groupRate && (
+        <div className='flex max-w-full flex-wrap items-center gap-2 text-xs'>
+          <span className='text-muted-foreground'>{t('Upstream group')}</span>
+          {groupRate.name ? (
+            <GroupBadge
+              group={groupRate.name}
+              ratio={groupRate.ratio}
+              ratioLabel={ratio(groupRate.ratio)}
+            />
+          ) : (
+            <GroupMultiplierBadge
+              ratio={groupRate.ratio}
+              label={ratio(groupRate.ratio)}
+            />
+          )}
+        </div>
+      )}
       <span className='flex flex-wrap items-center gap-2 text-xs'>
-        {channel.upstream_billing ? t('Expected cost ratio') : t('Cost ratio')}
+        {billing ? t('Expected cost ratio') : t('Cost ratio')}
         <CostRatioInput
-          value={
-            props.settings
-              ? (props.settings.channel_ratios[channel.id] ?? null)
-              : channel.ratio
-          }
+          value={manual}
           label={t('Cost ratio of {{name}}', { name: channel.name })}
-          placeholder={t('Not set')}
+          placeholder={groupRate ? String(groupRate.cost_ratio) : t('Not set')}
           disabled={!props.canEdit}
           className='w-28'
-          onSave={(ratio) => props.onSaveRatio(channel.id, ratio)}
+          onSave={(value) => props.onSaveRatio(channel.id, value)}
         />
+        {groupRate && (
+          <StatusBadge
+            label={manual === null ? t('Automatic') : t('Manual')}
+            variant={manual === null ? 'success' : 'neutral'}
+            copyable={false}
+          />
+        )}
       </span>
+      {groupRate && (manual === null || props.canEdit) && (
+        <small className='text-muted-foreground text-xs tabular-nums'>
+          {manual === null ? (
+            <>
+              {groupRate.ratio} × {groupRate.usd_rate} ={' '}
+              {ratio(groupRate.cost_ratio)}
+            </>
+          ) : (
+            t('Clear the manual ratio to restore {{ratio}}.', {
+              ratio: ratio(groupRate.cost_ratio),
+            })
+          )}
+        </small>
+      )}
+      {billing && bill && !groupRate && manual === null && props.canEdit && (
+        <small className='text-muted-foreground text-xs'>
+          {t('Group rate unavailable. Enter a cost ratio manually.')}
+        </small>
+      )}
       {!linked.length && channel.upstream_billing?.account_name && (
         <span className='text-sm font-medium break-all'>
           {channel.upstream_billing.account_name}
@@ -268,7 +316,13 @@ export function ChannelCostGroupSection(props: ChannelCostGroupSectionProps) {
       id: 'ratio',
       header: t('Cost source'),
       cell: (channel) => {
-        return <ChannelCostSource {...props} channel={channel} />
+        return (
+          <ChannelCostSource
+            {...props}
+            channel={channel}
+            bill={props.upstreamCosts.get(channel.id)}
+          />
+        )
       },
     },
     ...CHANNEL_COST_RANGES.map(

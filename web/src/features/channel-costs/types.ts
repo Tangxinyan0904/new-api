@@ -96,6 +96,13 @@ export interface UpstreamChargeShare {
 }
 
 export interface ChannelUpstreamCost {
+  /** From the matched upstream key. The converted target is never a charge. */
+  group_rate?: {
+    name?: string
+    ratio: number
+    usd_rate: number
+    cost_ratio: number
+  }
   shares?: UpstreamChargeShare[]
   channel_id: number
   kind: UpstreamBillingKind | 'mixed'

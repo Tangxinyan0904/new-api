@@ -3,6 +3,7 @@ package service
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -54,9 +55,10 @@ type UpstreamCostRanges struct {
 
 // UpstreamCost is what an upstream charged, in the upstream's dollars.
 type UpstreamCost struct {
-	Today     float64 `json:"today"`
-	Yesterday float64 `json:"yesterday"`
-	Week      float64 `json:"week"`
+	GroupRate *UpstreamGroupRate `json:"-"`
+	Today     float64            `json:"today"`
+	Yesterday float64            `json:"yesterday"`
+	Week      float64            `json:"week"`
 	// Balance is what is left on the upstream account, nil when the upstream
 	// does not say.
 	Balance *float64 `json:"balance"`
@@ -239,13 +241,16 @@ func sub2apiCost(ctx context.Context, channel *model.Channel, ranges UpstreamCos
 			cost.Balance = remaining
 		}
 	}
+	if len(keys) == 1 {
+		cost.GroupRate = sub2APIKeyGroupRate(ctx, channel, keys[0])
+	}
 	return cost, nil
 }
 
 // newAPITokenName looks up the name of a new-api key; account statistics are
 // filtered by token name.
 func newAPITokenName(ctx context.Context, channel *model.Channel, key string) (string, error) {
-	return cachedNewAPILookup("name|"+channel.GetBaseURL()+"|"+key, func() (string, error) {
+	return cachedNewAPILookup("name|"+common.GenerateHMAC(model.UpstreamAddress(channel.GetBaseURL())+"|"+key), func() (string, error) {
 		var response struct {
 			Data struct {
 				Name string `json:"name"`
@@ -307,47 +312,72 @@ func newAPIUsedQuota(get func(string, any) error, tokenName string, start, end i
 }
 
 type newAPIBillingAccess struct {
-	get        func(string, any) error
+	read       func(context.Context, string, any) error
 	tokenNames []string
 	userID     int
+	keyGroup   upstreamKeyGroup
+}
+
+func (a newAPIBillingAccess) reader(ctx context.Context) func(string, any) error {
+	return func(path string, out any) error { return a.read(ctx, path, out) }
 }
 
 func openNewAPIBillingAccess(ctx context.Context, channel *model.Channel, billing model.ChannelUpstreamBilling, keys []string) (newAPIBillingAccess, error) {
+	var access newAPIBillingAccess
 	if model.UpstreamAddress(billing.BaseURL) != model.UpstreamAddress(channel.GetBaseURL()) {
-		return newAPIBillingAccess{}, ErrUpstreamBaseURLChanged
+		return access, ErrUpstreamBaseURLChanged
 	}
 	if len(keys) == 0 {
-		return newAPIBillingAccess{}, ErrUpstreamNoKey
+		return access, ErrUpstreamNoKey
 	}
 	if billing.PasswordLogin() {
 		account, err := upstreamPasswordSession(ctx, channel, billing)
 		if err != nil {
-			return newAPIBillingAccess{}, err
+			return access, err
 		}
-		names, err := account.newAPIAccountKeyNames(ctx, channel, keys)
-		if err != nil {
-			return newAPIBillingAccess{}, err
+		access.userID, access.read = account.userID, account.read
+	} else {
+		headers := map[string]string{"Authorization": "Bearer " + billing.AccessToken, "New-Api-User": strconv.Itoa(billing.UpstreamUserId)}
+		access.userID = billing.UpstreamUserId
+		access.read = func(ctx context.Context, path string, out any) error {
+			return upstreamGet(ctx, channel, path, headers, out)
 		}
-		return newAPIBillingAccess{get: func(path string, out any) error { return account.read(ctx, path, out) }, tokenNames: names, userID: account.userID}, nil
 	}
-	headers := map[string]string{"Authorization": "Bearer " + billing.AccessToken, "New-Api-User": strconv.Itoa(billing.UpstreamUserId)}
-	var names []string
+	wanted := make(map[string]string, len(keys))
 	for _, key := range keys {
 		name, err := newAPITokenName(ctx, channel, key)
-		if err != nil {
-			return newAPIBillingAccess{}, err
+		if billing.PasswordLogin() && (err != nil || name == "" || wanted[name] != "") {
+			return access, errUpstreamAccountRead
 		}
-		if !slices.Contains(names, name) {
-			names = append(names, name)
+		if err != nil {
+			return access, err
+		}
+		if _, ok := wanted[name]; !ok {
+			access.tokenNames = append(access.tokenNames, name)
+		}
+		wanted[name] = key
+	}
+	if billing.PasswordLogin() {
+		listed, err := listNewAPIAccountKeys(access.reader(ctx))
+		if err != nil {
+			return access, err
+		}
+		matched, err := matchNewAPIAccountKeys(listed, access.userID, wanted)
+		if err != nil {
+			return access, err
+		}
+		if len(matched) == 1 {
+			access.keyGroup = matched[0].upstreamKeyGroup
 		}
 	}
-	return newAPIBillingAccess{get: func(path string, out any) error { return upstreamGet(ctx, channel, path, headers, out) }, tokenNames: names, userID: billing.UpstreamUserId}, nil
+	return access, nil
 }
 
 // newAPICost reads the spend of the channel's keys from the new-api account
 // the access token belongs to.
-func newAPICost(ctx context.Context, channel *model.Channel, billing model.ChannelUpstreamBilling, ranges UpstreamCostRanges) (UpstreamCost, error) {
-	account, err := openNewAPIBillingAccess(ctx, channel, billing, channelUpstreamKeys(channel))
+func newAPICost(ctx context.Context, channel *model.Channel, billing model.ChannelUpstreamBilling, ranges UpstreamCostRanges, directory *newAPIGroupDirectory) (UpstreamCost, error) {
+	keys := channelUpstreamKeys(channel)
+	account, err := openNewAPIBillingAccess(ctx, channel, billing, keys)
 	if err != nil {
 		return UpstreamCost{}, err
 	}
@@ -359,16 +389,17 @@ func newAPICost(ctx context.Context, channel *model.Channel, billing model.Chann
 		return UpstreamCost{}, err
 	}
 	cost := UpstreamCost{}
+	get := account.reader(ctx)
 	for _, name := range account.tokenNames {
-		today, err := newAPIUsedQuota(account.get, name, ranges.TodayStart, ranges.Now)
+		today, err := newAPIUsedQuota(get, name, ranges.TodayStart, ranges.Now)
 		if err != nil {
 			return UpstreamCost{}, err
 		}
-		yesterday, err := newAPIUsedQuota(account.get, name, ranges.YesterdayStart, ranges.TodayStart-1)
+		yesterday, err := newAPIUsedQuota(get, name, ranges.YesterdayStart, ranges.TodayStart-1)
 		if err != nil {
 			return UpstreamCost{}, err
 		}
-		week, err := newAPIUsedQuota(account.get, name, ranges.WeekStart, ranges.Now)
+		week, err := newAPIUsedQuota(get, name, ranges.WeekStart, ranges.Now)
 		if err != nil {
 			return UpstreamCost{}, err
 		}
@@ -376,18 +407,47 @@ func newAPICost(ctx context.Context, channel *model.Channel, billing model.Chann
 		cost.Yesterday += yesterday / quotaPerUnit
 		cost.Week += week / quotaPerUnit
 	}
-	balance, err := newAPIQuota(account.get, "/api/user/self")
-	if err != nil {
+	var profile struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Quota *float64        `json:"quota"`
+			ID    json.RawMessage `json:"id"`
+			Group json.RawMessage `json:"group"`
+		} `json:"data"`
+	}
+	if err := get("/api/user/self", &profile); err != nil {
 		return UpstreamCost{}, err
 	}
-	balance /= quotaPerUnit
-	cost.Balance = &balance
+	if !profile.Success || profile.Data.Quota == nil {
+		return UpstreamCost{}, errUpstreamAccountRead
+	}
+	cost.Balance = new(*profile.Data.Quota / quotaPerUnit)
+	var userID int
+	if len(profile.Data.ID) > 0 && (common.Unmarshal(profile.Data.ID, &userID) != nil || userID != account.userID) {
+		return cost, nil
+	}
+	if len(keys) == 1 && canReadChannelGroup(channel) {
+		rateCtx, cancel := context.WithTimeout(ctx, groupLookupTimeout)
+		defer cancel()
+		lookup := billingGroupLookup{get: account.reader(rateCtx), userGroup: profile.Data.Group}
+		if billing.PasswordLogin() {
+			cost.GroupRate = lookup.newAPIRate(account.keyGroup)
+		} else {
+			// Listing keys is optional for an access token. Only match the
+			// directory after the account bill has succeeded.
+			cost.GroupRate = directory.rate(lookup, account.userID, account.tokenNames[0], keys[0])
+		}
+	}
 	return cost, nil
 }
 
 // QueryChannelUpstreamCost reads what the channel's upstream charged in the
 // ranges.
 func QueryChannelUpstreamCost(ctx context.Context, channel *model.Channel, billing model.ChannelUpstreamBilling, ranges UpstreamCostRanges) (UpstreamCost, error) {
+	return queryChannelUpstreamCost(ctx, channel, billing, ranges, &newAPIGroupDirectory{})
+}
+
+func queryChannelUpstreamCost(ctx context.Context, channel *model.Channel, billing model.ChannelUpstreamBilling, ranges UpstreamCostRanges, directory *newAPIGroupDirectory) (UpstreamCost, error) {
 	if channel.GetBaseURL() == "" {
 		return UpstreamCost{}, ErrUpstreamNoBaseURL
 	}
@@ -397,7 +457,7 @@ func QueryChannelUpstreamCost(ctx context.Context, channel *model.Channel, billi
 	case model.UpstreamBillingSub2APIPassword:
 		return sub2APIAccountCost(ctx, channel, billing, ranges)
 	case model.UpstreamBillingNewAPI, model.UpstreamBillingNewAPIPassword:
-		return newAPICost(ctx, channel, billing, ranges)
+		return newAPICost(ctx, channel, billing, ranges, directory)
 	}
 	return UpstreamCost{}, errors.New("unknown upstream billing kind")
 }
@@ -419,12 +479,12 @@ func CheckChannelUpstreamBilling(ctx context.Context, channel *model.Channel, bi
 			return err
 		}
 		billing.UpstreamUserId = account.userID
-		ids, err := account.sub2APIKeyIDs(ctx, keys)
+		matched, err := account.sub2APIAccountKeys(ctx, keys)
 		if err != nil {
 			return err
 		}
 		now := common.GetTimestamp()
-		_, err = account.sub2APIActualCost(ctx, ids[0], time.UTC, now, now)
+		_, err = account.sub2APIActualCost(ctx, matched[0].ID, time.UTC, now, now)
 		return err
 	case model.UpstreamBillingSub2API:
 		_, _, err := sub2apiWindowCost(ctx, channel, keys[0], 1, "UTC")
@@ -438,7 +498,7 @@ func CheckChannelUpstreamBilling(ctx context.Context, channel *model.Channel, bi
 	}
 	billing.UpstreamUserId = account.userID
 	now := common.GetTimestamp()
-	_, err = newAPIUsedQuota(account.get, account.tokenNames[0], now-60, now)
+	_, err = newAPIUsedQuota(account.reader(ctx), account.tokenNames[0], now-60, now)
 	return err
 }
 
@@ -448,6 +508,7 @@ func CheckChannelUpstreamBilling(ctx context.Context, channel *model.Channel, bi
 func QueryChannelUpstreamCosts(ctx context.Context, channels []*model.Channel, billings map[int]model.ChannelUpstreamBilling, ranges UpstreamCostRanges, refresh bool) map[int]UpstreamCostResult {
 	results := make(map[int]UpstreamCostResult, len(channels))
 	var resultsMu sync.Mutex
+	directories := map[string]*newAPIGroupDirectory{}
 	slots := make(chan struct{}, upstreamCostConcurrency)
 	var wg sync.WaitGroup
 	for _, channel := range channels {
@@ -467,10 +528,21 @@ func QueryChannelUpstreamCosts(ctx context.Context, channels []*model.Channel, b
 				continue
 			}
 		}
+		var directory *newAPIGroupDirectory
+		if billing.Kind == model.UpstreamBillingNewAPI {
+			// The panel may host several accounts, each with different read grants.
+			scope, _ := common.Marshal([]string{model.UpstreamAddress(channel.GetBaseURL()), channel.GetSetting().Proxy, strconv.Itoa(billing.UpstreamUserId), billing.AccessToken})
+			identity := common.GenerateHMAC(string(scope))
+			directory = directories[identity]
+			if directory == nil {
+				directory = &newAPIGroupDirectory{}
+				directories[identity] = directory
+			}
+		}
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			cost, err := QueryChannelUpstreamCost(ctx, channel, billing, ranges)
+			cost, err := queryChannelUpstreamCost(ctx, channel, billing, ranges, directory)
 			result := UpstreamCostResult{Cost: cost, Err: err, FetchedAt: common.GetTimestamp()}
 			ttl := upstreamCostCacheTTL
 			if err != nil {

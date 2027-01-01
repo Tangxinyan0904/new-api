@@ -12,6 +12,8 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/shopspring/decimal"
 )
 
 type upstreamChargeShare struct {
@@ -160,6 +162,14 @@ func (catalog costCatalog) collectUpstream(ctx context.Context, ranges service.U
 					a.Error = item.Error
 				}
 				continue
+			}
+			if group := p.Cost.GroupRate; group != nil && len(portions) == 1 && p.Rate > 0 && p.Rate <= maxUpstreamUsdRate {
+				// The bill already includes the group price. Convert it only for
+				// the expected margin, never multiply actual expenses by it again.
+				expected := decimal.NewFromFloat(group.Ratio).Mul(decimal.NewFromFloat(p.Rate)).InexactFloat64()
+				if operation_setting.IsValidChannelCostRatio(expected) {
+					item.GroupRate = &channelCostGroupRate{Name: group.Name, Ratio: group.Ratio, UsdRate: p.Rate, CostRatio: expected}
+				}
 			}
 			part := upstreamChargeShare{AccountRef: p.AccountID, UsdRate: p.Rate}
 			for _, v := range []struct {

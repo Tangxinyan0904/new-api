@@ -23,7 +23,7 @@ func TestSharedUpstreamAccountAllocatesOnlyVerifiedKeys(t *testing.T) {
 	const unowned = "same-fixture-C-tail"
 	for _, provider := range []string{model.UpstreamBillingNewAPI, model.UpstreamBillingSub2API} {
 		t.Run(provider, func(t *testing.T) {
-			var logins, stats, reveals, lists atomic.Int32
+			var logins, stats, reveals, lists, groupReads atomic.Int32
 			var rateLimited atomic.Bool
 			var collision atomic.Bool
 			p := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,9 +59,22 @@ func TestSharedUpstreamAccountAllocatesOnlyVerifiedKeys(t *testing.T) {
 					if provider == model.UpstreamBillingNewAPI {
 						for i := range items {
 							items[i].Key = model.MaskTokenKey(items[i].Key)
+							items[i].Group = []byte(`"Pro"`)
 						}
+					} else {
+						items[0].GroupID = []byte("17")
+						items[1].GroupID = []byte("18")
 					}
 					answer = map[string]any{"success": true, "code": 0, "data": map[string]any{"page": 1, "pages": 1, "total": 2, "items": items}}
+				case "/api/user/self/groups":
+					groupReads.Add(1)
+					assert.Equal(t, "Bearer test-bearer", r.Header.Get("Authorization"))
+					answer = map[string]any{"success": true, "data": map[string]any{"Pro": map[string]float64{"ratio": .3, "original_ratio": 1}}}
+				case "/api/v1/groups/rates":
+					groupReads.Add(1)
+					answer = map[string]any{"code": 0, "data": map[string]float64{"18": .7}}
+				case "/api/v1/groups/available":
+					answer = map[string]any{"code": 0, "data": []map[string]any{{"id": 17, "name": "Pro", "rate_multiplier": .3}}}
 				case "/api/token/batch/keys":
 					reveals.Add(1)
 					if rateLimited.Load() {
@@ -129,11 +142,16 @@ func TestSharedUpstreamAccountAllocatesOnlyVerifiedKeys(t *testing.T) {
 			assert.Equal(t, 10., forecasts[0].Balance)
 			assert.Equal(t, "Test", forecasts[0].AccountName)
 			assert.Equal(t, 2., results[7].Cost.Today)
+			require.Len(t, results[7].Shares, 1)
+			assert.Equal(t, &UpstreamGroupRate{Name: "Pro", Ratio: .3}, results[7].Shares[0].Cost.GroupRate)
+			assert.Nil(t, results[9].Shares[0].Cost.GroupRate, "do not pick a single key for a multi-key channel")
+			assert.EqualValues(t, 1, groupReads.Load(), "only the collector requests the account's group prices")
 			assert.Equal(t, 11., results[9].Cost.Today)
 			assert.Equal(t, float64(26)/1.5, forecasts[0].DailySpend)
 			assert.EqualValues(t, 6, stats.Load())
 			assert.EqualValues(t, 1, logins.Load())
 			read(false)
+			assert.EqualValues(t, 1, groupReads.Load(), "cached reports include the group rate")
 			assert.EqualValues(t, 6, stats.Load())
 			if provider == model.UpstreamBillingNewAPI {
 				before := lists.Load()

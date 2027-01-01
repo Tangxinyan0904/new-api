@@ -193,6 +193,12 @@ function CalculationRules({
           ),
         ],
         [
+          t('Expected cost ratio'),
+          t(
+            'Expected cost uses the current upstream group rate converted at the account’s dollar rate. A manual ratio takes priority. The actual bill stays unchanged.'
+          ),
+        ],
+        [
           t('Allocated cost'),
           t(
             'Charges are matched by key and converted at each account’s rate. The channel total is split by original usage across groups, or equally if there is no usage.'

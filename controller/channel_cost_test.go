@@ -19,8 +19,10 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -263,6 +265,11 @@ func upstreamCostTestChannel(t *testing.T, db *gorm.DB, baseURL, key string) {
 }
 
 type upstreamCostTestItem struct {
+	GroupRate *struct {
+		Name      string  `json:"name"`
+		Ratio     float64 `json:"ratio"`
+		CostRatio float64 `json:"cost_ratio"`
+	} `json:"group_rate"`
 	Error *common.Message `json:"error"`
 	Today struct {
 		Usd   float64 `json:"usd"`
@@ -676,7 +683,7 @@ func TestUpstreamBillingPasswordLogin(t *testing.T) {
 					write(`{"success":true,"data":{"page":2,"total":2,"items":[{"id":32,"name":"cost key","key":"more**********keys"}]}}`)
 				}
 			default:
-				write(`{"success":true,"data":{"page":1,"total":1,"items":[{"id":31,"name":"cost key","key":"test**********1234"}]}}`)
+				write(`{"success":true,"data":{"page":1,"total":1,"items":[{"id":31,"name":"cost key","group":"paid","key":"test**********1234"}]}}`)
 			}
 		case "/api/user/self", "/api/log/self/stat":
 			if legacy.Load() {
@@ -693,9 +700,15 @@ func TestUpstreamBillingPasswordLogin(t *testing.T) {
 				assert.Equal(t, "cost key", r.URL.Query().Get("token_name"))
 			}
 			write(`{"success":true,"data":{"quota":1500}}`)
+		case "/api/user/self/groups":
+			assert.Equal(t, "42", r.Header.Get("New-Api-User"))
+			write(`{"success":true,"data":{"paid":{"ratio":0.32,"original_ratio":1},"auto":{"ratio":"auto"}}}`)
 		case "/api/v1/keys":
 			assert.Equal(t, "Bearer fixture-sub-jwt", r.Header.Get("Authorization"))
-			write(`{"code":0,"data":{"items":[{"id":8,"key":"another-key"},{"id":9,"key":"sk-test-fixture-value-1234"}],"pages":1}}`)
+			write(`{"code":0,"data":{"items":[{"id":8,"key":"another-key","group_id":2},{"id":9,"key":"sk-test-fixture-value-1234","group_id":3,"group":{"id":3,"name":"paid","rate_multiplier":0.9}}],"pages":1}}`)
+		case "/api/v1/groups/rates":
+			assert.Equal(t, "Bearer fixture-sub-jwt", r.Header.Get("Authorization"))
+			write(`{"code":0,"data":{"2":0.1,"3":0.32}}`)
 		case "/api/v1/usage/stats":
 			assert.Equal(t, "Bearer fixture-sub-jwt", r.Header.Get("Authorization"))
 			assert.Equal(t, "9", r.URL.Query().Get("api_key_id"))
@@ -764,6 +777,14 @@ func TestUpstreamBillingPasswordLogin(t *testing.T) {
 		item := getUpstreamCosts(t, midnight.Unix())
 		require.Nil(t, item.Error)
 		assert.Equal(t, tc.want, item.Today.Usd)
+		if tc.legacy {
+			assert.Nil(t, item.GroupRate, "legacy data with no group keeps the bill")
+		} else {
+			require.NotNil(t, item.GroupRate)
+			assert.Equal(t, "paid", item.GroupRate.Name)
+			assert.Equal(t, 0.32, item.GroupRate.Ratio)
+			assert.Equal(t, 0.32, item.GroupRate.CostRatio)
+		}
 		assert.Equal(t, before+1, logins.Load(), "one authenticated session for consecutive reads")
 		if tc.kind == "newapi" && !tc.legacy {
 			for _, mask := range []int32{1, 2} {
@@ -936,7 +957,8 @@ func TestSharedBillingAccountManagement(t *testing.T) {
 
 // COST_MATRIX_DSN and COST_MATRIX_LOG_DSN, when set, name disposable
 // databases. By default use independent local SQLite files.
-func TestChannelCostCollectionMatrix(t *testing.T) {
+func setupCostSnapshotDatabases(t *testing.T) {
+	t.Helper()
 	dir := t.TempDir()
 	oldDB, oldLog := model.DB, model.LOG_DB
 	mainType, logType := common.MainDatabaseType(), common.LogDatabaseType()
@@ -965,9 +987,31 @@ func TestChannelCostCollectionMatrix(t *testing.T) {
 	require.NoError(t, model.InitLogDB())
 	require.NotSame(t, model.DB, model.LOG_DB)
 	t.Logf("cost data %s; usage logs %s", common.MainDatabaseType(), common.LogDatabaseType())
-	var calls atomic.Int32
-	var fail atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var version string
+	queryVersion := "SELECT version()"
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		queryVersion = "SELECT sqlite_version()"
+	}
+	require.NoError(t, model.DB.Raw(queryVersion).Scan(&version).Error)
+	t.Logf("billing storage %s", version)
+}
+
+func TestChannelCostCollectionMatrix(t *testing.T) {
+	setupCostSnapshotDatabases(t)
+	var calls, rateReads atomic.Int32
+	var fail, noRate atomic.Bool
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/sub2api/billing" {
+			rateReads.Add(1)
+			assert.Equal(t, "group", r.URL.Query().Get("include"))
+			assert.Equal(t, "Bearer sk-fixture-local", r.Header.Get("Authorization"))
+			if noRate.Load() {
+				http.Error(w, "no rates", http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"object":"sub2api.key_billing","schema_version":1,"billing_scope":"token","group_name":"Pro","group_rate_multiplier":0.6,"user_rate_multiplier":0.2,"resolved_rate_multiplier":0.2,"peak_rate_enabled":true,"effective_rate_multiplier":0.4}`))
+			return
+		}
 		calls.Add(1)
 		if fail.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -981,6 +1025,7 @@ func TestChannelCostCollectionMatrix(t *testing.T) {
 		_, _ = w.Write([]byte(`{"mode":"unrestricted","remaining":0.2,"daily_usage":[{"actual_cost":1}]}`))
 	}))
 	defer server.Close()
+	trustCostTestPanel(t, server)
 	upstreamCostTestChannel(t, model.DB, server.URL, "sk-fixture-local")
 	require.NoError(t, model.DB.Create(&model.ChannelUpstreamBilling{ChannelId: 7, Kind: model.UpstreamBillingSub2API, UsdRate: .5}).Error)
 	now := common.GetTimestamp()
@@ -1020,11 +1065,13 @@ func TestChannelCostCollectionMatrix(t *testing.T) {
 		res := callChannelCost(t, endpoint, http.MethodGet, query, nil, "")
 		require.True(t, res.Success, res.MessageKey)
 		assert.Contains(t, string(res.Data), `"balance":0.2`)
+		assert.Contains(t, string(res.Data), `"group_rate":{"name":"Pro","ratio":0.2,"usd_rate":0.5,"cost_ratio":0.1}`)
 		assert.NotContains(t, string(res.Data), "sk-fixture-local")
 	}
 	count := callChannelCost(t, GetChannelUpstreamCosts, http.MethodGet, "/?summary=true", nil, "")
 	assert.JSONEq(t, `{"low_count":1}`, string(count.Data))
 	assert.EqualValues(t, 3, calls.Load(), "browser reads must not contact any upstream")
+	assert.EqualValues(t, 1, rateReads.Load(), "one billing rate lookup per collection, never per time range or browser read")
 	fail.Store(true)
 	counts, err := collectChannelCosts(t.Context())
 	require.NoError(t, err)
@@ -1049,12 +1096,14 @@ func TestChannelCostCollectionMatrix(t *testing.T) {
 	assert.Empty(t, old.Payload, "keep numeric history only")
 	assert.Equal(t, first.TodayCost, old.TodayCost)
 	fail.Store(false)
+	noRate.Store(true)
 	_, err = collectChannelCosts(t.Context())
 	require.NoError(t, err)
 	recovered, err := model.LatestChannelCostSnapshot(t.Context(), false)
 	require.NoError(t, err)
 	assert.False(t, recovered.Estimated)
 	assert.Equal(t, 250000., recovered.TodayCost)
+	assert.NotContains(t, string(recovered.Payload), `"group_rate"`, "an unsupported optional endpoint must not invalidate a verified charge or retain a stale rate")
 	require.NoError(t, model.PublishChannelCostSnapshot(t.Context(), &model.ChannelCostSnapshot{StartedAt: now - 100, Payload: []byte("old")}))
 	head, err := model.LatestChannelCostSnapshot(t.Context(), false)
 	require.NoError(t, err)
@@ -1087,4 +1136,80 @@ func TestChannelCostTrendsKeepUnknownHoursAndUseSameTimeComparisons(t *testing.T
 	require.Len(t, series["week"], 7)
 	assert.Equal(t, new(44.), series["week"][5].Cost)
 	assert.Equal(t, new(200.), series["week"][6].CumulativeCost)
+}
+
+func trustCostTestPanel(t *testing.T, server *httptest.Server) {
+	t.Helper()
+	client, err := service.GetHttpClientWithProxy("")
+	require.NoError(t, err)
+	original := client.Transport
+	client.Transport = server.Client().Transport
+	t.Cleanup(func() { client.Transport = original })
+}
+
+// The two channel keys belong to one account. Its negotiated price must win
+// over the public group ratio and neither key may be sent to an account URL.
+func TestChannelUpstreamGroupRateNewAPI(t *testing.T) {
+	setupCostSnapshotDatabases(t)
+	groups, special, usable := ratio_setting.GroupRatio2JSONString(), ratio_setting.GroupGroupRatio2JSONString(), setting.UserUsableGroups2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(groups))
+		require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(special))
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(usable))
+	})
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"vip":0.8,"Pro":1.5}`))
+	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"vip":{"Pro":0.5}}`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"vip":"VIP","Pro":"Pro"}`))
+
+	user := model.User{Id: 57, Username: "panel", Status: common.UserStatusEnabled, Role: common.RoleCommonUser, Group: "vip", Quota: 2000000, AffCode: "panel"}
+	require.NoError(t, model.DB.Create(&user).Error)
+	pat, _ := createScopedAccessToken(t, user.Id, 0, "profile:read", "usage:read", "api_key:read")
+	var keyLists, groupLists atomic.Int32
+	api := gin.New()
+	api.GET("/api/usage/token/", middleware.TokenAuthReadOnly(), GetTokenUsage)
+	api.GET("/api/user/self", middleware.UserAuth(), GetSelf)
+	api.GET("/api/token/", middleware.UserAuth(), func(c *gin.Context) { keyLists.Add(1); GetAllTokens(c) })
+	api.GET("/api/user/self/groups", middleware.UserAuth(), func(c *gin.Context) { groupLists.Add(1); GetUserGroups(c) })
+	api.GET("/api/log/self/stat", middleware.UserAuth(), GetLogsSelfStat)
+	api.GET("/api/status", GetStatus)
+	server := httptest.NewTLSServer(api)
+	defer server.Close()
+	trustCostTestPanel(t, server)
+	now := common.GetTimestamp()
+	for i, group := range []string{"Pro", "", "auto"} {
+		key := model.Token{UserId: user.Id, Name: "key" + strconv.Itoa(i), Key: "fixturekeyforchannel0000" + strconv.Itoa(i), Group: group, Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}
+		require.NoError(t, model.DB.Create(&key).Error)
+		require.NoError(t, model.DB.Create(&model.Channel{Id: 80 + i, Name: key.Name, BaseURL: &server.URL, Type: 1, Group: "default", Key: "sk-" + key.Key, Status: 1}).Error)
+		require.NoError(t, model.DB.Create(&model.ChannelUpstreamBilling{ChannelId: 80 + i, Kind: "newapi", BaseURL: server.URL, UpstreamUserId: user.Id, UsdRate: 0.2, AccessToken: pat}).Error)
+		require.NoError(t, model.LOG_DB.Create(&model.Log{UserId: user.Id, TokenId: key.Id, TokenName: key.Name, Type: model.LogTypeConsume, CreatedAt: now - 30, Quota: 500000}).Error)
+	}
+	read := func() []channelUpstreamCostItem {
+		publishUpstreamFixture(t, now-3600)
+		resp := callChannelCost(t, GetChannelUpstreamCosts, http.MethodGet, "/", nil, "")
+		require.True(t, resp.Success)
+		assert.NotContains(t, string(resp.Data), pat)
+		assert.NotContains(t, string(resp.Data), "fixturekey")
+		var report channelCostReport
+		require.NoError(t, common.Unmarshal(resp.Data, &report))
+		require.Len(t, report.Channels, 3)
+		for _, item := range report.Channels {
+			require.Nil(t, item.Error)
+			assert.Equal(t, 100000., item.Today.Quota, "group metadata must not scale a verified charge")
+		}
+		return report.Channels
+	}
+	first := read()
+	assert.Equal(t, &channelCostGroupRate{Name: "Pro", Ratio: 0.5, UsdRate: 0.2, CostRatio: 0.1}, first[0].GroupRate)
+	assert.Equal(t, &channelCostGroupRate{Name: "vip", Ratio: 0.8, UsdRate: 0.2, CostRatio: 0.16}, first[1].GroupRate)
+	assert.Nil(t, first[2].GroupRate, "auto routing has no fixed price")
+	assert.EqualValues(t, 1, keyLists.Load())
+	assert.EqualValues(t, 1, groupLists.Load())
+	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"vip":{"Pro":0}}`))
+	next := read()
+	assert.Equal(t, &channelCostGroupRate{Name: "Pro", Ratio: 0, UsdRate: 0.2, CostRatio: 0}, next[0].GroupRate, "refresh changed group prices, including free groups")
+	limited, _ := createScopedAccessToken(t, user.Id, 0, "profile:read", "usage:read")
+	require.NoError(t, model.DB.Model(&model.ChannelUpstreamBilling{}).Where("channel_id = ?", 80).Update("access_token", limited).Error)
+	limitedReport := read()
+	assert.Nil(t, limitedReport[0].GroupRate, "a token lacking key read permission must not borrow a different token's cached data")
+	require.NotNil(t, limitedReport[1].GroupRate)
 }

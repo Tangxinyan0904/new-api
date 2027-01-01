@@ -341,6 +341,7 @@ func (s *upstreamBillingSession) newAPILoginPayload(ctx context.Context, login u
 }
 
 type newAPIAccountKey struct {
+	upstreamKeyGroup
 	ID     int    `json:"id"`
 	UserID int    `json:"user_id"`
 	Name   string `json:"name"`
@@ -362,38 +363,25 @@ func matchesNewAPIKey(channelKey, listedKey string) bool {
 // The stats endpoint only filters by name. Verify the channel's key against
 // the authenticated user's key list and require an unambiguous name there,
 // otherwise an identically named key can silently charge the wrong account.
-func (s *upstreamBillingSession) newAPIAccountKeyNames(ctx context.Context, channel *model.Channel, keys []string) ([]string, error) {
-	wanted := make(map[string]string, len(keys))
-	for _, key := range keys {
-		name, err := newAPITokenName(ctx, channel, key)
-		if err != nil || name == "" {
-			return nil, errUpstreamAccountRead
-		}
-		if _, exists := wanted[name]; exists {
-			return nil, errUpstreamAccountRead
-		}
-		wanted[name] = key
-	}
-	listed, err := s.newAPIAccountKeys(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var names []string
+func matchNewAPIAccountKeys(listed []newAPIAccountKey, userID int, wanted map[string]string) ([]newAPIAccountKey, error) {
+	var matched []newAPIAccountKey
+	seen := make(map[string]bool, len(wanted))
 	for _, item := range listed {
 		if key, ok := wanted[item.Name]; ok {
-			if (item.UserID != 0 && item.UserID != s.userID) || !matchesNewAPIKey(key, item.Key) || slices.Contains(names, item.Name) {
+			if (item.UserID != 0 && item.UserID != userID) || !matchesNewAPIKey(key, item.Key) || seen[item.Name] {
 				return nil, errUpstreamAccountRead
 			}
-			names = append(names, item.Name)
+			matched = append(matched, item)
+			seen[item.Name] = true
 		}
 	}
-	if len(names) != len(wanted) {
+	if len(matched) != len(wanted) {
 		return nil, errUpstreamAccountRead
 	}
-	return names, nil
+	return matched, nil
 }
 
-func (s *upstreamBillingSession) newAPIAccountKeys(ctx context.Context) ([]newAPIAccountKey, error) {
+func listNewAPIAccountKeys(get func(string, any) error) ([]newAPIAccountKey, error) {
 	var listed []newAPIAccountKey
 	seenIDs := map[int]bool{}
 	// Old array responses start at page zero; modern page info normalizes
@@ -405,7 +393,7 @@ func (s *upstreamBillingSession) newAPIAccountKeys(ctx context.Context) ([]newAP
 			Success bool            `json:"success"`
 			Data    json.RawMessage `json:"data"`
 		}
-		if err := s.read(ctx, path, &envelope); err != nil || !envelope.Success {
+		if err := get(path, &envelope); err != nil || !envelope.Success {
 			return nil, errUpstreamAccountRead
 		}
 		var items []newAPIAccountKey
@@ -454,17 +442,15 @@ func (s *upstreamBillingSession) newAPIAccountKeys(ctx context.Context) ([]newAP
 
 // Resolve exact channel keys owned by the logged-in account. Never substitute
 // account-wide usage or send the actual relay key in an upstream URL.
-func (s *upstreamBillingSession) sub2APIKeyIDs(ctx context.Context, keys []string) ([]int, error) {
-	ids := make([]int, 0, len(keys))
+func (s *upstreamBillingSession) sub2APIAccountKeys(ctx context.Context, keys []string) ([]newAPIAccountKey, error) {
+	matched := make([]newAPIAccountKey, 0, len(keys))
+	seen := make(map[int]bool, len(keys))
 	for page := 1; page <= 100; page++ {
 		var result struct {
 			Code *int `json:"code"`
 			Data struct {
-				Items []struct {
-					ID  int    `json:"id"`
-					Key string `json:"key"`
-				} `json:"items"`
-				Pages int `json:"pages"`
+				Items []newAPIAccountKey `json:"items"`
+				Pages int                `json:"pages"`
 			} `json:"data"`
 		}
 		if err := s.read(ctx, fmt.Sprintf("/api/v1/keys?page=%d&page_size=100", page), &result); err != nil {
@@ -474,12 +460,13 @@ func (s *upstreamBillingSession) sub2APIKeyIDs(ctx context.Context, keys []strin
 			return nil, errUpstreamAccountRead
 		}
 		for _, item := range result.Data.Items {
-			if item.ID > 0 && slices.Contains(keys, item.Key) && !slices.Contains(ids, item.ID) {
-				ids = append(ids, item.ID)
+			if item.ID > 0 && slices.Contains(keys, item.Key) && !seen[item.ID] {
+				seen[item.ID] = true
+				matched = append(matched, item)
 			}
 		}
-		if len(ids) == len(keys) {
-			return ids, nil
+		if len(matched) == len(keys) {
+			return matched, nil
 		}
 		if page >= result.Data.Pages || len(result.Data.Items) == 0 {
 			break
@@ -497,7 +484,7 @@ func sub2APIAccountCost(ctx context.Context, channel *model.Channel, b model.Cha
 	if len(keys) == 0 {
 		return UpstreamCost{}, ErrUpstreamNoKey
 	}
-	ids, err := s.sub2APIKeyIDs(ctx, keys)
+	matched, err := s.sub2APIAccountKeys(ctx, keys)
 	if err != nil {
 		return UpstreamCost{}, err
 	}
@@ -520,19 +507,25 @@ func sub2APIAccountCost(ctx context.Context, channel *model.Channel, b model.Cha
 		return UpstreamCost{}, errUpstreamAccountRead
 	}
 	cost := UpstreamCost{Balance: me.Data.Balance}
-	for _, id := range ids {
+	for _, key := range matched {
 		for _, window := range []struct {
 			start, end int64
 			amount     *float64
 		}{
 			{r.TodayStart, r.Now, &cost.Today}, {r.YesterdayStart, r.TodayStart - 1, &cost.Yesterday}, {r.WeekStart, r.Now, &cost.Week},
 		} {
-			usd, err := s.sub2APIActualCost(ctx, id, loc, window.start, window.end)
+			usd, err := s.sub2APIActualCost(ctx, key.ID, loc, window.start, window.end)
 			if err != nil {
 				return UpstreamCost{}, err
 			}
 			*window.amount += usd
 		}
+	}
+	if len(matched) == 1 && (matched[0].UserID == 0 || matched[0].UserID == s.userID) {
+		rateCtx, cancel := context.WithTimeout(ctx, groupLookupTimeout)
+		defer cancel()
+		lookup := billingGroupLookup{get: func(path string, out any) error { return s.read(rateCtx, path, out) }}
+		cost.GroupRate = lookup.sub2APIRate(matched[0].upstreamKeyGroup)
 	}
 	return cost, nil
 }

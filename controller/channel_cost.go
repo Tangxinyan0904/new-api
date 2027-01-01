@@ -380,9 +380,17 @@ type channelUpstreamCostAmount struct {
 	Quota float64 `json:"quota"`
 }
 
+type channelCostGroupRate struct {
+	Name      string  `json:"name,omitempty"`
+	Ratio     float64 `json:"ratio"`
+	UsdRate   float64 `json:"usd_rate"`
+	CostRatio float64 `json:"cost_ratio"`
+}
+
 type channelUpstreamCostItem struct {
-	ChannelId int    `json:"channel_id"`
-	Kind      string `json:"kind"`
+	GroupRate *channelCostGroupRate `json:"group_rate,omitempty"`
+	ChannelId int                   `json:"channel_id"`
+	Kind      string                `json:"kind"`
 	// Error says why the upstream could not be read; the amounts are then zero.
 	Error     *common.Message           `json:"error"`
 	FetchedAt int64                     `json:"fetched_at"`
