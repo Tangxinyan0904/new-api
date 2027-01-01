@@ -16,67 +16,140 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CalendarDays, CalendarRange, Sun } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
-
-import { StatCard } from '@/features/dashboard/components/ui/stat-card'
-import { formatQuota } from '@/lib/format'
 
 import {
-  CHANNEL_COST_RANGES,
-  sumGroupCostFigures,
-  type UpstreamCostShares,
-} from '../lib/channel-cost-math'
-import type { ChannelCostGroup, ChannelCostRange } from '../types'
+  ArrowDownRight,
+  ArrowUpRight,
+  ChartPie,
+  Coins,
+  TrendingUp,
+  WalletCards,
+} from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 
-const RANGE_CONFIG = {
-  today: { labelKey: 'Today', icon: Sun, tone: 'accent-1' },
-  yesterday: { labelKey: 'Yesterday', icon: CalendarDays, tone: 'accent-2' },
-  week: { labelKey: 'Last 7 days', icon: CalendarRange, tone: 'accent-3' },
-} as const satisfies Record<ChannelCostRange, object>
+import { StatusBadge } from '@/components/status-badge'
+import { Card } from '@/components/ui/card'
 
-interface ChannelCostSummaryProps {
-  groups: ChannelCostGroup[]
-  shares: UpstreamCostShares
-  loading: boolean
-}
+import { useCostFormat } from '../hooks/use-cost-format'
+import { profitMargin, type CostReport } from '../lib/cost-report'
+import type { CostComparison } from '../types'
 
-export function ChannelCostSummary(props: ChannelCostSummaryProps) {
+export function ChannelCostSummary({
+  report,
+  previous,
+}: {
+  report: CostReport
+  previous?: CostComparison
+}) {
   const { t } = useTranslation()
+  const { money, pct, number } = useCostFormat()
+  const previousProfit = previous ? previous.used - previous.cost : null
+  const comparison = {
+    today: t('Yesterday to this time'),
+    yesterday: t('Day before yesterday'),
+    week: t('Previous 7 days to this time'),
+  }[report.range]
+  const metrics = [
+    {
+      key: 'used',
+      title: t('Site usage'),
+      before: previous?.used,
+      icon: Coins,
+    },
+    {
+      key: 'cost',
+      title: t('Upstream cost'),
+      before: previous?.cost,
+      icon: WalletCards,
+    },
+    {
+      key: 'profit',
+      title: t('Profit'),
+      before: previousProfit,
+      icon: TrendingUp,
+    },
+    {
+      key: 'margin',
+      title: t('Profit margin'),
+      before:
+        previous && previousProfit !== null
+          ? profitMargin(previous.used, previousProfit)
+          : null,
+      icon: ChartPie,
+    },
+  ] as const
 
   return (
-    <section
-      aria-label={t('Cost summary')}
-      className='bg-card grid grid-cols-1 gap-2 rounded-2xl border p-3 shadow-xs sm:grid-cols-3 sm:gap-3 sm:p-5'
-    >
-      {CHANNEL_COST_RANGES.map((range) => {
-        const config = RANGE_CONFIG[range]
-        const total = sumGroupCostFigures(props.groups, range, props.shares)
+    <Card className='cost-metrics'>
+      {metrics.map(({ key, title, before, icon: Icon }) => {
+        const value = report.total[key]
+        const format = key === 'margin' ? pct : money
+        let change: number | null = null
+        if (value !== null && before != null) {
+          if (key === 'margin') change = value - before
+          else if (before > 0) change = (100 * (value - before)) / before
+        }
+        const delta = change === null ? null : Math.round(change * 10) / 10
+        let tone: 'info' | 'danger' | 'success' = 'info'
+        if (key !== 'cost' && delta) tone = delta < 0 ? 'danger' : 'success'
         return (
-          <div
-            key={range}
-            className='bg-background/60 rounded-xl border p-3'
-            data-testid={`cost-summary-${range}`}
-          >
-            <StatCard
-              title={t(config.labelKey)}
-              value={formatQuota(total.used)}
-              description={t('Usage amount')}
-              icon={config.icon}
-              tone={config.tone}
-              loading={props.loading}
-              details={[
-                { label: t('Upstream cost'), value: formatQuota(total.cost) },
-                {
-                  label: t('Profit'),
-                  value: formatQuota(total.profit),
-                  tone: total.profit < 0 ? 'destructive' : 'success',
-                },
-              ]}
-            />
-          </div>
+          <section key={key} aria-label={title}>
+            <div className='flex flex-wrap items-center gap-2'>
+              <span className='cost-symbol'>
+                <Icon aria-hidden='true' size={15} />
+              </span>
+              <h3>{title}</h3>
+              {key === 'cost' && report.estimated && (
+                <StatusBadge
+                  copyable={false}
+                  label={t('Includes estimates')}
+                  variant='neutral'
+                />
+              )}
+            </div>
+            <div className='cost-amount'>
+              <strong
+                className={value !== null && value < 0 ? 'cost-loss' : ''}
+              >
+                {format(value)}
+              </strong>
+              {delta !== null && (
+                <StatusBadge
+                  variant={tone}
+                  copyable={false}
+                  className='cost-delta'
+                >
+                  {delta !== 0 &&
+                    (delta > 0 ? (
+                      <ArrowUpRight aria-label={t('Increase')} size={13} />
+                    ) : (
+                      <ArrowDownRight aria-label={t('Decrease')} size={13} />
+                    ))}
+                  {key === 'margin'
+                    ? t('{{value}} pp', { value: number(Math.abs(delta)) })
+                    : pct(Math.abs(delta))}
+                </StatusBadge>
+              )}
+            </div>
+            <small>
+              {before == null ? (
+                t('No comparison yet')
+              ) : (
+                <>
+                  {' '}
+                  {comparison} <span>{format(before)}</span>
+                  {previous?.estimated && key !== 'used' && (
+                    <span className='cost-prior-estimate'>
+                      {' '}
+                      · {t('Estimated')}
+                    </span>
+                  )}
+                </>
+              )}
+            </small>
+          </section>
         )
       })}
-    </section>
+    </Card>
   )
 }

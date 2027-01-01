@@ -101,6 +101,7 @@ export function BillingAccountEditor(props: {
   }, [props.accounts, props.channels, account])
   return (
     <Dialog
+      contentClassName='cost-scope cost-editor'
       open
       onOpenChange={(open) => {
         if (!open && !saving) props.onBack()

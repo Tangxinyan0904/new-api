@@ -135,7 +135,7 @@ export function UpstreamBillingDialog(props: {
       description={t(
         "Read this channel's cost from what its upstream actually charged instead of the cost ratio."
       )}
-      contentClassName='sm:max-w-lg'
+      contentClassName='cost-scope cost-editor sm:max-w-lg'
       footer={
         <>
           <Button

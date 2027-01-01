@@ -16,8 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import dayjs from 'dayjs'
-
 import type {
   ChannelCostChannel,
   ChannelCostFigures,
@@ -34,23 +32,6 @@ export const CHANNEL_COST_RANGES: ChannelCostRange[] = [
 
 /** Matches setting/operation_setting MaxChannelCostRatio. */
 export const MAX_CHANNEL_COST_RATIO = 100
-
-export interface ChannelCostRangeStarts {
-  today_start: number
-  yesterday_start: number
-  /** The 7-day range starts six days before today, so it includes today. */
-  week_start: number
-}
-
-/** Range starts in Unix seconds at local midnight of the viewer's time zone. */
-export function getChannelCostRangeStarts(now: Date): ChannelCostRangeStarts {
-  const today = dayjs(now).startOf('day')
-  return {
-    today_start: today.unix(),
-    yesterday_start: today.subtract(1, 'day').unix(),
-    week_start: today.subtract(6, 'day').unix(),
-  }
-}
 
 /** A channel's upstream cost within one group, in quota units, per range. */
 export type UpstreamCostShare = Record<ChannelCostRange, number>
@@ -73,13 +54,20 @@ export function allocateUpstreamCosts(
   costs: ChannelUpstreamCost[]
 ): UpstreamCostShares {
   const shares: UpstreamCostShares = new Map()
+  const byChannel = new Map<
+    number,
+    { group: string; channel: ChannelCostChannel }[]
+  >()
+  for (const group of groups) {
+    for (const channel of group.channels) {
+      const entries = byChannel.get(channel.id) ?? []
+      entries.push({ group: group.name, channel })
+      byChannel.set(channel.id, entries)
+    }
+  }
   for (const cost of costs) {
     if (cost.error) continue
-    const members = groups.flatMap((group) =>
-      group.channels
-        .filter((channel) => channel.id === cost.channel_id)
-        .map((channel) => ({ group: group.name, channel }))
-    )
+    const members = byChannel.get(cost.channel_id) ?? []
     if (members.length === 0) continue
     for (const member of members) {
       shares.set(upstreamShareKey(member.group, cost.channel_id), {

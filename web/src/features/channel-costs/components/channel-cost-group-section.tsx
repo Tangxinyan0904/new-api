@@ -26,9 +26,9 @@ import {
 } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
-import { formatQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import { useCostFormat } from '../hooks/use-cost-format'
 import {
   CHANNEL_COST_RANGES,
   channelCostFigures,
@@ -38,6 +38,7 @@ import {
 } from '../lib/channel-cost-math'
 import type {
   ChannelCostChannel,
+  ChannelCostSettings,
   ChannelCostFigures,
   ChannelCostGroup,
   ChannelCostRange,
@@ -56,12 +57,12 @@ const RANGE_HEADER: Record<ChannelCostRange, string> = {
 interface ChannelCostGroupSectionProps {
   group: ChannelCostGroup
   canEdit: boolean
+  settings?: ChannelCostSettings
   onSaveRatio: (channelId: number, ratio: number | null) => Promise<boolean>
   /** Each channel's upstream cost within each group, in quota units. */
   shares: UpstreamCostShares
   /** What was read from the upstreams, by channel id. */
   upstreamCosts: Map<number, ChannelUpstreamCost>
-  upstreamLoading: boolean
   onManageAccount?: (id: string) => void
   onSaveUpstream: (
     channelId: number,
@@ -69,11 +70,10 @@ interface ChannelCostGroupSectionProps {
   ) => Promise<boolean>
 }
 
-/** Says whether a channel's upstream bill is being read or failed. */
+/** Show the billing provider and any issue from the last collection. */
 function UpstreamBillState(props: {
   channel: ChannelCostChannel
   cost: ChannelUpstreamCost | undefined
-  loading: boolean
 }) {
   const { t } = useTranslation()
   const billing = props.channel.upstream_billing
@@ -83,12 +83,6 @@ function UpstreamBillState(props: {
     state = (
       <span className='text-destructive text-xs break-all'>
         {t(props.cost.error.key, props.cost.error.params)}
-      </span>
-    )
-  } else if (!props.cost && props.loading) {
-    state = (
-      <span className='text-muted-foreground text-xs'>
-        {t('Reading the upstream…')}
       </span>
     )
   }
@@ -120,6 +114,7 @@ function ChannelCostFiguresCell(props: {
   upstreamCost: number | undefined
 }) {
   const { t } = useTranslation()
+  const { money: formatQuota } = useCostFormat()
   const figures = channelCostFigures(
     props.channel,
     props.range,
@@ -141,12 +136,104 @@ function ChannelCostFiguresCell(props: {
   )
 }
 
+export type CostActions = Pick<
+  ChannelCostGroupSectionProps,
+  'settings' | 'canEdit' | 'onSaveRatio' | 'onManageAccount' | 'onSaveUpstream'
+>
+
+export function ChannelCostSource(
+  props: CostActions & { channel: ChannelCostChannel }
+) {
+  const { t } = useTranslation()
+  const { channel } = props
+  const [billingChannel, setBillingChannel] =
+    useState<ChannelCostChannel | null>(null)
+  const billing = channel.upstream_billing
+  const linked = billing?.accounts ?? []
+  const isShared =
+    billing?.auth_method === 'account' ||
+    !!billing?.account_id ||
+    linked.length > 0
+  return (
+    <div className='flex flex-col items-start gap-1'>
+      {linked.length > 0 && (
+        <ul className='flex flex-col gap-1'>
+          {linked.map((a) => (
+            <li key={a.id} className='flex flex-col'>
+              <span className='text-sm font-medium break-all'>{a.name}</span>
+              <span className='text-muted-foreground text-xs whitespace-nowrap tabular-nums'>
+                {t('Upstream $1 = site ${{rate}}', { rate: a.usd_rate })}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {linked.length === 0 && channel.upstream_billing && (
+        <span className='text-muted-foreground text-xs whitespace-nowrap tabular-nums'>
+          {t('Upstream $1 = site ${{rate}}', {
+            rate: channel.upstream_billing.usd_rate,
+          })}
+        </span>
+      )}
+      <span className='flex flex-wrap items-center gap-2 text-xs'>
+        {channel.upstream_billing ? t('Expected cost ratio') : t('Cost ratio')}
+        <CostRatioInput
+          value={
+            props.settings
+              ? (props.settings.channel_ratios[channel.id] ?? null)
+              : channel.ratio
+          }
+          label={t('Cost ratio of {{name}}', { name: channel.name })}
+          placeholder={t('Not set')}
+          disabled={!props.canEdit}
+          className='w-28'
+          onSave={(ratio) => props.onSaveRatio(channel.id, ratio)}
+        />
+      </span>
+      {!linked.length && channel.upstream_billing?.account_name && (
+        <span className='text-sm font-medium break-all'>
+          {channel.upstream_billing.account_name}
+        </span>
+      )}
+      {props.canEdit && (
+        <Button
+          type='button'
+          variant='ghost'
+          size='xs'
+          className='-ms-2'
+          onClick={() => {
+            if (isShared) {
+              props.onManageAccount?.(
+                linked.length > 1
+                  ? ''
+                  : (linked[0]?.id ?? billing?.account_id ?? '')
+              )
+            } else setBillingChannel(channel)
+          }}
+        >
+          <ReceiptText data-icon='inline-start' aria-hidden='true' />
+          {isShared ? t('Manage billing account') : t('Upstream bill')}
+        </Button>
+      )}
+      {billingChannel && (
+        <UpstreamBillingDialog
+          channel={billingChannel}
+          open
+          onOpenChange={(open) => {
+            if (!open) setBillingChannel(null)
+          }}
+          onSave={(input) => props.onSaveUpstream(billingChannel.id, input)}
+        />
+      )}
+    </div>
+  )
+}
+
 /** One group: its ratio, 7-day totals and the channels serving it. */
 export function ChannelCostGroupSection(props: ChannelCostGroupSectionProps) {
   const { t } = useTranslation()
+  const { money: formatQuota } = useCostFormat()
   const headingId = useId()
-  const [billingChannel, setBillingChannel] =
-    useState<ChannelCostChannel | null>(null)
   const week = sumGroupCostFigures([props.group], 'week', props.shares)
   const shareOf = (channel: ChannelCostChannel) =>
     props.shares.get(upstreamShareKey(props.group.name, channel.id))
@@ -173,7 +260,6 @@ export function ChannelCostGroupSection(props: ChannelCostGroupSectionProps) {
           <UpstreamBillState
             channel={channel}
             cost={props.upstreamCosts.get(channel.id)}
-            loading={props.upstreamLoading}
           />
         </div>
       ),
@@ -182,72 +268,7 @@ export function ChannelCostGroupSection(props: ChannelCostGroupSectionProps) {
       id: 'ratio',
       header: t('Cost source'),
       cell: (channel) => {
-        const billing = channel.upstream_billing
-        const linked = billing?.accounts ?? []
-        const isShared =
-          billing?.auth_method === 'account' ||
-          !!billing?.account_id ||
-          linked.length > 0
-        return (
-          <div className='flex flex-col items-start gap-1'>
-            {linked.length > 0 && (
-              <ul className='flex flex-col gap-1'>
-                {linked.map((a) => (
-                  <li key={a.id} className='flex flex-col'>
-                    <span className='text-sm font-medium break-all'>
-                      {a.name}
-                    </span>
-                    <span className='text-muted-foreground text-xs whitespace-nowrap tabular-nums'>
-                      {t('Upstream $1 = site ${{rate}}', { rate: a.usd_rate })}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {linked.length === 0 && channel.upstream_billing && (
-              <span className='text-muted-foreground text-xs whitespace-nowrap tabular-nums'>
-                {t('Upstream $1 = site ${{rate}}', {
-                  rate: channel.upstream_billing.usd_rate,
-                })}
-              </span>
-            )}
-            {!channel.upstream_billing && (
-              <CostRatioInput
-                value={channel.ratio}
-                label={t('Cost ratio of {{name}}', { name: channel.name })}
-                placeholder={t('Not set')}
-                disabled={!props.canEdit}
-                className='w-28'
-                onSave={(ratio) => props.onSaveRatio(channel.id, ratio)}
-              />
-            )}
-            {!linked.length && channel.upstream_billing?.account_name && (
-              <span className='text-sm font-medium break-all'>
-                {channel.upstream_billing.account_name}
-              </span>
-            )}
-            {props.canEdit && (
-              <Button
-                type='button'
-                variant='ghost'
-                size='xs'
-                className='-ms-2'
-                onClick={() => {
-                  if (isShared) {
-                    props.onManageAccount?.(
-                      linked.length > 1
-                        ? ''
-                        : (linked[0]?.id ?? billing?.account_id ?? '')
-                    )
-                  } else setBillingChannel(channel)
-                }}
-              >
-                <ReceiptText data-icon='inline-start' aria-hidden='true' />
-                {isShared ? t('Manage billing account') : t('Upstream bill')}
-              </Button>
-            )}
-          </div>
-        )
+        return <ChannelCostSource {...props} channel={channel} />
       },
     },
     ...CHANNEL_COST_RANGES.map(
@@ -303,16 +324,6 @@ export function ChannelCostGroupSection(props: ChannelCostGroupSectionProps) {
         data={props.group.channels}
         getRowKey={(channel) => channel.id}
       />
-      {billingChannel && (
-        <UpstreamBillingDialog
-          channel={billingChannel}
-          open
-          onOpenChange={(open) => {
-            if (!open) setBillingChannel(null)
-          }}
-          onSave={(input) => props.onSaveUpstream(billingChannel.id, input)}
-        />
-      )}
     </section>
   )
 }

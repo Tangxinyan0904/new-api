@@ -16,140 +16,247 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+
+import { ChevronRight, Settings2, WalletCards } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { StaticDataTable } from '@/components/data-table'
+import { EmptyState } from '@/components/empty-state'
 import { StatusBadge } from '@/components/status-badge'
-import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber } from '@/lib/format'
-import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 
-import type { ChannelCostChannel, ChannelUpstreamAccount } from '../types'
+import { useCostFormat } from '../hooks/use-cost-format'
+import {
+  upstreamName,
+  type CostPanel,
+  type CostReport,
+} from '../lib/cost-report'
+import type { ChannelUpstreamAccount } from '../types'
+import { CostIdentity, CostSearch, CostSwitch } from './cost-controls'
 
-function upstreamHost(baseUrl: string): string {
-  try {
-    return new URL(baseUrl).host
-  } catch {
-    return baseUrl
+export function TimeLeft({ account }: { account: ChannelUpstreamAccount }) {
+  const { t } = useTranslation()
+  const { number } = useCostFormat()
+  if (account.missing_balance) return <>—</>
+  if (account.balance <= 0) {
+    return <span className='cost-loss'>{t('Used up')}</span>
   }
-}
-
-/** Remaining time, in hours below a day and in days above. */
-function TimeLeft(props: { account: ChannelUpstreamAccount }) {
-  const { t, i18n } = useTranslation()
-  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const daysLeft = props.account.days_left
-  if (props.account.balance <= 0) {
-    return <span className='text-destructive font-medium'>{t('Used up')}</span>
-  }
-  if (daysLeft === null) {
-    return (
-      <span className='text-muted-foreground'>{t('No recent spending')}</span>
-    )
-  }
-  if (daysLeft < 1) {
-    return (
-      <span className='text-destructive font-medium'>
-        {t('About {{hours}} hours', {
-          hours: formatNumber(Math.max(daysLeft * 24, 0.1), locale),
-        })}
-      </span>
-    )
-  }
+  const days = account.days_left
+  if (days == null) return <span>{t('No recent spending')}</span>
+  let color = days < 3 ? 'cost-warn' : 'cost-profit'
+  if (days < 1) color = 'cost-loss'
   return (
-    <span className={cn(daysLeft < 3 && 'text-warning', 'font-medium')}>
-      {t('About {{days}} days', { days: formatNumber(daysLeft, locale) })}
+    <span className={`cost-time ${color}`}>
+      {days < 1
+        ? t('{{hours}} hours', { hours: number(Math.round(days * 240) / 10) })
+        : t('{{days}} days', { days: number(Math.round(days * 10) / 10) })}
     </span>
   )
 }
 
-/** Each upstream account's balance and how long it lasts. */
-export function UpstreamBalanceSection(props: {
-  accounts: ChannelUpstreamAccount[]
-  channels: ChannelCostChannel[]
+export function BalanceWarning({
+  account,
+}: {
+  account: ChannelUpstreamAccount
 }) {
-  const { t, i18n } = useTranslation()
-  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const names = new Map(
-    props.channels.map((channel) => [channel.id, channel.name])
-  )
-  const dollars = (value: number) => `$${formatNumber(value, locale)}`
-
+  const { t } = useTranslation()
+  const { stamp } = useCostFormat()
+  if (!account.error) return null
   return (
-    <section
-      aria-label={t('Upstream balances')}
-      className='bg-card flex flex-col gap-3 rounded-2xl border p-3 shadow-xs sm:p-5'
-    >
-      <div className='flex flex-wrap items-baseline justify-between gap-2'>
-        <h2 className='text-base font-semibold'>{t('Upstream balances')}</h2>
-        <span className='text-muted-foreground text-xs'>
-          {t(
-            'Time left = balance ÷ average daily spend since the start of yesterday. Amounts are in upstream dollars.'
-          )}
-        </span>
+    <div className='cost-notice' role='status'>
+      {t(account.error.key, account.error.params)}{' '}
+      {account.last_success_at && !account.missing_balance
+        ? t('Last known balance from {{time}}.', {
+            time: stamp(account.last_success_at),
+          })
+        : t('Balance unavailable')}
+    </div>
+  )
+}
+
+interface BalanceProps {
+  report: CostReport
+  open: (panel: CostPanel) => void
+  manage?: (id: string) => void
+}
+
+export function UpstreamBalanceSection({ report, open, manage }: BalanceProps) {
+  const { t } = useTranslation()
+  const { usd } = useCostFormat()
+  const accounts = [...report.accounts.values()]
+  const low = accounts.filter((a) => a.low).length
+  return (
+    <Card className='cost-balances cost-block'>
+      <div className='cost-between'>
+        <h3>{t('Upstream balances')}</h3>
+        {low > 0 && (
+          <StatusBadge
+            label={t('{{count}} under 1 day', { count: low })}
+            variant='warning'
+            copyable={false}
+          />
+        )}
+        <Button
+          size='xs'
+          variant='link'
+          className='ms-auto'
+          onClick={() => open({ type: 'accounts' })}
+        >
+          {t('All')} {accounts.length}
+          <ChevronRight aria-hidden='true' />
+        </Button>
       </div>
-      <StaticDataTable
-        data={props.accounts}
-        getRowKey={(account) =>
-          account.account_id ??
-          `${account.kind}:${account.base_url}:${account.channel_ids.join(',')}`
-        }
-        columns={[
-          {
-            id: 'upstream',
-            header: t('Upstream'),
-            cell: (account) => (
-              <div className='flex min-w-40 flex-col gap-1'>
-                <span className='font-medium break-all'>
-                  {account.account_name ?? upstreamHost(account.base_url)}
-                  <span className='text-muted-foreground ms-1 text-xs'>
-                    {account.kind === 'newapi' ? 'new-api' : account.kind}
-                    {account.account_name &&
-                      ` · ${upstreamHost(account.base_url)}`}
-                  </span>
-                </span>
-                <span className='text-muted-foreground text-xs break-all'>
-                  {account.channel_ids
-                    .map((id) => names.get(id) ?? `#${id}`)
-                    .join(', ')}
-                </span>
-              </div>
-            ),
-          },
-          {
-            id: 'balance',
-            header: t('Balance'),
-            cell: (account) => (
-              <span className='tabular-nums'>{dollars(account.balance)}</span>
-            ),
-          },
-          {
-            id: 'spend',
-            header: t('Daily spend'),
-            cell: (account) => (
-              <span className='tabular-nums'>
-                {dollars(account.daily_spend)}
+      {accounts.length === 0 ? (
+        <div className='cost-empty'>
+          <EmptyState title={t('No billing accounts yet')} />
+          {manage && (
+            <Button variant='outline' size='sm' onClick={() => manage('')}>
+              <WalletCards />
+              {t('Upstream billing accounts')}
+            </Button>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className='cost-balrow cost-labels'>
+            <span>{t('Upstream account')}</span>
+            <span>{t('Balance')}</span>
+            <span>{t('Time left')}</span>
+          </div>
+          {accounts.slice(0, 4).map((a) => (
+            <Button
+              size='sm'
+              variant='ghost'
+              key={a.ref}
+              className='cost-balrow'
+              onClick={() => open({ type: 'account', key: a.ref })}
+            >
+              <CostIdentity
+                name={upstreamName(a)}
+                subtitle={
+                  <>
+                    {a.kind === 'newapi' ? 'New API' : 'Sub2API'} ·{' '}
+                    {a.error ? (
+                      <span className='cost-warn'>
+                        {a.missing_balance
+                          ? t('Unavailable')
+                          : t('Last known balance')}
+                      </span>
+                    ) : (
+                      t('{{count}} channels', { count: a.channel_ids.length })
+                    )}
+                  </>
+                }
+              />
+              <b>{a.missing_balance ? '—' : usd(a.balance)}</b>
+              <span>
+                <TimeLeft account={a} />
               </span>
-            ),
-          },
-          {
-            id: 'left',
-            header: t('Time left'),
-            cell: (account) => (
-              <div className='flex flex-col items-start gap-1 tabular-nums'>
-                <TimeLeft account={account} />
-                {account.low && (
-                  <StatusBadge
-                    label={t('Less than a day left')}
-                    variant='danger'
-                    copyable={false}
-                  />
-                )}
-              </div>
-            ),
-          },
+              <ChevronRight aria-hidden='true' />
+            </Button>
+          ))}
+        </>
+      )}
+    </Card>
+  )
+}
+
+export function UpstreamAccounts({ report, open, manage }: BalanceProps) {
+  const { t } = useTranslation()
+  const { usd } = useCostFormat()
+  const [term, setTerm] = useState('')
+  const [filter, setFilter] = useState<'all' | 'low'>('all')
+  const channels = new Map(report.channel.map((c) => [c.key, c.name]))
+  const accounts = [...report.accounts.values()]
+  const low = accounts.filter((a) => a.low)
+  const visible = (filter === 'low' ? low : accounts).filter((a) =>
+    [
+      a.account_name,
+      a.base_url,
+      a.kind,
+      ...a.channel_ids.map((id) => channels.get(String(id))),
+    ]
+      .join(' ')
+      .toLowerCase()
+      .includes(term.trim().toLowerCase())
+  )
+  return (
+    <>
+      {manage && (
+        <Button
+          className='cost-primary self-start'
+          size='sm'
+          onClick={() => manage('')}
+        >
+          <Settings2 />
+          {t('Manage billing accounts')}
+        </Button>
+      )}
+      <CostSearch
+        label={t('Search accounts, panels or channels')}
+        value={term}
+        onChange={setTerm}
+      />
+      <CostSwitch
+        label={t('Upstream balances')}
+        value={filter}
+        onChange={setFilter}
+        options={[
+          ['all', `${t('All')} ${accounts.length}`],
+          ['low', `${t('Less than a day left')} ${low.length}`],
         ]}
       />
-    </section>
+      {visible.map((a) => (
+        <div className='cost-account' key={a.ref}>
+          <Button
+            className='cost-tile'
+            variant='ghost'
+            onClick={() => open({ type: 'account', key: a.ref })}
+          >
+            <span className='cost-between'>
+              <CostIdentity name={upstreamName(a)} />
+              <small>{a.kind === 'newapi' ? 'New API' : 'Sub2API'}</small>
+              <ChevronRight aria-hidden='true' className='ms-auto' />
+            </span>
+            <span className='cost-three'>
+              <span>
+                {t('Balance')}
+                <b>{a.missing_balance ? '—' : usd(a.balance)}</b>
+              </span>
+              <span>
+                {t('Daily spend')}
+                <b>{a.missing_balance ? '—' : usd(a.daily_spend)}</b>
+              </span>
+              <span>
+                {t('Time left')}
+                <b>
+                  <TimeLeft account={a} />
+                </b>
+              </span>
+            </span>
+            <small>
+              {a.base_url} ·{' '}
+              {a.channel_ids
+                .map((id) => channels.get(String(id)) || `#${id}`)
+                .join(', ')}
+            </small>
+          </Button>
+          <BalanceWarning account={a} />
+        </div>
+      ))}
+      {visible.length === 0 && (
+        <EmptyState
+          title={
+            accounts.length ? t('No results') : t('No billing accounts yet')
+          }
+        />
+      )}
+      <small>
+        {t(
+          'Time left = balance ÷ average daily spend since the start of yesterday. Amounts are in upstream dollars.'
+        )}
+      </small>
+    </>
   )
 }

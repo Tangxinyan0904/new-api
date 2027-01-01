@@ -87,7 +87,16 @@ export interface UpstreamCostAmount {
   quota: number
 }
 
+export interface UpstreamChargeShare {
+  account_ref: string
+  usd_rate: number
+  today: UpstreamCostAmount
+  yesterday: UpstreamCostAmount
+  week: UpstreamCostAmount
+}
+
 export interface ChannelUpstreamCost {
+  shares?: UpstreamChargeShare[]
   channel_id: number
   kind: UpstreamBillingKind | 'mixed'
   /** Why the upstream could not be read; the amounts are then zero. */
@@ -100,6 +109,10 @@ export interface ChannelUpstreamCost {
 
 /** How long an upstream account's balance lasts at its recent spending. */
 export interface ChannelUpstreamAccount {
+  ref: string
+  last_success_at?: number
+  missing_balance?: boolean
+  error?: ChannelUpstreamCost['error']
   account_id?: string
   account_name?: string
   kind: UpstreamBillingKind
@@ -144,7 +157,51 @@ export interface ChannelCostGroup {
   channels: ChannelCostChannel[]
 }
 
+export interface CostTrendPoint {
+  start: number
+  used: number
+  cost: number | null
+  cumulative_cost: number | null
+  estimated: boolean
+}
+
+export interface CostCollectionRun {
+  started_at: number
+  finished_at: number
+  accounts: {
+    ref: string
+    kind: UpstreamBillingKind
+    name: string
+    error?: ChannelUpstreamCost['error']
+    last_success_at?: number
+  }[]
+}
+
+export interface CostComparison {
+  used: number
+  cost: number
+  estimated: boolean
+}
+
+export interface CostSnapshot {
+  today_start: number
+  started_at: number
+  finished_at: number
+  next_at: number
+  runs: CostCollectionRun[]
+  series: Record<ChannelCostRange, CostTrendPoint[]>
+  comparison: Partial<Record<ChannelCostRange, CostComparison>>
+}
+
+export interface ChannelCostSettings {
+  margin_alert_points: number
+  channel_ratios: Record<string, number>
+}
+
 export interface ChannelCostStats {
+  settings: ChannelCostSettings
+  snapshot: CostSnapshot | null
+  upstream: ChannelUpstreamReport
   available_channels?: { id: number; name: string }[]
   log_consume_enabled: boolean
   groups: ChannelCostGroup[]

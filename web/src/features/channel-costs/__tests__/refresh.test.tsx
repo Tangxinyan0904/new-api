@@ -26,14 +26,17 @@ import {
   screen,
   within,
 } from '@testing-library/react'
+import i18next from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 import { formatQuota } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { ChannelCosts } from '..'
-import { useLowUpstreamBalanceCount } from '../hooks/use-upstream-report'
+import { useCostFormat } from '../hooks/use-cost-format'
+import type { ChannelCostStats } from '../types'
 
 let client: QueryClient
 const stats = '/api/channel-cost/stats'
@@ -58,194 +61,289 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function renderCosts(withUpstream = true, manualBill?: () => Promise<void>) {
-  let usage = 0
-  let cost = 0
-  const get = vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
-    if (url === stats) {
-      usage += 2_000_000
-      const amount = { quota: usage, base_quota: usage }
-      const channel = {
-        id: 1,
-        name: 'relay',
-        type: 1,
-        status: 1,
-        ratio: 0.5,
-        upstream_billing: withUpstream ? { kind: 'newapi', usd_rate: 1 } : null,
-        newapi_login: null,
-        today: amount,
-        yesterday: amount,
-        week: amount,
-      }
-      return {
-        data: {
-          success: true,
-          data: {
-            log_consume_enabled: true,
-            groups: [{ name: 'default', ratio: 1, channels: [channel] }],
+function report(used = 2_000_000, failed = false): ChannelCostStats {
+  const now = Date.now() / 1000
+  const today = now - ((now + 28800) % 86400)
+  const usage = { quota: used, base_quota: used }
+  const other = { quota: 500_000, base_quota: 500_000 }
+  const amount = { quota: 500_000, usd: 1 }
+  const point = {
+    start: today,
+    used,
+    cost: null,
+    cumulative_cost: null,
+    estimated: failed,
+  }
+  return {
+    settings: { margin_alert_points: 10, channel_ratios: {} },
+    log_consume_enabled: true,
+    groups: [
+      {
+        name: 'premium',
+        ratio: 1,
+        channels: [
+          {
+            id: 1,
+            name: 'relay',
+            type: 1,
+            status: 1,
+            ratio: 0.5,
+            upstream_billing: { kind: 'newapi', usd_rate: 1 },
+            newapi_login: null,
+            today: usage,
+            yesterday: other,
+            week: usage,
           },
-        },
-      }
-    }
-    if (url !== upstream) throw new Error('Unexpected endpoint')
-    const params = config?.params as { refresh?: boolean } | undefined
-    if (params?.refresh) await manualBill?.()
-    cost += 500_000
-    const amount = { usd: cost / 500_000, quota: cost }
-    return {
-      data: {
-        success: true,
-        data: {
-          accounts: [],
-          channels: [
-            {
-              channel_id: 1,
-              kind: 'newapi',
-              error: null,
-              fetched_at: Date.now() / 1000,
-              today: amount,
-              yesterday: amount,
-              week: amount,
-            },
-          ],
-        },
+        ],
       },
-    }
-  })
+    ],
+    upstream: {
+      accounts: [],
+      channels: [
+        {
+          channel_id: 1,
+          kind: 'newapi',
+          error: failed ? { key: 'unavailable' } : null,
+          fetched_at: now,
+          today: amount,
+          yesterday: amount,
+          week: amount,
+        },
+      ],
+    },
+    snapshot: {
+      today_start: today,
+      started_at: now,
+      finished_at: now,
+      next_at: now + 300,
+      comparison: {},
+      runs: [{ started_at: now, finished_at: now, accounts: [] }],
+      series: {
+        today: [point],
+        yesterday: [{ ...point, start: today - 86400 }],
+        week: [point],
+      },
+    },
+  }
+}
+
+function renderCosts() {
   render(
     <QueryClientProvider client={client}>
       <ChannelCosts />
     </QueryClientProvider>
   )
-  return get
 }
 
 async function advance(ms = 0) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms)
   })
-  // React Query schedules notifications for the dependent upstream query.
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1)
   })
 }
 
-it('updates local usage and profit alongside each five-minute bill', async () => {
-  const get = renderCosts()
-  await advance()
-  const today = within(screen.getByTestId('cost-summary-today'))
-  expect(today.getByText(formatQuota(1_500_000))).toBeInTheDocument()
-  await advance(300_000)
-  await advance(300_000)
-  expect(get.mock.calls.filter(([url]) => url === upstream)).toHaveLength(3)
-  expect(get.mock.calls.filter(([url]) => url === stats)).toHaveLength(3)
-  expect(today.getByText(formatQuota(6_000_000))).toBeInTheDocument()
-  expect(today.getByText(formatQuota(4_500_000))).toBeInTheDocument()
-})
+function value(label: string) {
+  return within(screen.getByRole('region', { name: label }))
+}
 
-it('refreshes both sources on demand and bypasses only the upstream bill cache', async () => {
-  const get = renderCosts()
+it('reads a single report and switches periods, dimensions and details locally', async () => {
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValue({ data: { success: true, data: report() } })
+  renderCosts()
   await advance()
-  expect(
-    screen.getByRole('button', { name: 'Refresh upstream bills' })
-  ).toBeEnabled()
-  get.mockClear()
+  expect(value('Site usage').getByText(formatQuota(2_000_000))).toBeVisible()
+  expect(value('Profit').getByText(formatQuota(1_500_000))).toBeVisible()
+  fireEvent.click(screen.getByText('Yesterday'))
+  expect(value('Site usage').getByText(formatQuota(500_000))).toBeVisible()
+  fireEvent.click(screen.getByText('By channel'))
   fireEvent.click(
-    screen.getByRole('button', { name: 'Refresh upstream bills' })
+    screen.getByRole('button', { name: 'View details for relay' })
   )
   await advance()
-  expect(get).toHaveBeenCalledTimes(2)
-  expect(get).toHaveBeenCalledWith(upstream, {
-    params: expect.objectContaining({ refresh: true }),
-  })
-  expect(get).toHaveBeenCalledWith(stats, {
-    params: expect.objectContaining({
-      today_start: new Date(2026, 11, 14).getTime() / 1000,
-    }),
-  })
-  const today = within(screen.getByTestId('cost-summary-today'))
-  expect(today.getByText(formatQuota(3_000_000))).toBeInTheDocument()
+  expect(screen.getByRole('dialog')).toHaveTextContent('premium')
+  expect(get.mock.calls).toEqual([[stats]])
+  expect(get).not.toHaveBeenCalledWith(upstream, expect.anything())
 })
 
-it('keeps a pending manual bill as the only upstream request when the poll is due', async () => {
-  let release!: () => void
-  const pending = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  const get = renderCosts(true, () => pending)
-  renderHook(useLowUpstreamBalanceCount, {
-    wrapper: ({ children }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    ),
-  })
+it('does not present an empty initial report as zero revenue', async () => {
+  const data = report()
+  data.snapshot = null
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce({ data: { success: true, data } })
+    .mockResolvedValue({ data: { success: true, data: report() } })
+  renderCosts()
   await advance()
-  await advance(299_000)
-  const button = screen.getByRole('button', { name: 'Refresh upstream bills' })
-  get.mockClear()
-  fireEvent.click(button)
-  await advance(2_000)
-  expect(button).toBeDisabled()
-  release()
+  expect(screen.getByText('Preparing the first cost report…')).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Profit' })).toBeNull()
+  await advance(10_000)
+  expect(value('Profit').getByText(formatQuota(1_500_000))).toBeVisible()
+  expect(get.mock.calls).toEqual([[stats], [stats]])
+})
+
+it('keeps a whole snapshot on a read failure and uses estimates only for failed upstream charges', async () => {
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce({ data: { success: true, data: report() } })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({
+      data: { success: true, data: report(4_000_000, true) },
+    })
+    .mockResolvedValue({ data: { success: true, data: report(4_000_000) } })
+  renderCosts()
   await advance()
-  expect(button).toBeEnabled()
-  expect(get.mock.calls.filter(([url]) => url === upstream)).toHaveLength(1)
-  expect(get.mock.calls.filter(([url]) => url === stats)).toHaveLength(1)
   await advance(300_000)
-  const bills = get.mock.calls.filter(([url]) => url === upstream)
-  expect(bills).toHaveLength(2)
-  expect(get.mock.calls.filter(([url]) => url === stats)).toHaveLength(2)
-  expect(bills[1]?.[1]?.params).not.toMatchObject({ refresh: true })
+  expect(value('Profit').getByText(formatQuota(1_500_000))).toBeVisible()
+  expect(screen.getByText(/Showing the last saved report/)).toBeVisible()
+  await advance(60_000)
+  expect(value('Profit').getByText(formatQuota(2_000_000))).toBeVisible()
+  expect(screen.getByText('Includes estimates')).toBeVisible()
+  await advance(60_000)
+  expect(value('Profit').getByText(formatQuota(3_500_000))).toBeVisible()
+  expect(screen.queryByText('Includes estimates')).toBeNull()
+  expect(get.mock.calls.every(([url]) => url === stats)).toBe(true)
 })
 
-it('uses the configured estimate instead of a stale bill when a refresh fails, then recovers', async () => {
-  renderCosts(true, async () => {
-    throw new Error('Upstream is offline')
-  })
-  await advance()
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Refresh upstream bills' })
-  )
-  await advance()
-  const today = within(screen.getByTestId('cost-summary-today'))
-  expect(
-    screen.getByText(/Some upstream bills are unavailable/)
-  ).toBeInTheDocument()
-  expect(today.getByText(formatQuota(4_000_000))).toBeInTheDocument()
-  // The cost ratio of 0.5 leaves equal amounts for cost and profit.
-  expect(today.getAllByText(formatQuota(2_000_000))).toHaveLength(2)
-  await advance(300_000)
-  expect(screen.queryByText(/Some upstream bills are unavailable/)).toBeNull()
-  expect(today.getByText(formatQuota(5_000_000))).toBeInTheDocument()
-})
-
-it('rolls local usage and bills to the same day when the page stays open past midnight', async () => {
-  vi.setSystemTime(new Date(2026, 11, 14, 23, 58))
-  const get = renderCosts()
-  await advance()
-  get.mockClear()
-  await advance(120_000)
-  const starts = {
-    today_start: new Date(2026, 11, 15).getTime() / 1000,
-    yesterday_start: new Date(2026, 11, 14).getTime() / 1000,
-    week_start: new Date(2026, 11, 9).getTime() / 1000,
+it('uses Beijing dates and reacts to interface language changes including aliases and invalid locale fallback', async () => {
+  const prior = i18next.language
+  const { result, unmount } = renderHook(() => useCostFormat())
+  const instant = Date.UTC(2027, 0, 1, 16, 0, 0) / 1000
+  try {
+    for (const [lang, locale] of [
+      ['zhCN', 'zh-CN'],
+      ['zhTW', 'zh-TW'],
+      ['en', 'en'],
+      ['fr', 'fr'],
+      ['ru', 'ru'],
+      ['ja', 'ja'],
+      ['vi', 'vi'],
+      ['invalid_locale', undefined],
+    ] as const) {
+      await act(async () => {
+        await i18next.changeLanguage(lang)
+      })
+      expect(result.current.number(1234.5)).toBe(
+        new Intl.NumberFormat(toIntlLocale(locale)).format(1234.5)
+      )
+      expect(result.current.date(instant, 'today')).toBe(
+        new Intl.DateTimeFormat(toIntlLocale(locale), {
+          timeZone: 'Asia/Shanghai',
+          dateStyle: 'long',
+        }).format(instant * 1000)
+      )
+      expect(result.current.clock(instant)).toBe('00:00:00')
+    }
+  } finally {
+    unmount()
+    await i18next.changeLanguage(prior)
   }
-  expect(get).toHaveBeenCalledWith(stats, { params: starts })
-  expect(get).toHaveBeenCalledWith(upstream, {
-    params: expect.objectContaining(starts),
-  })
 })
 
-it('updates the local figures even when no channel reads upstream bills', async () => {
-  const get = renderCosts(false)
+it('filters alerting channels and compares measured profit without requesting another bill', async () => {
+  const data = report()
+  data.settings.channel_ratios = { 1: 0.15 }
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValue({ data: { success: true, data } })
+  renderCosts()
   await advance()
-  await advance(300_000)
-  expect(get.mock.calls.map(([url]) => url)).toEqual([stats, stats])
   expect(
-    screen.queryByRole('button', { name: 'Refresh upstream bills' })
-  ).toBeNull()
+    screen.getByText(/Expected 85%, actual 75%, short by 10 pp/)
+  ).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'View anomalies' }))
+  expect(screen.getByRole('button', { name: 'By channel' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
   expect(
-    within(screen.getByTestId('cost-summary-today')).getByText(
-      formatQuota(4_000_000)
-    )
-  ).toBeInTheDocument()
+    screen.getByRole('button', { name: /Anomalies only/ })
+  ).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(
+    screen.getByRole('button', { name: 'View details for relay' })
+  )
+  await advance()
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText('Profit comparison')).toBeVisible()
+  expect(dialog.getByText('85%')).toBeVisible()
+  expect(
+    dialog.getByRole('spinbutton', { name: 'Cost ratio of relay' })
+  ).toHaveValue(0.15)
+  expect(get.mock.calls).toEqual([[stats]])
+})
+
+it('accepts an administrator threshold and clears the alert immediately on readback', async () => {
+  const data = report()
+  data.settings.channel_ratios = { 1: 0.15 }
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce({ data: { success: true, data } })
+    .mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          ...data,
+          settings: { ...data.settings, margin_alert_points: 10.5 },
+        },
+      },
+    })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  renderCosts()
+  await advance()
+  fireEvent.click(screen.getByRole('button', { name: 'Profit alerts' }))
+  await advance()
+  const dialog = within(screen.getByRole('dialog'))
+  const field = dialog.getByRole('spinbutton')
+  fireEvent.change(field, { target: { value: '0' } })
+  expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+  fireEvent.change(field, { target: { value: '10.5' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+  await advance()
+  expect(put).toHaveBeenCalledWith(
+    '/api/channel-cost/margin-alert',
+    { margin_alert_points: 10.5 },
+    expect.anything()
+  )
+  expect(screen.queryByText('View anomalies')).toBeNull()
+  expect(get.mock.calls).toEqual([[stats], [stats]])
+})
+
+it('stops the pending message when a new snapshot arrives in the same second as the edit', async () => {
+  vi.setSystemTime(new Date('2027-01-01T05:00:10.999Z'))
+  const before = report()
+  const after = report()
+  if (!before.snapshot || !after.snapshot) throw new Error('Missing report')
+  const second = Math.floor(Date.now() / 1000)
+  before.snapshot.finished_at = second - 100
+  after.snapshot.started_at = second
+  after.snapshot.finished_at = second
+  after.settings.channel_ratios = { 1: 0.15 }
+  vi.spyOn(api, 'get')
+    .mockResolvedValueOnce({ data: { success: true, data: before } })
+    .mockResolvedValue({ data: { success: true, data: after } })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  renderCosts()
+  await advance()
+  fireEvent.click(screen.getByText('By channel'))
+  fireEvent.click(
+    screen.getByRole('button', { name: 'View details for relay' })
+  )
+  await advance()
+  const field = screen.getByRole('spinbutton', { name: 'Cost ratio of relay' })
+  fireEvent.change(field, { target: { value: '0.15' } })
+  fireEvent.blur(field)
+  await advance()
+  expect(put).toHaveBeenCalledWith(
+    '/api/channel-cost/channels/1/ratio',
+    { ratio: 0.15 },
+    expect.anything()
+  )
+  expect(screen.getByText('Profit comparison')).toBeVisible()
+  expect(screen.queryByText(/Settings saved. Totals will update/)).toBeNull()
 })

@@ -16,15 +16,24 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, TriangleAlert, WalletCards } from 'lucide-react'
-import { useMemo, useState } from 'react'
+
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  CalendarDays,
+  CircleHelp,
+  Clock3,
+  History,
+  TriangleAlert,
+  SlidersHorizontal,
+  WalletCards,
+} from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
+import { LoadingState } from '@/components/loading-state'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { hasPermission } from '@/lib/admin-permissions'
@@ -33,78 +42,97 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import {
   channelCostQueryKeys,
-  getChannelCostStats,
   updateChannelCostRatio,
+  updateMarginAlert,
   updateChannelUpstreamBilling,
 } from './api'
 import { BillingAccountsDialog } from './components/billing-accounts-dialog'
-import { ChannelCostGroupSection } from './components/channel-cost-group-section'
+import type { CostActions } from './components/channel-cost-group-section'
 import { ChannelCostSummary } from './components/channel-cost-summary'
-import { UpstreamBalanceSection } from './components/upstream-balance-section'
+import { CostSwitch } from './components/cost-controls'
+import { CostDrawer } from './components/cost-drawer'
+import { CostLedger, type LedgerFilter } from './components/cost-ledger'
+import { CostTrend } from './components/cost-trend'
 import {
-  CHANNEL_COST_REFETCH_MS,
-  useChannelCostRangeStarts,
-  useUpstreamReport,
+  ProfitAlertBanner,
+  ProfitAlertSettings,
+} from './components/profit-alert'
+import { UpstreamBalanceSection } from './components/upstream-balance-section'
+import { useCostFormat } from './hooks/use-cost-format'
+import {
+  awaitingCollection,
+  useCostDashboard,
+  type PendingCollection,
 } from './hooks/use-upstream-report'
-import { allocateUpstreamCosts } from './lib/channel-cost-math'
-import type { ApiResponse } from './types'
+import { CHANNEL_COST_RANGES } from './lib/channel-cost-math'
+import { buildCostReport, type CostPanel } from './lib/cost-report'
+import type { ApiResponse, ChannelCostRange } from './types'
+
+import './costs.css'
 
 export function ChannelCosts() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const user = useAuthStore((state) => state.auth.user)
   const canEdit = hasPermission(user, 'channel_cost', 'write')
+  const { rangeNames, clock, date } = useCostFormat()
   const [manageAccount, setManageAccount] = useState<string | null>(null)
-  const starts = useChannelCostRangeStarts()
-  const query = useQuery({
-    queryKey: channelCostQueryKeys.stats(starts),
-    queryFn: () => getChannelCostStats(starts),
-    refetchInterval: CHANNEL_COST_REFETCH_MS,
+  const [panels, setPanels] = useState<CostPanel[]>([])
+  const [range, setRange] = useState<ChannelCostRange>('today')
+  const [filter, setFilter] = useState<LedgerFilter>({
+    mode: 'group',
+    term: '',
+    loss: false,
+    alerts: false,
   })
+  const [alertSettings, setAlertSettings] = useState(false)
+  const ledger = useRef<HTMLDivElement>(null)
+  const [pending, setPending] = useState<PendingCollection>()
+  const query = useCostDashboard(pending)
   const stats = query.data
-  const groups = useMemo(() => stats?.groups ?? [], [stats])
-  const hasUpstreamBilling = groups.some((group) =>
-    group.channels.some((channel) => channel.upstream_billing !== null)
-  )
-  const { query: upstreamQuery, refresh: refreshBill } = useUpstreamReport(
-    starts,
-    hasUpstreamBilling
-  )
-  // Failed refetches keep the previous report in React Query. Fall back to
-  // the configured ratios instead of subtracting an old bill from new usage.
-  const report =
-    hasUpstreamBilling && !upstreamQuery.isError
-      ? upstreamQuery.data
-      : undefined
-  const upstreamCosts = useMemo(
+  const snapshot = stats?.snapshot
+  const report = useMemo(
     () =>
-      new Map((report?.channels ?? []).map((cost) => [cost.channel_id, cost])),
-    [report]
+      stats?.snapshot
+        ? buildCostReport(stats.groups, stats.upstream, range, stats.settings)
+        : null,
+    [stats, range]
   )
-  const shares = useMemo(
-    () => allocateUpstreamCosts(groups, report?.channels ?? []),
-    [groups, report]
-  )
-  const accounts = report?.accounts ?? []
-  const lowAccounts = accounts.filter((account) => account.low).length
+  const panel = panels.at(-1)
+  const open = (next: CostPanel) =>
+    setPanels((prev) => [...prev.slice(-12), next])
+  const delayed = snapshot && Date.now() > (snapshot.next_at + 300) * 1000
+  const edited = snapshot && awaitingCollection(snapshot, pending)
+  const failed = snapshot?.runs[0]?.accounts.filter((a) => a.error).length ?? 0
 
-  const refreshCosts = async () => {
-    try {
-      await Promise.all([
-        refreshBill(),
-        query.refetch({ cancelRefetch: false }),
-      ])
-    } catch (error) {
-      handleServerError(error)
-    }
+  let notice = ''
+  if (query.isError || delayed) {
+    notice = t(
+      'Showing the last saved report. Check the collection time before using these figures.'
+    )
+  } else if (edited) {
+    notice = t('Settings saved. Totals will update after collection.')
+  } else if (failed > 0) {
+    notice = t(
+      'Unverified channel costs use estimates. Balances keep the last successful reading when available.'
+    )
   }
 
-  const save = async (request: Promise<ApiResponse>): Promise<boolean> => {
+  const save = async (
+    request: Promise<ApiResponse>,
+    recollect = true
+  ): Promise<boolean> => {
     try {
       const result = await request
       if (!result.success) {
         handleServerError(result)
         return false
+      }
+      if (recollect && snapshot) {
+        setPending({
+          previousFinish: snapshot.finished_at,
+          requestedAt: Date.now(),
+        })
       }
       toast.success(t('Saved successfully'))
       await queryClient.invalidateQueries({
@@ -116,47 +144,119 @@ export function ChannelCosts() {
       return false
     }
   }
+  const actions: CostActions = {
+    canEdit,
+    settings: stats?.settings,
+    onManageAccount: canEdit ? setManageAccount : undefined,
+    onSaveRatio: (channelId, ratio) =>
+      save(updateChannelCostRatio(channelId, ratio)),
+    onSaveUpstream: (channelId, input) =>
+      save(updateChannelUpstreamBilling(channelId, input)),
+  }
 
   return (
-    <SectionPageLayout>
+    <SectionPageLayout className='cost-scope cost-dashboard'>
       <SectionPageLayout.Title>{t('Cost Statistics')}</SectionPageLayout.Title>
-      {(canEdit || hasUpstreamBilling) && (
-        <SectionPageLayout.Actions>
-          {canEdit && (
-            <Button
-              variant='outline'
-              size='sm'
-              onClick={() => setManageAccount('')}
-            >
-              <WalletCards data-icon='inline-start' aria-hidden='true' />
-              {t('Upstream billing accounts')}
-            </Button>
-          )}
-          {hasUpstreamBilling && (
-            <Button
-              type='button'
-              size='sm'
-              variant='outline'
-              disabled={query.isFetching || upstreamQuery.isFetching}
-              onClick={() => void refreshCosts()}
-            >
-              <RefreshCw data-icon='inline-start' aria-hidden='true' />
-              {t('Refresh upstream bills')}
-            </Button>
-          )}
-        </SectionPageLayout.Actions>
-      )}
+      <SectionPageLayout.Actions>
+        {snapshot && (
+          <Button
+            variant='ghost'
+            size='sm'
+            onClick={() => open({ type: 'rules' })}
+            aria-label={t('Calculation rules')}
+          >
+            <CircleHelp />
+            <span className='hidden sm:inline'>{t('Calculation rules')}</span>
+          </Button>
+        )}
+        {canEdit && stats?.settings && (
+          <Button
+            variant='ghost'
+            size='sm'
+            aria-label={t('Profit alerts')}
+            title={t('Profit alerts')}
+            onClick={() => setAlertSettings(true)}
+          >
+            <SlidersHorizontal />
+            <span className='hidden md:inline'>{t('Profit alerts')}</span>
+          </Button>
+        )}
+        {(canEdit || snapshot) && (
+          <Button
+            size='sm'
+            className='cost-primary'
+            onClick={() =>
+              canEdit ? setManageAccount('') : open({ type: 'accounts' })
+            }
+          >
+            <WalletCards />
+            {t('Upstream billing accounts')}
+          </Button>
+        )}
+      </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
-        {query.isError ? (
+        {query.isError && !stats && (
           <ErrorState
             title={t('Failed to load cost statistics')}
             onRetry={() => void query.refetch()}
           />
-        ) : (
-          <div className='flex flex-col gap-4'>
-            {stats && !stats.log_consume_enabled && (
+        )}
+        {!query.isError && !snapshot && (
+          <LoadingState
+            message={
+              stats ? t('Preparing the first cost report…') : t('Loading…')
+            }
+          />
+        )}
+        {snapshot && report && (
+          <div className='cost-content'>
+            <div className='cost-period'>
+              <CostSwitch
+                label={t('Date range')}
+                value={range}
+                onChange={setRange}
+                options={CHANNEL_COST_RANGES.map((key) => [
+                  key,
+                  rangeNames[key],
+                ])}
+              />
+              <span className='cost-date'>
+                <CalendarDays size={15} />
+                {date(snapshot.today_start, range)}
+              </span>
+              <div className='cost-sync'>
+                <i
+                  className={
+                    delayed || failed || query.isError
+                      ? 'cost-warn'
+                      : 'cost-profit'
+                  }
+                />
+                <span>
+                  {delayed
+                    ? t('Collection delayed')
+                    : t('Automatic collection')}
+                </span>
+                <small>{t('Every 5 minutes')}</small>
+                <small>
+                  {t('Updated at {{time}}', {
+                    time: clock(snapshot.finished_at),
+                  })}
+                </small>
+                <Button
+                  variant='link'
+                  size='xs'
+                  onClick={() => open({ type: 'records' })}
+                >
+                  <History />
+                  {t('Collection history')}
+                  {failed > 0 && <b className='cost-warn'>{failed}</b>}
+                </Button>
+              </div>
+            </div>
+            {!stats.log_consume_enabled && (
               <Alert>
-                <TriangleAlert aria-hidden='true' />
+                <TriangleAlert />
                 <AlertDescription>
                   {t(
                     'Consumption logging is turned off, so new usage is not counted. Turn it on in system settings to keep these figures up to date.'
@@ -164,77 +264,84 @@ export function ChannelCosts() {
                 </AlertDescription>
               </Alert>
             )}
-            {hasUpstreamBilling &&
-              (upstreamQuery.isError ||
-                report?.channels.some((ch) => ch.error)) && (
-                <Alert variant='destructive'>
-                  <TriangleAlert aria-hidden='true' />
-                  <AlertDescription>
-                    {t(
-                      'Some upstream bills are unavailable. Cost and profit totals include estimates for those channels.'
-                    )}
-                  </AlertDescription>
-                </Alert>
-              )}
-            {lowAccounts > 0 && (
-              <Alert variant='destructive'>
-                <WalletCards aria-hidden='true' />
-                <AlertDescription>
-                  {t(
-                    '{{count}} upstream accounts have less than a day of balance left. Top them up soon.',
-                    { count: lowAccounts }
-                  )}
-                </AlertDescription>
-              </Alert>
+            {notice && (
+              <div className='cost-notice' role='status'>
+                {notice}
+              </div>
             )}
-            {accounts.length > 0 && (
-              <UpstreamBalanceSection
-                accounts={accounts}
-                channels={groups.flatMap((group) => group.channels)}
-              />
-            )}
-            <ChannelCostSummary
-              groups={groups}
-              shares={shares}
-              loading={query.isLoading}
+            <ProfitAlertBanner
+              rows={report.alerts}
+              show={() => {
+                setFilter({
+                  mode: 'channel',
+                  loss: false,
+                  alerts: true,
+                  term: '',
+                })
+                ledger.current?.scrollIntoView({ block: 'start' })
+              }}
             />
-            {groups.map((group) => (
-              <ChannelCostGroupSection
-                key={group.name}
-                group={group}
-                canEdit={canEdit}
-                onManageAccount={setManageAccount}
-                onSaveRatio={(channelId, ratio) =>
-                  save(updateChannelCostRatio(channelId, ratio))
-                }
-                shares={shares}
-                upstreamCosts={upstreamCosts}
-                upstreamLoading={upstreamQuery.isFetching}
-                onSaveUpstream={(channelId, input) =>
-                  save(updateChannelUpstreamBilling(channelId, input))
+            <ChannelCostSummary
+              report={report}
+              previous={snapshot.comparison[range]}
+            />
+            <div className='cost-overview'>
+              <CostTrend points={snapshot.series[range]} range={range} />
+              <UpstreamBalanceSection
+                report={report}
+                open={open}
+                manage={actions.onManageAccount}
+              />
+            </div>
+            <CostLedger
+              report={report}
+              open={open}
+              filter={filter}
+              setFilter={setFilter}
+              ref={ledger}
+            />
+            <footer className='cost-bottom'>
+              <Clock3 size={14} />
+              {t('Beijing time')}
+              <span>·</span>
+              {t('Balances show the latest reading')}
+              <Button
+                size='xs'
+                variant='link'
+                onClick={() => open({ type: 'rules' })}
+              >
+                {t('Calculation rules')}
+              </Button>
+            </footer>
+            {panel && (
+              <CostDrawer
+                panel={panel}
+                snapshot={snapshot}
+                report={report}
+                actions={actions}
+                open={open}
+                close={() => setPanels([])}
+                back={
+                  panels.length > 1
+                    ? () => setPanels((p) => p.slice(0, -1))
+                    : undefined
                 }
               />
-            ))}
-            {stats && stats.groups.length === 0 && (
-              <EmptyState title={t('No channels yet')} bordered />
             )}
-            <p className='text-muted-foreground text-xs leading-relaxed'>
-              {t(
-                "Cost = usage at the original price × cost ratio. The original price is each request's charge divided by the group ratio it was billed at, including user group special ratios. Profit = usage amount − cost. A channel's cost ratio applies to all its groups; channels without one count their whole usage as cost. Usage is net of refunds, grouped by your local time, and updated every 5 minutes. The last 7 days include today."
-              )}
-            </p>
-            <p className='text-muted-foreground text-xs leading-relaxed'>
-              {t(
-                "Channels that read their upstream bill use what the upstream actually charged, converted with the dollar rate you entered and split across the channel's groups by their share of its usage at the original price. Upstream bills are read again every 5 minutes."
-              )}
-            </p>
           </div>
+        )}
+        {canEdit && alertSettings && stats?.settings && (
+          <ProfitAlertSettings
+            points={stats.settings.margin_alert_points}
+            close={() => setAlertSettings(false)}
+            save={(points) => save(updateMarginAlert(points), false)}
+          />
         )}
         {canEdit && manageAccount !== null && (
           <BillingAccountsDialog
             initialId={manageAccount}
             onClose={() => setManageAccount(null)}
-            groups={groups}
+            groups={stats?.groups ?? []}
             availableChannels={stats?.available_channels}
             save={save}
           />

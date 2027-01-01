@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -516,13 +517,16 @@ func QuerySharedBillingCosts(ctx context.Context, accounts []model.UpstreamBilli
 		}
 		for _, id := range a.ChannelIds {
 			total := results[id]
+			ch := report.results[id]
+			total.Shares = append(total.Shares, AccountCostShare{
+				AccountID: a.Id, Cost: ch.Cost, Rate: a.UsdRate, Err: errors.Join(report.failure, ch.Err),
+			})
 			if report.failure != nil {
 				total.Err = report.failure
 				total.FetchedAt = time.Now().Unix()
 				results[id] = total
 				continue
 			}
-			ch := report.results[id]
 			if total.FetchedAt == 0 || ch.FetchedAt < total.FetchedAt {
 				total.FetchedAt = ch.FetchedAt
 			}

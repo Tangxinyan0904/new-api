@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"database/sql"
 	"strconv"
 
@@ -90,7 +91,11 @@ func loggedGroupRatio(other string, allowZero bool) (float64, bool) {
 // the consume and refund logs, replacing what was stored for that hour. Logs
 // that do not record their group ratio fall back to the group's current one.
 func RebuildChannelCostHour(hourStart int64) error {
-	rows, err := LOG_DB.Model(&Log{}).
+	return RebuildChannelCostHourContext(context.Background(), hourStart)
+}
+
+func RebuildChannelCostHourContext(ctx context.Context, hourStart int64) error {
+	rows, err := LOG_DB.WithContext(ctx).Model(&Log{}).
 		Select("channel_id, "+logGroupCol+", type, quota, other").
 		Where("created_at >= ? AND created_at < ?", hourStart, hourStart+ChannelCostBucketSeconds).
 		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
@@ -146,14 +151,14 @@ func RebuildChannelCostHour(hourStart int64) error {
 			buckets = append(buckets, *bucket)
 		}
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
+	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("bucket_start = ?", hourStart).Delete(&ChannelCostHourly{}).Error; err != nil {
 			return err
 		}
 		if len(buckets) == 0 {
 			return nil
 		}
-		return tx.Create(&buckets).Error
+		return tx.CreateInBatches(&buckets, 150).Error
 	})
 }
 
@@ -170,6 +175,10 @@ func GetChannelCostTotals(weekStart, yesterdayStart, todayStart int64) (map[Chan
 	if err := DB.Where("bucket_start >= ?", weekStart).Find(&buckets).Error; err != nil {
 		return nil, err
 	}
+	return SumChannelCostBuckets(buckets, yesterdayStart, todayStart), nil
+}
+
+func SumChannelCostBuckets(buckets []ChannelCostHourly, yesterdayStart, todayStart int64) map[ChannelCostKey]*ChannelCostTotals {
 	totals := make(map[ChannelCostKey]*ChannelCostTotals)
 	for _, bucket := range buckets {
 		key := ChannelCostKey{Group: bucket.Group, ChannelId: bucket.ChannelId}
@@ -185,5 +194,5 @@ func GetChannelCostTotals(weekStart, yesterdayStart, todayStart int64) (map[Chan
 			total.Yesterday.add(bucket)
 		}
 	}
-	return totals, nil
+	return totals
 }

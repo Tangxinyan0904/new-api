@@ -28,6 +28,7 @@ const (
 	SystemTaskTypeTicketAutoClose = "ticket_auto_close"
 	SystemTaskTypeCanvasUpdate    = "canvas_update"
 	SystemTaskTypeChannelBalance  = "channel_balance"
+	SystemTaskTypeChannelCost     = "channel_cost_snapshot"
 	SystemTaskTypeCleanup         = "system_task_cleanup"
 
 	systemTaskCleanupBatchSize = 500
