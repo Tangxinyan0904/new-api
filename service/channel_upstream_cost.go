@@ -21,9 +21,12 @@ import (
 
 const (
 	upstreamCostRequestTimeout = 20 * time.Second
-	upstreamCostMaxBodyBytes   = 4 << 20
-	upstreamCostCacheTTL       = 5 * time.Minute
-	upstreamCostErrorCacheTTL  = time.Minute
+	// Three sequential usage windows must fit in the collector's four minutes.
+	// Each window shares its deadline across the initial read and refreshes.
+	sub2apiUsageTimeout       = time.Minute
+	upstreamCostMaxBodyBytes  = 4 << 20
+	upstreamCostCacheTTL      = 5 * time.Minute
+	upstreamCostErrorCacheTTL = time.Minute
 	// upstreamCostConcurrency bounds how many channels are queried at once.
 	upstreamCostConcurrency = 6
 	// newAPIDefaultQuotaPerUnit is new-api's quota per dollar unless the
@@ -38,6 +41,7 @@ var (
 	ErrUpstreamNoKey          = common.NewMessage("The channel has no key")
 	ErrUpstreamNoBaseURL      = common.NewMessage("The channel has no address")
 	ErrUpstreamNoDailyUsage   = common.NewMessage("This sub2api does not report daily usage. Update it to a newer version.")
+	errUpstreamUsagePending   = common.NewMessage("Daily usage is not ready yet. Please try again later.")
 	ErrUpstreamBaseURLChanged = common.NewMessage("The channel address changed. Enter the access token again.")
 	ErrUpstreamTokenUnknown   = common.NewMessage("The upstream did not return the key's name")
 )
@@ -125,6 +129,11 @@ func cachedNewAPILookup(key string, lookup func() (string, error)) (string, erro
 func upstreamGet(ctx context.Context, channel *model.Channel, path string, headers map[string]string, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, upstreamCostRequestTimeout)
 	defer cancel()
+	return readUpstreamJSON(ctx, channel, path, headers, out)
+}
+
+// readUpstreamJSON uses the deadline of the billing operation that owns the request.
+func readUpstreamJSON(ctx context.Context, channel *model.Channel, path string, headers map[string]string, out any) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(channel.GetBaseURL(), "/")+path, nil)
 	if err != nil {
 		return common.NewMessage("Upstream unreachable: {{error}}", map[string]any{"error": err.Error()})
@@ -191,24 +200,59 @@ func channelUpstreamKeys(channel *model.Channel) []string {
 // spend: the wallet balance, the subscription's remainder or the key's own
 // limit, whichever applies to it.
 func sub2apiWindowCost(ctx context.Context, channel *model.Channel, key string, days int, timezone string) (float64, *float64, error) {
-	var response struct {
-		Remaining  *float64 `json:"remaining"`
-		DailyUsage *[]struct {
-			ActualCost float64 `json:"actual_cost"`
-		} `json:"daily_usage"`
-	}
+	ctx, cancel := context.WithTimeoutCause(ctx, sub2apiUsageTimeout, errUpstreamUsagePending)
+	defer cancel()
 	path := "/v1/usage?days=" + strconv.Itoa(days) + "&timezone=" + url.QueryEscape(timezone)
-	if err := upstreamGet(ctx, channel, path, map[string]string{"Authorization": "Bearer " + key}, &response); err != nil {
-		return 0, nil, err
+	headers := map[string]string{"Authorization": "Bearer " + key}
+	for attempt := 0; ; attempt++ {
+		var response struct {
+			Remaining  *float64 `json:"remaining"`
+			DailyUsage *[]struct {
+				ActualCost float64 `json:"actual_cost"`
+			} `json:"daily_usage"`
+			Statistics json.RawMessage `json:"statistics"`
+		}
+		if err := readUpstreamJSON(ctx, channel, path, headers, &response); err != nil {
+			if attempt > 0 && ctx.Err() != nil {
+				return 0, nil, context.Cause(ctx)
+			}
+			return 0, nil, err
+		}
+		// Other sub2api variants can use a different shape for this extension.
+		// Decode it separately so it cannot invalidate an ordinary daily bill.
+		var statistics struct {
+			DailyUsage *struct {
+				State      string `json:"state"`
+				Refreshing bool   `json:"refreshing"`
+			} `json:"daily_usage"`
+		}
+		if len(response.Statistics) != 0 {
+			_ = common.Unmarshal(response.Statistics, &statistics)
+		}
+		// Duomi refreshes stale rows in the background. Only pending data is
+		// provisional. An ordinary empty array is a real zero-spend day.
+		report := statistics.DailyUsage
+		pending := report != nil && report.State == "pending"
+		if response.DailyUsage != nil && !pending {
+			total := 0.0
+			for _, day := range *response.DailyUsage {
+				total += day.ActualCost
+			}
+			return total, response.Remaining, nil
+		}
+		if report == nil && attempt == 0 {
+			return 0, nil, ErrUpstreamNoDailyUsage
+		}
+		// Poll only the affected window, after 1, 2, 4, 8 and 16 seconds.
+		if attempt >= 5 || report == nil || (!pending && !report.Refreshing) {
+			return 0, nil, errUpstreamUsagePending
+		}
+		select {
+		case <-ctx.Done():
+			return 0, nil, context.Cause(ctx)
+		case <-time.After(time.Second << attempt):
+		}
 	}
-	if response.DailyUsage == nil {
-		return 0, nil, ErrUpstreamNoDailyUsage
-	}
-	total := 0.0
-	for _, day := range *response.DailyUsage {
-		total += day.ActualCost
-	}
-	return total, response.Remaining, nil
 }
 
 // sub2apiCost reads the spend of the channel's keys. sub2api may group its

@@ -2025,6 +2025,7 @@
     "Daily token usage by model over the past month": "Ежедневное использование токенов по моделям за последний месяц",
     "Daily uptime over the last 30 days": "Ежедневная доступность за последние 30 дней",
     "Daily uptime; {{incidents}} incidents totalling {{minutes}} minutes": "Ежедневная доступность; {{incidents}} инцидентов общей длительностью {{minutes}} мин.",
+    "Daily usage is not ready yet. Please try again later.": "Данные о расходе по дням ещё не готовы. Повторите попытку позже.",
     "Dark": "Тёмная",
     "Dashboard": "Панель управления",
     "Dashboard Preferences": "Настройки панели управления",

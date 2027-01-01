@@ -2025,6 +2025,7 @@
     "Daily token usage by model over the past month": "過去1か月のモデル別日次トークン使用量",
     "Daily uptime over the last 30 days": "過去 30 日間の日次稼働率",
     "Daily uptime; {{incidents}} incidents totalling {{minutes}} minutes": "日次稼働率。{{incidents}} 件のインシデント、合計 {{minutes}} 分",
+    "Daily usage is not ready yet. Please try again later.": "日別の使用量を集計中です。しばらくしてからもう一度お試しください。",
     "Dark": "ダーク",
     "Dashboard": "ダッシュボード",
     "Dashboard Preferences": "ダッシュボードの環境設定",

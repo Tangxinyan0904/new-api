@@ -2025,6 +2025,7 @@
     "Daily token usage by model over the past month": "Sử dụng token theo mô hình hàng ngày trong tháng qua",
     "Daily uptime over the last 30 days": "Thời gian hoạt động hàng ngày trong 30 ngày qua",
     "Daily uptime; {{incidents}} incidents totalling {{minutes}} minutes": "Thời gian hoạt động hàng ngày; {{incidents}} sự cố tổng cộng {{minutes}} phút",
+    "Daily usage is not ready yet. Please try again later.": "Dữ liệu sử dụng hằng ngày chưa sẵn sàng. Vui lòng thử lại sau.",
     "Dark": "Tối",
     "Dashboard": "Bảng điều khiển",
     "Dashboard Preferences": "Tùy chọn bảng điều khiển",

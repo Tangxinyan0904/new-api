@@ -2025,6 +2025,7 @@
     "Daily token usage by model over the past month": "Daily token usage by model over the past month",
     "Daily uptime over the last 30 days": "Daily uptime over the last 30 days",
     "Daily uptime; {{incidents}} incidents totalling {{minutes}} minutes": "Daily uptime; {{incidents}} incidents totalling {{minutes}} minutes",
+    "Daily usage is not ready yet. Please try again later.": "Daily usage is not ready yet. Please try again later.",
     "Dark": "Dark",
     "Dashboard": "Dashboard",
     "Dashboard Preferences": "Dashboard Preferences",

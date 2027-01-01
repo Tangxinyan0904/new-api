@@ -2025,6 +2025,7 @@
     "Daily token usage by model over the past month": "Utilisation quotidienne de tokens par modèle sur le dernier mois",
     "Daily uptime over the last 30 days": "Disponibilité quotidienne sur les 30 derniers jours",
     "Daily uptime; {{incidents}} incidents totalling {{minutes}} minutes": "Disponibilité quotidienne ; {{incidents}} incidents totalisant {{minutes}} minutes",
+    "Daily usage is not ready yet. Please try again later.": "Les données d’utilisation quotidienne ne sont pas encore disponibles. Réessayez plus tard.",
     "Dark": "Sombre",
     "Dashboard": "Tableau de bord",
     "Dashboard Preferences": "Préférences du tableau de bord",

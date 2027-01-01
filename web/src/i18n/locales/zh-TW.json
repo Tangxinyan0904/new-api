@@ -2025,6 +2025,7 @@
     "Daily token usage by model over the past month": "過去一個月內按模型分佈的每日 Token 使用量",
     "Daily uptime over the last 30 days": "最近 30 天每日可用率",
     "Daily uptime; {{incidents}} incidents totalling {{minutes}} minutes": "每日可用率；{{incidents}} 宗事件，總計 {{minutes}} 分鐘",
+    "Daily usage is not ready yet. Please try again later.": "上游的每日用量尚未準備好，請稍後再試。",
     "Dark": "深色",
     "Dashboard": "數據看板",
     "Dashboard Preferences": "看板偏好設定",

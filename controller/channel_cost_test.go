@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -8,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +18,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -326,6 +329,133 @@ func getUpstreamCosts(t *testing.T, todayStart int64) upstreamCostTestItem {
 	require.Len(t, data.Channels, 1)
 	lastUpstreamAccounts = data.Accounts
 	return data.Channels[0]
+}
+
+type sub2APIUsageTransport func(*http.Request) (*http.Response, error)
+
+func (send sub2APIUsageTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return send(r)
+}
+
+func TestSub2APIKeyBillingRefresh(t *testing.T) {
+	const pending = `{"statistics":{"daily_usage":{"state":"pending","refreshing":true}}}`
+	base := "https://billing.example.test"
+	channel := &model.Channel{BaseURL: &base, Key: "billing-fixture"}
+	billing := model.ChannelUpstreamBilling{Kind: model.UpstreamBillingSub2API}
+	// Keep the fake transport off the default client shared with other tests.
+	settings := channel.GetSetting()
+	settings.Proxy = "http://usage-proxy.example.test:8080"
+	channel.SetSetting(settings)
+	client, err := service.GetHttpClientWithProxy(settings.Proxy)
+	require.NoError(t, err)
+	original := client.Transport
+	t.Cleanup(func() { client.Transport = original })
+
+	t.Run("save waits for a pending report and accepts an empty day", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			calls := 0
+			client.Transport = sub2APIUsageTransport(func(r *http.Request) (*http.Response, error) {
+				assert.Equal(t, "/v1/usage?days=1&timezone=UTC", r.URL.RequestURI())
+				assert.Equal(t, "Bearer billing-fixture", r.Header.Get("Authorization"))
+				calls++
+				body := pending
+				if calls > 1 {
+					body = `{"daily_usage":[],"statistics":{"daily_usage":{"state":"fresh","refreshing":false}}}`
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			require.NoError(t, service.CheckChannelUpstreamBilling(t.Context(), channel, &billing))
+			assert.Equal(t, 2, calls)
+		})
+	})
+
+	t.Run("slow responses and refreshing windows keep the verified charges", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			calls := map[string]int{}
+			client.Transport = sub2APIUsageTransport(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/v1/sub2api/billing" {
+					return &http.Response{StatusCode: 404, Body: http.NoBody}, nil
+				}
+				assert.Equal(t, "Asia/Shanghai", r.URL.Query().Get("timezone"))
+				days := r.URL.Query().Get("days")
+				calls[days]++
+				var body string
+				switch days {
+				case "1":
+					select {
+					case <-time.After(25 * time.Second):
+					case <-r.Context().Done():
+						return nil, r.Context().Err()
+					}
+					body = `{"daily_usage":[{"actual_cost":0.24}],"remaining":274.5,"statistics":[]}`
+				case "2":
+					body = `{"daily_usage":[{"actual_cost":5.16},{"actual_cost":0.24}],"statistics":{"daily_usage":{"state":"stale","refreshing":true}}}`
+				case "7":
+					body = `{"daily_usage":[],"statistics":{"daily_usage":{"state":"pending","refreshing":true}}}`
+					if calls[days] > 1 {
+						body = `{"daily_usage":[{"actual_cost":20.52},{"actual_cost":5.16},{"actual_cost":0.24}],"statistics":{"daily_usage":{"state":"fresh"}}}`
+					}
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			cost, err := service.QueryChannelUpstreamCost(t.Context(), channel, billing, service.UpstreamCostRanges{Timezone: "Asia/Shanghai"})
+			require.NoError(t, err)
+			assert.Equal(t, map[string]int{"1": 1, "2": 1, "7": 2}, calls)
+			assert.InDelta(t, 0.24, cost.Today, 1e-9)
+			assert.InDelta(t, 5.16, cost.Yesterday, 1e-9)
+			assert.InDelta(t, 25.92, cost.Week, 1e-9)
+			require.NotNil(t, cost.Balance)
+			assert.Equal(t, 274.5, *cost.Balance)
+		})
+	})
+
+	t.Run("a pending report never becomes a zero bill or a version warning", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			client.Transport = sub2APIUsageTransport(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(pending))}, nil
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), 65*time.Second)
+			defer cancel()
+			_, err := service.QueryChannelUpstreamCost(ctx, channel, billing, service.UpstreamCostRanges{Timezone: "Asia/Shanghai"})
+			require.Error(t, err)
+			assert.Equal(t, "Daily usage is not ready yet. Please try again later.", upstreamCollectionError(err).Key)
+			assert.NoError(t, ctx.Err())
+		})
+	})
+
+	t.Run("slow refreshes share a single one-minute deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			client.Transport = sub2APIUsageTransport(func(r *http.Request) (*http.Response, error) {
+				select {
+				case <-time.After(35 * time.Second):
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(pending))}, nil
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
+			})
+			err := service.CheckChannelUpstreamBilling(t.Context(), channel, &billing)
+			require.Error(t, err)
+			assert.Equal(t, "Daily usage is not ready yet. Please try again later.", upstreamCollectionError(err).Key)
+			assert.Equal(t, time.Minute, time.Since(start))
+		})
+	})
+
+	t.Run("cancelling while waiting stops the retry", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls := 0
+			client.Transport = sub2APIUsageTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				time.AfterFunc(time.Millisecond, cancel)
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(pending))}, nil
+			})
+			err := service.CheckChannelUpstreamBilling(ctx, channel, &billing)
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, 1, calls)
+		})
+	})
 }
 
 func TestChannelUpstreamBillingReadsSub2APISpend(t *testing.T) {
