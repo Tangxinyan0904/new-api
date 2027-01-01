@@ -111,7 +111,7 @@ export function ProfitAlertSettings({
         )}
         <p>
           {t(
-            'Set a cost ratio in channel details. Expected profit equals site usage minus original usage times that ratio.'
+            'The expected cost ratio is the upstream group rate times the dollar conversion rate. A manual ratio overrides it until cleared.'
           )}
         </p>
         <small>

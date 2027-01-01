@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -138,7 +139,7 @@ func (s *upstreamBillingSession) sharedBillingTokens(ctx context.Context, wanted
 					if item.ID <= 0 || seenKeys[item.Key] || byID[item.ID].channels != nil || (item.UserID != 0 && item.UserID != s.userID) {
 						return nil, errUpstreamAccountRead
 					}
-					byID[item.ID] = billingTokenShare{raw: item.Key, channels: members}
+					byID[item.ID] = billingTokenShare{upstreamKeyGroup: item.upstreamKeyGroup, raw: item.Key, channels: members}
 					seenKeys[item.Key] = true
 				}
 			}
@@ -158,7 +159,7 @@ func (s *upstreamBillingSession) sharedBillingTokens(ctx context.Context, wanted
 	if err := ctx.Err(); err != nil {
 		return nil, errUpstreamAccountRead
 	}
-	listed, err := s.newAPIAccountKeys(ctx)
+	listed, err := listNewAPIAccountKeys(func(path string, out any) error { return s.read(ctx, path, out) })
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +256,7 @@ func (s *upstreamBillingSession) sharedBillingTokens(ctx context.Context, wanted
 			return nil, errUpstreamAccountRead
 		}
 		found[raw] = true
-		byID[id] = billingTokenShare{raw: raw, name: item.Name, channels: members}
+		byID[id] = billingTokenShare{upstreamKeyGroup: item.upstreamKeyGroup, raw: raw, name: item.Name, channels: members}
 	}
 	return byID, nil
 }
@@ -266,12 +267,13 @@ type billingKeyProof struct {
 }
 
 type billingTokenShare struct {
+	upstreamKeyGroup
 	raw      string
 	name     string
 	channels []int
 }
 
-func (s *upstreamBillingSession) sharedBillingBalance(ctx context.Context) (balance, unit float64, err error) {
+func (s *upstreamBillingSession) sharedBillingBalance(ctx context.Context) (balance, unit float64, userGroup json.RawMessage, err error) {
 	if !s.newAPI {
 		var me struct {
 			Code *int `json:"code"`
@@ -281,19 +283,20 @@ func (s *upstreamBillingSession) sharedBillingBalance(ctx context.Context) (bala
 			} `json:"data"`
 		}
 		if err := s.read(ctx, "/api/v1/auth/me", &me); err != nil || me.Code == nil || *me.Code != 0 || me.Data.ID != s.userID || me.Data.Balance == nil {
-			return 0, 0, errUpstreamAccountRead
+			return 0, 0, nil, errUpstreamAccountRead
 		}
-		return *me.Data.Balance, 1, nil
+		return *me.Data.Balance, 1, nil, nil
 	}
 	var me struct {
 		Success bool `json:"success"`
 		Data    struct {
-			ID    int      `json:"id"`
-			Quota *float64 `json:"quota"`
+			ID    int             `json:"id"`
+			Quota *float64        `json:"quota"`
+			Group json.RawMessage `json:"group"`
 		} `json:"data"`
 	}
 	if err = s.read(ctx, "/api/user/self", &me); err != nil || !me.Success || me.Data.ID != s.userID || me.Data.Quota == nil {
-		return 0, 0, errUpstreamAccountRead
+		return 0, 0, nil, errUpstreamAccountRead
 	}
 	var status struct {
 		Success bool `json:"success"`
@@ -302,16 +305,16 @@ func (s *upstreamBillingSession) sharedBillingBalance(ctx context.Context) (bala
 		} `json:"data"`
 	}
 	if err = s.read(ctx, "/api/status", &status); err != nil || !status.Success {
-		return 0, 0, errUpstreamAccountRead
+		return 0, 0, nil, errUpstreamAccountRead
 	}
 	unit = newAPIDefaultQuotaPerUnit
 	if status.Data.Unit != nil {
 		unit = *status.Data.Unit
 	}
 	if unit <= 0 || math.IsInf(*me.Data.Quota/unit, 0) {
-		return 0, 0, errUpstreamAccountRead
+		return 0, 0, nil, errUpstreamAccountRead
 	}
-	return *me.Data.Quota / unit, unit, nil
+	return *me.Data.Quota / unit, unit, me.Data.Group, nil
 }
 
 func CheckSharedBillingAccount(ctx context.Context, a *model.UpstreamBillingAccount, channels []*model.Channel) error {
@@ -339,7 +342,7 @@ func readSharedBilling(ctx context.Context, a model.UpstreamBillingAccount, chan
 	if !checking && s.userID != a.UpstreamUserId {
 		return nil, 0, errUpstreamAccountRead
 	}
-	balance, unit, err := s.sharedBillingBalance(ctx)
+	balance, unit, userGroup, err := s.sharedBillingBalance(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -438,6 +441,27 @@ func readSharedBilling(ctx context.Context, a model.UpstreamBillingAccount, chan
 					result.Cost.Week += part
 				}
 				out.results[channelID] = result
+			}
+		}
+	}
+	// Enrich a completed bill with the owning panel's group metadata.
+	// Only a single matched key gives a channel an unambiguous baseline.
+	if !checking {
+		rateCtx, cancel := context.WithTimeout(ctx, groupLookupTimeout)
+		defer cancel()
+		lookup := billingGroupLookup{get: func(path string, out any) error { return s.read(rateCtx, path, out) }, userGroup: userGroup}
+		for _, key := range tokens {
+			for _, chID := range key.channels {
+				if len(out.matched[chID]) != 1 {
+					continue
+				}
+				result := out.results[chID]
+				if s.newAPI {
+					result.Cost.GroupRate = lookup.newAPIRate(key.upstreamKeyGroup)
+				} else {
+					result.Cost.GroupRate = lookup.sub2APIRate(key.upstreamKeyGroup)
+				}
+				out.results[chID] = result
 			}
 		}
 	}

@@ -242,6 +242,85 @@ it('uses Beijing dates and reacts to interface language changes including aliase
   }
 })
 
+it('shows the upstream key group and restores its converted rate after clearing the manual override', async () => {
+  const data = report()
+  data.upstream.channels[0].group_rate = {
+    name: 'GPT Pro',
+    ratio: 0.5,
+    usd_rate: 0.2,
+    cost_ratio: 0.1,
+  }
+  data.groups[0].channels[0].upstream_billing = {
+    kind: 'newapi',
+    usd_rate: 0.2,
+  }
+  const manual = {
+    ...data,
+    settings: { ...data.settings, channel_ratios: { 1: 0.25 } },
+  }
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce({ data: { success: true, data: manual } })
+    .mockResolvedValue({ data: { success: true, data } })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  renderCosts()
+  await advance()
+  fireEvent.click(screen.getByText('By channel'))
+  fireEvent.click(
+    screen.getByRole('button', { name: 'View details for relay' })
+  )
+  await advance()
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText('GPT Pro')).toBeVisible()
+  expect(dialog.getByText('0.5×')).toBeVisible()
+  expect(dialog.getByText('Manual')).toBeVisible()
+  const input = dialog.getByRole('spinbutton', { name: 'Cost ratio of relay' })
+  expect(input).toHaveValue(0.25)
+  fireEvent.change(input, { target: { value: '' } })
+  fireEvent.blur(input)
+  await advance()
+  expect(put).toHaveBeenCalledWith(
+    '/api/channel-cost/channels/1/ratio',
+    { ratio: null },
+    expect.anything()
+  )
+  expect(dialog.getByText('Automatic')).toBeVisible()
+  expect(dialog.getByText('90%')).toBeVisible()
+  expect(within(dialog.getByRole('table')).getByText('75%')).toBeVisible()
+  expect(
+    dialog.getByRole('spinbutton', { name: 'Cost ratio of relay' })
+  ).toHaveAttribute('placeholder', '0.1')
+  expect(get.mock.calls).toEqual([[stats], [stats]])
+})
+
+it('asks for manual input when no upstream group rate is available without treating the bill as failed', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: report() },
+  })
+  renderCosts()
+  await advance()
+  fireEvent.click(screen.getByText('By channel'))
+  fireEvent.click(
+    screen.getByRole('button', { name: 'View details for relay' })
+  )
+  await advance()
+  const dialog = within(screen.getByRole('dialog'))
+  expect(
+    dialog.getByText('Group rate unavailable. Enter a cost ratio manually.')
+  ).toBeVisible()
+  expect(dialog.queryByText('Includes estimates')).toBeNull()
+  expect(
+    dialog.queryByText(
+      'Enter a cost ratio to compare expected and actual profit.'
+    )
+  ).toBeNull()
+  expect(
+    dialog.getByRole('spinbutton', { name: 'Cost ratio of relay' })
+  ).toBeEnabled()
+})
+
 it('filters alerting channels and compares measured profit without requesting another bill', async () => {
   const data = report()
   data.settings.channel_ratios = { 1: 0.15 }

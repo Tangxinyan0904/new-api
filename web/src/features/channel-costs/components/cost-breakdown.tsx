@@ -63,7 +63,8 @@ export function CostBreakdown({
   const accounts = [...accountBreakdown(row).values()].sort(
     (a, b) => b.quota - a.quota
   )
-  const failure = report.bills.get(first.channel.id)?.error
+  const bill = report.bills.get(first.channel.id)
+  const failure = bill?.error
   return (
     <>
       <div className='cost-three cost-well'>
@@ -124,9 +125,13 @@ export function CostBreakdown({
                 />
               )}
             </div>
-            <ChannelCostSource {...actions} channel={first.channel} />
+            <ChannelCostSource
+              {...actions}
+              channel={first.channel}
+              bill={bill}
+            />
           </div>
-          {actions.settings && (
+          {actions.settings && (row.check || (!bill && actions.canEdit)) && (
             <ProfitComparison
               row={row}
               points={actions.settings.margin_alert_points}

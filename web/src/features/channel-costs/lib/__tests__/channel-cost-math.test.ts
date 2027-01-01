@@ -279,6 +279,43 @@ describe('channel profit alerts', () => {
       expect(report.channel[0].check?.alert).toBe(expected)
     }
   )
+  it('uses the converted upstream group rate only when no manual target is set', () => {
+    const charge = upstreamCost(7, { today: 400, yesterday: 0, week: 0 })
+    charge.group_rate = {
+      name: 'Premium',
+      ratio: 0.5,
+      usd_rate: 0.2,
+      cost_ratio: 0.1,
+    }
+    const upstream = { channels: [charge], accounts: [] }
+    const auto = { ...settings, channel_ratios: {} }
+    const report = buildCostReport(groups, upstream, 'today', auto)
+    expect(report.channel[0].check).toEqual({
+      ratio: 0.1,
+      expectedCost: 200,
+      expectedProfit: 800,
+      expectedMargin: 80,
+      shortfall: 20,
+      alert: true,
+    })
+    expect(report.alerts).toHaveLength(1)
+    expect(report.total.cost).toBe(400)
+    expect(
+      buildCostReport(groups, upstream, 'today', settings).channel[0].check
+        ?.expectedCost
+    ).toBe(700)
+    expect(
+      buildCostReport(groups, upstream, 'today', {
+        ...settings,
+        channel_ratios: { 7: 0 },
+      }).channel[0].check?.expectedCost
+    ).toBe(0)
+    charge.error = { key: 'unavailable' }
+    expect(
+      buildCostReport(groups, upstream, 'today', auto).channel[0].check
+    ).toBeUndefined()
+  })
+
   it('keeps a zero cost target distinct from an unset ratio, a failed bill and zero net usage', () => {
     const charge = upstreamCost(7, { today: 500, yesterday: 500, week: 0 })
     const upstream = { accounts: [], channels: [charge] }
